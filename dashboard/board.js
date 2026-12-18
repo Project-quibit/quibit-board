@@ -1,0 +1,970 @@
+// Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
+// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+
+// 项目白板大屏演示：三种模式（PB-32/35/42）、形象行为（PB-31/39/40/45）、任务栏（PB-28）
+'use strict';
+const $ = (id) => document.getElementById(id);
+const st = document.createElement('style'); st.textContent = PBAvatar.CSS; document.head.appendChild(st);
+const NS = 'http://www.w3.org/2000/svg';
+const mk = (tag, attrs, p) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (p) p.appendChild(e); return e; };
+const div = (cls, text) => { const d = document.createElement('div'); d.className = cls; if (text != null) d.textContent = text; return d; };
+const lerp = (a, b, k) => a + (b - a) * k;
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const say = (s) => { $('msg').textContent = s; };
+const SYM = (arr) => { const s = ['', '', '', '', '', '']; arr.forEach(([i, c]) => { s[i] = c; }); return s; };
+const hashS = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+
+// ---------- 个人形象 ----------
+const KEY = 'pb-my-avatar';
+let mine;
+try { mine = JSON.parse(localStorage.getItem(KEY)); } catch (e) { mine = null; }
+if (!mine || !Array.isArray(mine.sym)) mine = PBAvatar.makeConfig('我', { sym: SYM([[0, '★'], [3, '我']]), acc: [] });
+
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === b.dataset.t));
+  document.body.classList.toggle('bm', b.dataset.t === 'board');
+  if (b.dataset.t === 'board') { M.me.cfg = mine; dispatchEvent(new Event('resize')); }
+});
+$('btnSide').onclick = () => document.body.classList.toggle('left');
+// PB-52-3：侧栏可收起；收起后边上留一个「«」按钮展开
+const setFold = (on) => { document.body.classList.toggle('fold', on); dispatchEvent(new Event('resize')); };
+$('fold').onclick = () => setFold(true); $('unfold').onclick = () => setFold(false);
+
+// ---------- 数据：代码模块（手册不在这个模式里，PB-41） ----------
+const W = 220, H = 96;
+// 示例项目 EasyVtuberStudio 的模块：完整文件清单取自仓库和 HF 桶（tools/gen_modules.py → modules-data.js）
+const CODE_MODS = window.PB_MODULES.mods.map(m => ({ ...m, files: [m.root, m.files] }));
+const CODE_EDGES = window.PB_MODULES.edges;
+const KIND_NAME = { code: '代码模块', art: '美术资源（非代码）', doc: '文档（非代码）', store: 'HF 桶（大文件后备，非代码）' };
+// PB-52-10：非代码文件按扩展名判断；非代码的模块和子模块画成带交叉的框
+const NONCODE = /\.(png|jpe?g|gif|svg|pdf|mp4|zip|pt|onnx|bin|exe|txt|md|json|ya?ml|csv|ttf|otf|ico|wav|mp3)$|(^|\/)LICENSE$/i;
+const isNonCode = (f) => NONCODE.test(f);
+// 模块自动配色：黄金角错开（PB-38-2）；文件多于 SUB_AT 个自动划分子模块（PB-43、PB-52-7）
+const SUB_AT = 30, SUB_MAX = 8, SUB_MIN = 3;
+// 自动分子模块：先按第一层目录分；某组仍多于 SUB_AT 个且有下级目录就再往下拆一层；
+// 组数超过 SUB_MAX 时把最小的几组并成「其他」；根目录散文件单独一组放最后
+function splitSubs(files) {
+  const key = (f, depth) => { const p = f.split('/'); return p.length > depth ? p.slice(0, depth).join('/') : '.'; };
+  let groups = new Map(); files.forEach(f => { const k = key(f, 1); if (!groups.has(k)) groups.set(k, { k, depth: 1, fs: [] }); groups.get(k).fs.push(f); });
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const g of [...groups.values()]) {
+      if (g.k === '.' || g.k.endsWith('…') || g.fs.length <= SUB_AT || groups.size >= SUB_MAX) continue;
+      const kids = new Map(); g.fs.forEach(f => { const k = key(f, g.depth + 1); const kk = k === '.' || k.split('/').length <= g.depth ? g.k + '/…' : k; if (!kids.has(kk)) kids.set(kk, []); kids.get(kk).push(f); });
+      if (kids.size < 2 || groups.size - 1 + kids.size > SUB_MAX + 2) continue;   // 拆不开或拆得太碎就不拆
+      groups.delete(g.k); kids.forEach((fs, k) => groups.set(k, { k, depth: g.depth + 1, fs })); changed = true;
+    }
+  }
+  let list = [...groups.values()].sort((x, y) => (x.k === '.') - (y.k === '.') || y.fs.length - x.fs.length);
+  const tooMany = () => list.length > SUB_MAX || list.some(g => g.fs.length < SUB_MIN && g.k !== '.' && list.length > 4);
+  if (tooMany()) {
+    const keep = [], rest = [];
+    list.forEach(g => (g.k !== '.' && (g.fs.length < SUB_MIN || keep.length >= SUB_MAX - 2) ? rest : keep).push(g));
+    if (rest.length > 1) list = [...keep, { k: '*', fs: rest.flatMap(g => g.fs) }]; else list = [...keep, ...rest];
+  }
+  return list.map((g, j) => ({ name: g.k === '.' ? '（根目录）' : g.k === '*' ? '（其他）' : g.k.replace(/\/…$/, '') + '/', files: g.fs, j }));
+}
+CODE_MODS.forEach((m, i) => {
+  m.hue = Math.round((205 + i * 137.508) % 360);
+  m.w = W; m.h = H;
+  if (m.files[1].length > SUB_AT) {
+    m.subs = splitSubs(m.files[1]).map(s => ({ ...s, id: m.id + '/' + s.name, noncode: s.files.filter(isNonCode).length > s.files.length * 0.6 }));
+    const rows = Math.ceil(m.subs.length / 2); m.w = 236; m.h = 58 + rows * 40;
+  }
+});
+// 自动排版（PB-52-8，2026-12-18 16:55 改为星型）：越多人同时在改、接口越多、越复杂的代码模块越靠中间；
+// 非代码（美术、文档、HF 桶）放最外圈，摆在与它相连的模块的方向上；最后把重叠的框推开
+function autoLayout(mods, edges) {
+  const by = Object.fromEntries(mods.map(m => [m.id, m])), nb = Object.fromEntries(mods.map(m => [m.id, new Set()]));
+  edges.forEach(e => { if (by[e.a] && by[e.b]) { nb[e.a].add(e.b); nb[e.b].add(e.a); } });
+  const editors = (m) => new Set([...(m.work || []).map(w => w[0]), ...TASKS_SEED.filter(t => (t.range || []).includes(m.id) && t.claimer).map(t => t.claimer),
+    ...edges.filter(e => e.hot && (e.a === m.id || e.b === m.id)).flatMap(e => e.hot)]).size;
+  mods.forEach(m => { m.score = m.kind === 'code' ? 3 * editors(m) + 1.5 * nb[m.id].size + Math.log2(m.files[1].length + 1) : -1; });
+  const code = mods.filter(m => m.kind === 'code').sort((a, b) => b.score - a.score), other = mods.filter(m => m.kind !== 'code');
+  const hub = code[0], ring = code.slice(1);
+  // 内圈的顺序：从分最高的开始，每次接上和已排的连得最多的那个，相连的模块挨在一起
+  const order = [];
+  const left = new Set(ring.map(m => m.id));
+  while (left.size) {
+    const last = order[order.length - 1];
+    let best = null, bv = -1;
+    left.forEach(id => { const v = (last ? (nb[last].has(id) ? 10 : 0) : 0) + [...nb[id]].filter(x => order.includes(x)).length * 3 + by[id].score * 0.1; if (v > bv) { bv = v; best = id; } });
+    order.push(best); left.delete(best);
+  }
+  const C = [0, 0], span = (m) => Math.hypot(m.w || W, m.h || H);
+  const r1 = Math.max(span(hub) / 2 + 60 + Math.max(...ring.map(span)) / 2, order.reduce((s, id) => s + span(by[id]) * 0.8, 0) / (2 * Math.PI));
+  const ang = {};
+  order.forEach((id, k) => { const a = -Math.PI / 2 + 2 * Math.PI * k / order.length; ang[id] = a; });
+  ang[hub.id] = null;
+  const place = (m, a, rad) => { m.x = C[0] + Math.cos(a) * rad - (m.w || W) / 2; m.y = C[1] + Math.sin(a) * rad * 0.82 - (m.h || H) / 2; };
+  place(hub, 0, 0); order.forEach(id => place(by[id], ang[id], r1));
+  // 外圈：朝着相连模块的平均方向
+  const r2 = r1 + Math.max(...mods.map(span)) * 0.9 + 40;
+  other.forEach((m, k) => {
+    const ns = [...nb[m.id]].filter(id => ang[id] != null);
+    let a = ns.length ? Math.atan2(ns.reduce((s, id) => s + Math.sin(ang[id]), 0), ns.reduce((s, id) => s + Math.cos(ang[id]), 0)) : 2 * Math.PI * k / other.length;
+    ang[m.id] = a; place(m, a, r2);
+  });
+  // 推开重叠：矩形两两检查，沿重叠较小的方向各让一半；中心模块不动
+  const G = 36;
+  for (let it = 0; it < 120; it++) {
+    let moved = false;
+    for (let i = 0; i < mods.length; i++) for (let j = i + 1; j < mods.length; j++) {
+      const A = mods[i], B = mods[j];
+      const ox = Math.min(A.x + A.w + G, B.x + B.w + G) - Math.max(A.x, B.x), oy = Math.min(A.y + A.h + G, B.y + B.h + G) - Math.max(A.y, B.y);
+      if (ox <= 0 || oy <= 0) continue;
+      moved = true;
+      const kA = A === hub ? 0 : B === hub ? 1 : 0.5, kB = 1 - kA;
+      if (ox < oy) { const d = (A.x + A.w / 2 < B.x + B.w / 2 ? -1 : 1) * ox; A.x += d * kA; B.x -= d * kB; }
+      else { const d = (A.y + A.h / 2 < B.y + B.h / 2 ? -1 : 1) * oy; A.y += d * kA; B.y -= d * kB; }
+    }
+    if (!moved) break;
+  }
+  const x0 = Math.min(...mods.map(m => m.x)), y0 = Math.min(...mods.map(m => m.y));
+  mods.forEach(m => { m.x = Math.round(m.x - x0 + 40); m.y = Math.round(m.y - y0 + 40); });
+}
+const TASKS_SEED = [{ range: ['mocap', 'ui'], claimer: 'b' }, { range: ['poser', 'pkg'] }];   // 与下面 TASKS 的初始范围一致
+autoLayout(CODE_MODS, CODE_EDGES);
+const CODE2DOC = { launch: 'PP', ui: 'UD', mocap: 'TQ', poser: 'CM', train: 'CM', up4: 'CM', tha3: 'TQ', pkg: 'AL', art: 'BH', docs: 'TQ', hf: 'AL' };
+
+// ---------- 数据：手册条目模式，横排列出手册（PB-42） ----------
+const MANS = window.PB_MANUALS;
+const DOC_COLS = [   // 示例项目的文档，按二级标题切成条目（tools/gen_sample_project.py）
+  { id: 'CM', name: '代码地图（CM）', entries: null },
+  { id: 'BH', name: 'Bug 热点（BH）', entries: null },
+  { id: 'TQ', name: '排障问答（TQ）', entries: null },
+  { id: 'UD', name: '对话框安全（UD）', entries: null },
+  { id: 'AL', name: '附件布局（AL）', entries: null },
+  { id: 'PP', name: '推送前检查（PP）', entries: null }
+].map((c, i) => ({ ...c, kind: 'col', hue: Math.round((205 + i * 137.508) % 360), i }));
+const ENTRY = {};
+DOC_COLS.forEach(c => {
+  const list = c.entries ? c.entries.map(([id, title]) => ({ id, title, body: '' })) : MANS[c.id].entries;
+  c.items = list.map(e => (ENTRY[c.id + ':' + e.id] = { id: c.id + ':' + e.id, eid: e.id, col: c.id, title: e.title, body: e.body || '', open: false, kind: 'entry' }));
+});
+const FOLD = 12;
+function layoutManual() {
+  DOC_COLS.forEach(c => {
+    c.x = 40 + c.i * 280; c.y = 10; c.w = 252; let y = c.y + 46;
+    c.items.forEach((e, n) => {
+      e.hidden = !c.more && n >= FOLD && !e.open;          // 长手册先显示前 FOLD 条，其余折叠
+      if (e.hidden) return;
+      e.x = c.x + 9; e.y = y; e.w = 234; e.h = e.open ? 22 + 15 * snippet(e).length + 20 : 22; y += e.h + 4;
+    });
+    c.foldY = y; if (c.items.length > FOLD) y += 26;
+    c.h = y - c.y + 6;
+  });
+}
+function snippet(e) {
+  const txt = e.body.replace(/\*\*|~~|`|\|/g, '').replace(/\s+/g, ' ').trim() || '（这一节没有正文）';
+  const out = []; for (let i = 0; i < txt.length && out.length < 4; i += 17) out.push(txt.slice(i, i + 17));
+  return out;
+}
+const MAN_EDGES = [];
+{ // 条目之间的互相引用 → 按手册两两汇总成一条线，标出引用处数
+  const cnt = new Map();
+  Object.values(ENTRY).forEach(e => (e.body.match(/\b(CM|BH|TQ|UD|AL|PP)-\d+/g) || []).forEach(r => {
+    const col = r.split('-')[0];
+    if (col === e.col || !DOC_COLS.some(c => c.id === col)) return;
+    const key = [e.col, col].sort().join('>'); cnt.set(key, (cnt.get(key) || 0) + 1);
+  }));
+  cnt.forEach((n, key) => { const [a, b] = key.split('>'); MAN_EDGES.push({ a, b, label: `${n} 处引用`, kind: 'doc' }); });
+}
+
+// ---------- 成员 ----------
+const M = {};
+function addMember(k, name, cfg, state, extra) {
+  M[k] = Object.assign({ k, name, cfg, state, x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, script: [], ph: Math.random() * 6.28, mod: null, entry: null, task: null, carry: null, lastR: -1e9, hitT: -9, gT: -9, gNext: 5 + Math.random() * 20 }, extra || {});
+}
+const C = (seed, sym, acc, rot) => PBAvatar.makeConfig(seed, { sym: SYM(sym), acc: acc || [], rot: rot || 0 });
+addMember('a', '成员甲', C('成员-甲', [[4, '甲']]), 'orbit', { mod: 'launch', entry: 'PP:PP-1' });
+addMember('b', '成员乙', C('成员-乙', [[1, 'B'], [4, 'β']], [{ kind: 'antenna' }], 1), 'box', { mod: 'mocap', entry: 'TQ:TQ-3', task: 'pb-7f3a' });
+addMember('c', 'Mika', C('mika', [[0, '♪'], [3, 'M']], [{ kind: 'halo' }]), 'orbit', { mod: 'poser', entry: 'CM:CM-2' });
+addMember('d', '成员丁', C('成员-丁', [[5, '丁']], [{ kind: 'crown' }], 2), 'orbit', { mod: 'ui', entry: 'UD:UD-1' });
+addMember('e', '美术小林', C('xiaolin', [[0, '🎨'], [2, '林']], [{ kind: 'orbit' }]), 'orbit', { mod: 'art', entry: 'BH:BH-1' });
+addMember('i', 'Nora', C('nora', [[1, 'N'], [3, '✦']]), 'wander');
+addMember('j', '成员庚', C('成员-庚', [[2, '庚']], [], 3), 'wander');
+addMember('me', '我', mine, 'wander');
+addMember('f', '成员戊', C('成员-戊', [[4, '戊']]), 'rest');
+addMember('g', 'Kai', C('kai', [[1, 'K']], [{ kind: 'antenna' }]), 'rest');
+addMember('h', '成员己', C('成员-己', [[0, '己'], [3, '☾']], [{ kind: 'halo' }], 5), 'rest');
+Object.values(M).forEach(m => { if (m.state === 'rest') m.offline = true; });
+const hue = (m) => `hsl(${m.cfg.hue} 70% 68%)`;
+const SLOTS = 6;   // 演示团队的空位数（PB-18）；还没上线的人不计入（PB-40-3）
+const usedSlots = () => Object.values(M).filter(m => !m.offline && (m.state === 'orbit' || m.state === 'box')).length;
+
+const TASKS = [
+  { id: 'pb-7f3a', title: '面捕转换输出新 pose 格式', desc: '主 UI 与面捕转换之间的 pose 向量加上眨眼置信度', state: 'claimed', poster: 'd', claimer: 'b', range: ['mocap', 'ui'], src: 'claimed' },
+  { id: 'pb-2c91', title: '统一 TensorRT 引擎缓存目录', desc: '缓存路径写进同一份配置，THA4 推理与打包脚本同时改', state: 'pending', poster: 'a', range: ['poser', 'pkg'], src: 'auto' },
+  { id: 'pb-91e0', title: '透明输出窗换配色', desc: '加载动画与输出窗边框跟随新的配色', state: 'pending', poster: 'e', range: null, src: 'none', guess: ['art', 'ui'] }
+];
+M.b.carry = TASKS[0];
+const SRC = { auto: '发布时自动画', claimed: '领取后补画', manual: '手动画', none: '未画' };
+
+// ---------- 视图与坐标 ----------
+let mode = 'code', MODS = CODE_MODS, EDGES = CODE_EDGES, byId = {};
+let vx = 20, vy = 110, vs = 1;
+const applyView = () => $('world').setAttribute('transform', `translate(${vx} ${vy}) scale(${vs})`);
+const cvr = () => $('cv').getBoundingClientRect();
+const w2c = (wx, wy) => { const r = cvr(); return [r.left + vx + wx * vs, r.top + vy + wy * vs]; };
+const c2w = (cx, cy) => { const r = cvr(); return [(cx - r.left - vx) / vs, (cy - r.top - vy) / vs]; };
+const viewIds = (ids) => mode === 'manual' ? [...new Set(ids.map(c => CODE2DOC[c]))] : ids;
+const CODE_BY = Object.fromEntries(CODE_MODS.map(m => [m.id, m]));
+const nameOf = (id) => (byId[id] || CODE_BY[id] || DOC_COLS.find(c => c.id === id)).name;
+function viewMod(m) {
+  if (mode === 'git') return byId['wip-' + m.k] || byId['c:' + window.PB_REPO.branches.main];
+  if (mode === 'manual') { const e = byId[m.entry]; return (e && !e.hidden) ? e : byId[CODE2DOC[m.mod]]; }   // 条目被折叠时绕整份手册
+  return byId[m.mod];
+}
+function boxFor(ids) {
+  const ms = ids.map(id => byId[id]).filter(Boolean);
+  if (!ms.length) return { x0: 0, y0: 0, x1: 10, y1: 10 };
+  return { x0: Math.min(...ms.map(m => m.x)) - 18, y0: Math.min(...ms.map(m => m.y)) - 30, x1: Math.max(...ms.map(m => m.x + (m.w || W))) + 18, y1: Math.max(...ms.map(m => m.y + (m.h || H))) + 18 };
+}
+function boxC(ids) { const b = boxFor(viewIds(ids)), [x0, y0] = w2c(b.x0, b.y0), [x1, y1] = w2c(b.x1, b.y1); return { x0, y0, x1, y1 }; }
+// PB-52-11：手册模式下任务范围是一组手册列，各列分别框起来再用虚线连上，不画一个把中间无关列也包进去的大框
+function boxesFor(ids) { return mode === 'manual' ? viewIds(ids).map(id => boxFor([id])) : [boxFor(viewIds(ids))]; }
+function boxesC(ids) { return boxesFor(ids).map(b => { const [x0, y0] = w2c(b.x0, b.y0), [x1, y1] = w2c(b.x1, b.y1); return { x0, y0, x1, y1 }; }); }
+
+// ---------- 连线：短的直虚线，跨模块或很远的绕曲线（PB-38-3） ----------
+const center = (m) => [m.x + (m.w || W) / 2, m.y + (m.h || H) / 2];
+function crosses(a, b, A, B) {
+  for (const o of MODS) {
+    if (o === A || o === B || o.kind === 'col' || !o.w) continue;
+    for (let k = 1; k < 20; k++) { const x = lerp(a[0], b[0], k / 20), y = lerp(a[1], b[1], k / 20); if (x > o.x - 6 && x < o.x + o.w + 6 && y > o.y - 6 && y < o.y + o.h + 6) return true; }
+  }
+  return false;
+}
+function edgePath(A, B, shortHint) {
+  const a = center(A), b = center(B), d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const short = shortHint != null ? shortHint : (d < 1.6 * Math.max(A.w || W, B.w || W) && !crosses(a, b, A, B));
+  if (short) return { d: `M${a[0]} ${a[1]}L${b[0]} ${b[1]}`, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2, short: true };
+  const nx = -(b[1] - a[1]) / d, ny = (b[0] - a[0]) / d, off = Math.min(140, d * 0.28);
+  const pick = (s) => [ (a[0] + b[0]) / 2 + nx * off * s, (a[1] + b[1]) / 2 + ny * off * s ];
+  const c1 = pick(1), c2 = pick(-1);
+  const bad = (c) => crosses(a, c, A, B) + crosses(c, b, A, B);
+  const c = bad(c1) <= bad(c2) ? c1 : c2;
+  return { d: `M${a[0]} ${a[1]}Q${c[0]} ${c[1]} ${b[0]} ${b[1]}`, mx: 0.25 * a[0] + 0.5 * c[0] + 0.25 * b[0], my: 0.25 * a[1] + 0.5 * c[1] + 0.25 * b[1], short: false };
+}
+// 手册列之间：从列顶部出发；相邻两列画直虚线，隔得远的从上方绕弧线
+function colEdge(A, B) {
+  const [L, R] = A.i < B.i ? [A, B] : [B, A], gap = R.i - L.i;
+  if (gap === 1) { const y = L.y + 22; return { d: `M${L.x + L.w} ${y}L${R.x} ${y}`, mx: (L.x + L.w + R.x) / 2, my: y + 16, short: true }; }
+  const ax = L.x + L.w / 2, bx = R.x + R.w / 2, top = L.y - 30 - gap * 22;
+  return { d: `M${ax} ${L.y}C${ax} ${top} ${bx} ${top} ${bx} ${R.y}`, mx: (ax + bx) / 2, my: L.y - 4 - gap * 16, short: false };
+}
+const edgeEls = [];
+function layoutEdges() {
+  edgeEls.forEach(({ e, p, tx }) => {
+    const A = byId[e.a], B = byId[e.b];
+    const r = mode === 'manual' ? colEdge(A, B) : edgePath(A, B, null);
+    p.setAttribute('d', r.d); p.parentNode.classList.toggle('short', r.short);
+    if (tx) { tx.setAttribute('x', r.mx); tx.setAttribute('y', r.my - 6); }
+  });
+}
+
+// ---------- 画白板 ----------
+let mdrag = null, dragMoved = false;
+function renderRanges() {
+  const g = $('ranges'); g.replaceChildren();
+  if (mode === 'git') return;
+  TASKS.forEach(t => {
+    if (!t.range || t.unlisted) return;
+    const bs = boxesFor(t.range), col = t.state === 'claimed' ? hue(M[t.claimer]) : '#6b7580';
+    const gg = mk('g', { class: 'range' }, g);
+    bs.forEach((b, k) => {
+      if (mode === 'manual') { b = { x0: b.x0 + 8, y0: b.y0 + 2 + (TASKS.indexOf(t) % 3) * 6, x1: b.x1 - 8, y1: b.y1 - 10 - (TASKS.indexOf(t) % 3) * 6 }; }
+      mk('rect', { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, rx: 16, stroke: col }, gg);
+      if (k) { const p = bs[k - 1]; mk('path', { d: `M${p.x1 - 8} ${p.y0 + 14}H${b.x0}`, class: 'rlink', stroke: col }, gg); }
+    });
+    mk('text', { x: bs[0].x0 + 12, y: bs[0].y0 + (mode === 'manual' ? -4 : 18), fill: col }, gg).textContent = `${t.id} ${t.title}${t.state === 'pending' ? '（待领取）' : ''}`;
+  });
+}
+function drawBoard() {
+  $('edges').replaceChildren(); $('mods').replaceChildren(); edgeEls.length = 0;
+  if (mode === 'git') { $('ranges').replaceChildren(); drawGit(); return; }
+  if (mode === 'manual') { drawManual(); renderRanges(); return; }
+  MODS = CODE_MODS; EDGES = CODE_EDGES; byId = Object.fromEntries(MODS.map(m => [m.id, m]));
+  EDGES.forEach(e => {
+    const g = mk('g', { class: `edge ${e.kind}${e.hot ? ' hot' : ''}` }, $('edges'));
+    const p = mk('path', {}, g), tx = mk('text', { 'text-anchor': 'middle' }, g);
+    tx.textContent = e.label + (e.hot ? `　${e.hot.map(k => M[k].name).join(' + ')} 同时在调` : '');
+    edgeEls.push({ e, p, tx });
+  });
+  MODS.forEach(m => {
+    const g = mk('g', { class: `mod ${m.kind}`, transform: `translate(${m.x} ${m.y})` }, $('mods'));
+    m.el = g; g.style.setProperty('--mh', m.hue);
+    mk('rect', { class: 'box', width: m.w, height: m.h, rx: 12 }, g);
+    if (m.kind !== 'code') mk('path', { class: 'xcross', d: `M10 10L${m.w - 10} ${m.h - 10}M${m.w - 10} 10L10 ${m.h - 10}` }, g);   // 非代码：带交叉的框
+    mk('path', { class: 'bar', d: `M14 1.2H${m.w - 14}` }, g);
+    mk('text', { class: 't', x: 14, y: 28 }, g).textContent = m.name;
+    mk('text', { class: 'k', x: 14, y: 46 }, g).textContent = KIND_NAME[m.kind] + ' · ' + m.files[1].length + ' 个文件' + (m.subs ? ` · 自动分为 ${m.subs.length} 个子模块` : '');
+    if (m.kind === 'code') {   // PB-52-14：冒烟测试状态，轻量客户端上报（smoke_report）
+      const sm = m.smoke || { state: 'none', runs: [] }, nf = sm.runs.filter(x => x.result === 'fail').length, np = sm.runs.filter(x => x.result === 'pass').length;
+      const txt = { built: `冒烟 ✓ ${np}/${sm.runs.length} · 构建完成`, failed: `冒烟 ✗ ${nf} 个失败`, testing: `冒烟测试中 ${np}/${sm.runs.length}`, none: '未做冒烟测试' }[sm.state];
+      mk('text', { class: 'smoke ' + sm.state, x: m.w - 12, y: m.subs ? 46 : m.h - 12, 'text-anchor': 'end' }, g).textContent = m.subs ? txt.split(' · ')[0] : txt;
+    }
+    (m.subs || []).forEach(s => {
+      const sx = 10 + (s.j % 2) * 110, sy = 56 + Math.floor(s.j / 2) * 40;
+      const sg = mk('g', { class: 'sub', transform: `translate(${sx} ${sy})` }, g);
+      mk('rect', { width: 104, height: 32, rx: 7 }, sg);
+      if (s.noncode) mk('path', { class: 'xcross', d: 'M5 5L99 27M99 5L5 27' }, sg);
+      const nm = s.name.length > 12 ? '…' + s.name.slice(-11) : s.name;
+      mk('text', { x: 8, y: 20 }, sg).textContent = `${nm} ${s.files.length}`;
+    });
+    g.addEventListener('mousedown', (ev) => { ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });
+    g.addEventListener('mouseenter', () => { if (!mdrag && !adrag) showPanel(m, false); });
+    g.addEventListener('click', (ev) => { ev.stopPropagation(); if (dragMoved) { dragMoved = false; return; } showPanel(m, true); });
+    g.addEventListener('mouseleave', () => { if (!m.pinned) $('panel').classList.remove('on'); });
+  });
+  layoutEdges(); renderRanges();
+}
+function drawManual() {
+  layoutManual();
+  MODS = [...DOC_COLS, ...Object.values(ENTRY)]; EDGES = MAN_EDGES; byId = Object.fromEntries(MODS.map(m => [m.id, m]));
+  EDGES.forEach(e => { const g = mk('g', { class: 'edge doc mref' }, $('edges')); const p = mk('path', {}, g), tx = mk('text', { 'text-anchor': 'middle' }, g); tx.textContent = e.label; edgeEls.push({ e, p, tx }); });
+  DOC_COLS.forEach(c => {
+    const g = mk('g', { class: 'mcol' }, $('mods')); g.style.setProperty('--mh', c.hue);
+    mk('rect', { class: 'box', x: c.x, y: c.y, width: c.w, height: c.h, rx: 12 }, g);
+    mk('path', { class: 'bar', d: `M${c.x + 14} ${c.y + 1.2}H${c.x + c.w - 14}` }, g);
+    mk('text', { class: 't', x: c.x + 14, y: c.y + 28 }, g).textContent = c.name + `　${c.items.length} 条`;
+    if (c.items.length > FOLD) {
+      const ft = mk('text', { x: c.x + 18, y: c.foldY + 15, class: 'mfold' }, g);
+      ft.textContent = c.more ? '收起' : `还有 ${c.items.length - FOLD} 条，展开`;
+      ft.addEventListener('click', (ev) => { ev.stopPropagation(); c.more = !c.more; drawBoard(); });
+    }
+    c.items.forEach(e => {
+      if (e.hidden) return;
+      const eg = mk('g', { class: 'ment' + (e.open ? ' open' : ''), transform: `translate(${e.x} ${e.y})` }, g);
+      mk('rect', { width: e.w, height: e.h, rx: 6 }, eg);
+      mk('text', { x: 8, y: 15, class: 'eid' }, eg).textContent = e.eid;
+      mk('text', { x: 62, y: 15, class: 'etl' }, eg).textContent = [...e.title].slice(0, 12).join('') + ([...e.title].length > 12 ? '…' : '');
+      if (e.open) {
+        snippet(e).forEach((l, i) => { mk('text', { x: 8, y: 36 + i * 15, class: 'esn' }, eg).textContent = l; });
+        const a = mk('text', { x: 8, y: e.h - 8, class: 'eopen' }, eg); a.textContent = '在侧栏打开 →';
+        a.addEventListener('click', (ev) => { ev.stopPropagation(); if (!window.openEntry(e.col, e.eid)) say('这一条没有正文'); });
+      }
+      eg.addEventListener('click', (ev) => { ev.stopPropagation(); e.open = !e.open; drawBoard(); });
+    });
+  });
+  layoutEdges();
+}
+function showPanel(m, pin) {
+  MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); });
+  if (pin) { m.pinned = true; m.el.classList.add('sel'); }
+  const p = $('panel'); p.replaceChildren();
+  const h = document.createElement('h3'); h.textContent = m.name; p.appendChild(h);
+  p.appendChild(div('meta', KIND_NAME[m.kind] + ' · 悬浮查看，点击固定，可拖动'));
+  const ul = document.createElement('ul'), li = document.createElement('li'); li.className = 'dir';
+  const sp = document.createElement('span'); sp.textContent = m.files[0]; li.appendChild(sp);
+  const sub = document.createElement('ul');
+  const list = m.subs ? m.subs.map(s => s.name + `（${s.files.length} 个文件）`) : m.files[1];
+  list.forEach(fn => {
+    const x = document.createElement('li'); x.textContent = (isNonCode(fn) || m.kind !== 'code' ? '⊠ ' : '') + fn; x.className = 'flink';
+    x.onclick = (ev) => { ev.stopPropagation(); window.openFilePath(m.files[0] + fn); };
+    const w = m.work.find(([, f]) => f === fn || (m.subs && f.startsWith(fn.split('（')[0])));
+    if (w) { const s = document.createElement('span'); s.className = 'who'; s.textContent = '← ' + M[w[0]].name + '：' + w[2]; x.appendChild(s); }
+    sub.appendChild(x);
+  });
+  li.appendChild(sub); ul.appendChild(li); p.appendChild(ul);
+  const sm = m.smoke;
+  if (m.kind === 'code' && sm) {
+    const hd = { built: '冒烟测试：构建完成，下面是用过的脚本', failed: '冒烟测试：有失败', testing: '冒烟测试：进行中', none: '冒烟测试：还没有' }[sm.state];
+    p.appendChild(div('meta smokehd ' + sm.state, hd + '（轻量客户端 smoke_report 上报）'));
+    if (sm.state !== 'none') {
+      const tl = document.createElement('ul'); tl.className = 'smokes';
+      sm.runs.forEach(x => {
+        const li2 = document.createElement('li'); li2.className = x.result;
+        li2.textContent = `${{ pass: '✓', fail: '✗', run: '…' }[x.result]} ${x.script}`;
+        const w2 = document.createElement('span'); w2.className = 'who'; w2.textContent = `${M[x.who] ? M[x.who].name : x.who} · ${x.when}`; li2.appendChild(w2);
+        li2.title = x.cmd; li2.onclick = (ev) => { ev.stopPropagation(); window.openFilePath(m.files[0] + x.script); };
+        tl.appendChild(li2);
+      });
+      p.appendChild(tl);
+    }
+  }
+  p.classList.add('on');
+}
+$('cv').addEventListener('click', () => { MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); }); $('panel').classList.remove('on'); });
+
+// ---------- git 树模式（PB-35） ----------
+function drawGit() {
+  const R = window.PB_REPO, byH = Object.fromEntries(R.commits.map(c => [c.h, c])), pos = {}, nodes = [];
+  const main = []; for (let h = R.branches.main; h; h = byH[h].parent) main.unshift(h);
+  // PB-52-9：真实拓扑。合并提交的第二父（PR 分支上的提交）画在上方一行，从分叉点出去、在合并点合回
+  let gx = 90, lane = 0;
+  main.forEach((h) => {
+    const c = byH[h];
+    if (c.merge && byH[c.merge]) {
+      const side = []; for (let x = c.merge; x && byH[x] && !pos[x] && !main.includes(x); x = byH[x].parent) side.unshift(x);
+      const y = lane++ % 2 ? 150 : 110;
+      side.forEach(x => { gx += 80; pos[x] = [gx, y]; });
+    }
+    gx += side0(c) ? 80 : 110; pos[h] = [gx - (main[0] === h ? 0 : 0), 220];
+  });
+  function side0(c) { return !!(c.merge && byH[c.merge]); }
+  Object.entries(R.branches).forEach(([b, head], bi) => {
+    if (b === 'main') return;
+    const line = []; for (let h = head; h && !pos[h]; h = byH[h].parent) line.unshift(h);
+    line.forEach(h => { const pp = pos[byH[h].parent]; pos[h] = [pp[0] + 120, 90 - (bi - 1) * 60]; });
+  });
+  R.commits.forEach(c => { if (pos[c.h]) nodes.push({ id: 'c:' + c.h, kind: 'git', commit: c, x: pos[c.h][0] - 12, y: pos[c.h][1] - 12, w: 24, h: 24, parent: c.parent && 'c:' + c.parent, merge: c.merge && pos[c.merge] && 'c:' + c.merge }); });
+  const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0];
+  const working = Object.values(M).filter(m => (m.state === 'orbit' || m.state === 'box') && !m.offline);
+  if (window.pbWebSteps && window.pbWebSteps() > 0 && !working.includes(M.me)) working.push(M.me);
+  working.forEach((m, i) => nodes.push({ id: 'wip-' + m.k, kind: 'wip', who: m.k, x: hx + 170 - 12, y: 330 + i * 52 - 12, w: 24, h: 24, parent: head }));
+  // PB-52-12：git 树里任务不画框：还没开始的是从主干头拉出的灰线，进行中的是领取人那条虚线分叉
+  const tx0 = hx + 12;
+  TASKS.filter(t => !t.unlisted).forEach((t, i) => {
+    const w = t.claimer && byId_wip(t.claimer);
+    if (t.state === 'claimed' && w) { w.task = t; return; }
+    nodes.push({ id: 'task-' + t.id, kind: 'task', task: t, x: tx0 + 150, y: 120 - i * 34 - 12, w: 24, h: 24, parent: head });
+  });
+  function byId_wip(k) { return nodes.find(n => n.id === 'wip-' + k); }
+  MODS = nodes; byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  nodes.filter(n => n.kind === 'task').forEach(n => {
+    const P = byId[n.parent], ax = P.x + 12, ay = P.y + 12, bx = n.x + 12, by = n.y + 12, mx = (ax + bx) / 2;
+    mk('path', { d: `M${ax} ${ay}C${mx} ${ay} ${mx} ${by} ${bx} ${by}`, class: 'gl todo' }, $('edges'));
+    mk('text', { x: bx + 8, y: by + 4, class: 'gtask' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（还没开始）`;
+  });
+  nodes.filter(n => n.kind === 'wip' && n.task).forEach(n => {
+    mk('text', { x: n.x + 12 + 14, y: n.y + 12 - 10, class: 'gtask on' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（进行中）`;
+  });
+  nodes.forEach(n => {
+    // ----2026-12-18 17:15 区分未领取任务与成员分支，避免 Git 树中断 BH-8s
+    if (!n.parent || n.kind === 'task') return; const P = byId[n.parent];
+    const ax = P.x + 12, ay = P.y + 12, bx = n.x + 12, by = n.y + 12, mx = (ax + bx) / 2;
+    mk('path', { d: `M${ax} ${ay}C${mx} ${ay} ${mx} ${by} ${bx} ${by}`, class: 'gl' + (n.kind === 'wip' ? ' wip' : '') }, $('edges'));
+    if (n.merge) { const Q = byId[n.merge], qx = Q.x + 12, qy = Q.y + 12, m2 = (qx + bx) / 2; mk('path', { d: `M${qx} ${qy}C${m2} ${qy} ${m2} ${by} ${bx} ${by}`, class: 'gl' }, $('edges')); }
+  });
+  nodes.forEach(n => {
+    const g = mk('g', { class: 'gnode ' + n.kind, transform: `translate(${n.x + 12} ${n.y + 12})` }, $('mods')); n.el = g;
+    mk('circle', { r: n.kind === 'task' ? 4 : n.kind === 'wip' ? 7 : 9 }, g);
+    if (n.kind === 'git') {
+      mk('text', { y: -17, 'text-anchor': 'middle', class: 'gm' }, g).textContent = [...n.commit.msg].slice(0, 9).join('') + (n.commit.msg.length > 9 ? '…' : '');
+      mk('text', { y: 25, 'text-anchor': 'middle', class: 'gh' }, g).textContent = n.commit.h;
+      const tip = Object.entries(R.branches).find(([, h]) => h === n.commit.h);
+      if (tip) mk('text', { y: 39, 'text-anchor': 'middle', class: 'gb' }, g).textContent = '⎇ ' + tip[0];
+      g.addEventListener('click', (ev) => { ev.stopPropagation(); window.openCommit(n.commit.h); });
+    } else if (n.kind === 'wip') {
+      const m = M[n.who];
+      mk('text', { x: 16, y: 4, class: 'gw' }, g).textContent = `refs/pb/${m.mod || 'ui'}/${n.who === 'me' ? 'web-我' : m.name + '-机'}/wip` + (n.who === 'me' ? ` · ${window.pbWebSteps()} 步` : '');
+    }
+    g.addEventListener('mouseenter', () => showGitPanel(n));
+    g.addEventListener('mouseleave', () => $('panel').classList.remove('on'));
+  });
+}
+function showGitPanel(n) {
+  const p = $('panel'); p.replaceChildren();
+  const h = document.createElement('h3'); p.appendChild(h);
+  if (n.kind === 'git') {
+    const c = n.commit; h.textContent = c.msg;
+    p.appendChild(div('meta', `${M[c.author] ? M[c.author].name : c.author} · ${c.when} · ${c.h} · 点击看 diff`));
+    const ul = document.createElement('ul'); Object.keys(c.files).forEach(f => { const li = document.createElement('li'); li.textContent = f; ul.appendChild(li); }); p.appendChild(ul);
+  } else if (n.kind === 'task') {
+    h.textContent = n.task.id + ' ' + n.task.title;
+    p.appendChild(div('meta', n.task.desc || '等待领取'));
+  } else { h.textContent = M[n.who].name + ' 的影子链'; p.appendChild(div('meta', '这台机器还没进入真实提交的步，提交后并入主干')); }
+  // ----2026-12-18 17:15 区分未领取任务与成员分支，避免 Git 树中断 BH-8e
+  p.classList.add('on');
+}
+window.onWebSteps = () => { if (mode === 'git') drawBoard(); };
+
+// 切换模式时把内容整体放进视野
+function fitView() {
+  const r = cvr(), xs = MODS.filter(m => m.kind !== 'entry');
+  if (!xs.length) return;
+  const x0 = Math.min(...xs.map(m => m.x)), y0 = Math.min(...xs.map(m => m.y)) - (mode === 'manual' ? 110 : 30);
+  const x1 = Math.max(...xs.map(m => m.x + (m.w || W))), y1 = Math.max(...xs.map(m => m.y + (m.h || H)));
+  const top = 112, bottom = 54;
+  vs = Math.min(1, (r.width - 40) / (x1 - x0), (r.height - top - bottom) / (y1 - y0));
+  vx = 20 - x0 * vs + Math.max(0, (r.width - 40 - (x1 - x0) * vs) / 2); vy = top - y0 * vs; applyView();
+}
+// ---------- 平移、缩放、拖模块 ----------
+let pan = null;
+$('cv').addEventListener('wheel', (e) => { e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), r = cvr(), px = e.clientX - r.left, py = e.clientY - r.top; vx = px - (px - vx) * k; vy = py - (py - vy) * k; vs *= k; applyView(); }, { passive: false });
+// PB-52-2：中键按住拖动视角；左键在空白处拖出矩形 = 画任务范围（框住的模块）
+let sel = null;
+$('cv').addEventListener('mousedown', (e) => {
+  if (e.button === 1) { e.preventDefault(); pan = [e.clientX - vx, e.clientY - vy]; return; }
+  if (e.button !== 0 || e.target.closest('.mod')) return;
+  sel = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
+});
+$('cv').addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+function selRect() { return { x: Math.min(sel.x0, sel.x1), y: Math.min(sel.y0, sel.y1), w: Math.abs(sel.x1 - sel.x0), h: Math.abs(sel.y1 - sel.y0) }; }
+function selMods(b = selRect()) {
+  const r = cvr(), w0 = (b.x - r.left - vx) / vs, h0 = (b.y - r.top - vy) / vs, w1 = w0 + b.w / vs, h1 = h0 + b.h / vs;
+  return MODS.filter(m => m.kind !== 'entry' && m.x < w1 && m.x + (m.w || W) > w0 && m.y < h1 && m.y + (m.h || H) > h0);
+}
+function endSel() {
+  const b = selRect(); $('fxSel').setAttribute('display', 'none'); sel = null;
+  if (b.w < 12 || b.h < 12) return;
+  if (mode !== 'code') return say('任务范围在「代码模块」模式下画（手册和 git 模式只看）');
+  const ids = [...new Set(selMods(b).map(m => m.id))];
+  if (!ids.length) return say('框里没有模块，没有建任务');
+  const tk = { id: newId(), title: '新任务（拖框画出的范围）', desc: '范围：' + ids.map(i => byId[i] ? byId[i].name : i).join('、'), state: 'pending', poster: 'me', range: ids, src: 'auto' };
+  TASKS.unshift(tk); renderTasks(); renderRanges(); toast(`画出范围 → ${tk.id}（${ids.length} 个模块），拖形象进框就能指派`);
+}
+window.addEventListener('mousemove', (e) => {
+  if (adrag) return dragAvatarMove(e);
+  if (mdrag) {
+    const dx = (e.clientX - mdrag.sx) / vs, dy = (e.clientY - mdrag.sy) / vs;
+    if (Math.abs(dx) + Math.abs(dy) > 3 / vs) mdrag.moved = true;
+    mdrag.m.x = mdrag.ox + dx; mdrag.m.y = mdrag.oy + dy;
+    mdrag.m.el.setAttribute('transform', `translate(${mdrag.m.x} ${mdrag.m.y})`);
+    layoutEdges(); renderRanges();
+  } else if (pan) { vx = e.clientX - pan[0]; vy = e.clientY - pan[1]; applyView(); }
+  else if (sel) {
+    sel.x1 = e.clientX; sel.y1 = e.clientY; const b = selRect();
+    const el = $('fxSel'); el.setAttribute('display', ''); el.setAttribute('x', b.x); el.setAttribute('y', b.y); el.setAttribute('width', b.w); el.setAttribute('height', b.h);
+  }
+});
+window.addEventListener('mouseup', (e) => { if (adrag) return dragAvatarEnd(e); if (sel) endSel(); if (mdrag) dragMoved = mdrag.moved; mdrag = null; pan = null; });
+
+// ---------- 任务栏 ----------
+function renderTasks() {
+  const box = $('tasks');
+  TASKS.filter(t => !t.unlisted).forEach(t => {
+    if (!t.el) { t.el = div('task'); t.el.onclick = () => t.el.classList.toggle('open'); }
+    const c = t.el, open = c.classList.contains('open');
+    c.replaceChildren();
+    c.appendChild(div('id', t.id + (t.state === 'claimed' ? ' · 虚影' : '')));
+    c.appendChild(div('ti', t.title));
+    const rs = t.range ? '范围：' + viewIds(t.range).map(nameOf).join('、') + '（' + SRC[t.src] + '）' : '范围：未画';
+    c.appendChild(div('st', (t.state === 'pending' ? '待领取' : '已被 ' + M[t.claimer].name + ' 领取') + ' · ' + rs));
+    c.appendChild(div('more', `描述：${t.desc}\n发布者：${M[t.poster].name}\n领取者：${t.claimer ? M[t.claimer].name : '—'}`));
+    c.classList.toggle('ghost', t.state === 'claimed'); c.classList.toggle('open', open);
+    box.appendChild(c);
+  });
+  $('slots').textContent = `并行 ${usedSlots()}/${SLOTS}`;
+}
+const barPoint = () => { const r = $('tasks').getBoundingClientRect(); return [r.left + r.width * 0.72, r.top + 26]; };
+const cardPoint = (t) => () => { const r = t.el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+
+// ---------- 轻量客户端消息（PB-40-4）：一行短格式 ----------
+function toast(text, cls) {
+  const t = div('toast ' + (cls || ''), text); $('toasts').prepend(t);
+  setTimeout(() => t.classList.add('gone'), 6000); setTimeout(() => t.remove(), 6600);
+}
+const toAgent = (m, line) => toast(`→ ${m.name} 的轻量客户端：${line}`);
+const fromAgent = (m, text) => toast(`← ${m.name} 的 agent：${text}`, 'in');
+
+// ---------- 形象层 ----------
+Object.values(M).forEach(m => {
+  m.g = mk('g', {}, $('fxAv')); m.holder = mk('g', {}, m.g);
+  m.bub = mk('g', { display: 'none' }, m.g);
+  mk('rect', { x: 16, y: -38, width: 54, height: 17, rx: 8.5, class: 'bub', stroke: hue(m) }, m.bub);
+  m.bubT = mk('text', { x: 43, y: -26.5, 'text-anchor': 'middle', class: 'bubt' }, m.bub);
+  m.nameT = mk('text', { x: 0, y: 30, 'text-anchor': 'middle', class: 'avname' }, m.g); m.nameT.textContent = m === M.me ? '我' : m.name;   // PB-52-6
+  m.tag = mk('text', { x: 0, y: 42, 'text-anchor': 'middle', class: 'avtag' }, m.g);
+  m.line = mk('path', { class: 'tline', stroke: hue(m), display: 'none' }, $('fxLines'));
+});
+function ensureSlot(m) { if (m.slot) return; m.slot = div('m'); m.slotAv = div('av'); m.slot.appendChild(m.slotAv); m.slot.appendChild(div('', m.name)); $('restRow').appendChild(m.slot); }
+function dropSlot(m) { if (m.slot) { m.slot.remove(); m.slot = null; } }
+Object.values(M).forEach(m => { if (m.state === 'rest') ensureSlot(m); });
+
+// 锚点：形象跟随的目标点；锚点本身按原来的速度移动，形象用弹簧加阻尼跟随锚点（PB-39）
+function moveAnchor(m, tx, ty, dt, sp) {
+  const dx = tx - m.ax, dy = ty - m.ay, d = Math.hypot(dx, dy);
+  if (d < 0.01) return 0;
+  const step = Math.min(d, sp * dt, Math.max(d * Math.min(1, dt * 1.5), 15 * dt));
+  m.ax += dx / d * step; m.ay += dy / d * step; return d - step;
+}
+const inBoxState = (m) => m.state === 'box' || m.state === 'pendbox' || m.state === 'squeezed';
+function freeGoal(m, t) {
+  if (m.state === 'rest') { const s = m.slotAv.getBoundingClientRect(); return [s.left + s.width / 2, s.top + s.height / 2, 150]; }
+  if (m.state === 'orbit' || (inBoxState(m) && mode === 'git')) {
+    const mod = viewMod(m); if (!mod) { m.state = 'wander'; return [m.ax, m.ay, 40]; }
+    const mw = mod.w || W, mh = mod.h || H, [cx, cy] = w2c(mod.x + mw / 2, mod.y + mh / 2), a = t * 0.22 + m.ph;
+    return [cx + Math.cos(a) * (mw / 2 * vs + 26), cy + Math.sin(a) * (mh / 2 * vs + 24), 120];
+  }
+  if (inBoxState(m)) {
+    const tk = TASKS.find(x => x.id === m.task);
+    if (!tk || !tk.range) { m.state = 'wander'; return [m.ax, m.ay, 40]; }
+    const b = boxC(tk.range);
+    if (m.state === 'pendbox') return [b.x0 - 24, lerp(b.y0, b.y1, 0.5), 150];          // 待确认：停在框边
+    if (m.state === 'squeezed') return [b.x1 + 30, lerp(b.y0, b.y1, 0.5) + Math.sin(t) * 6, 150];   // 被挤出框外等空位
+    const near = m.wt && Math.hypot(m.wt[0] - m.ax, m.wt[1] - m.ay) < 6;
+    const inside = m.wt && m.wt[0] > b.x0 + 16 && m.wt[0] < b.x1 - 16 && m.wt[1] > b.y0 + 30 && m.wt[1] < b.y1 - 16;
+    if (!inside || near || t > m.wn) { m.wt = [lerp(b.x0 + 26, b.x1 - 26, Math.random()), lerp(b.y0 + 42, b.y1 - 24, Math.random())]; m.wn = t + 2 + Math.random() * 3; }
+    return [m.wt[0], m.wt[1], inside ? 30 : 150];
+  }
+  if (m.tow) { const o = m.tow; return [o.x - 56, o.y - 34, 600]; }   // 拖别人时，我的形象靠过去发牵引光束
+  // 游荡：目标存世界坐标，平移白板时跟着走
+  const r = cvr();
+  const near = m.ww && Math.hypot(w2c(...m.ww)[0] - m.ax, w2c(...m.ww)[1] - m.ay) < 6;
+  if (!m.ww || near || t > m.wn) { m.ww = c2w(r.left + 50 + Math.random() * (r.width - 100), r.top + 120 + Math.random() * (r.height - 190)); m.wn = t + 3 + Math.random() * 4; }
+  const [gx, gy] = w2c(...m.ww); return [gx, gy, 40];
+}
+function drawRect(a, e, m) {
+  const r = $('fxDraw');
+  r.setAttribute('x', Math.min(a[0], e[0])); r.setAttribute('y', Math.min(a[1], e[1]));
+  r.setAttribute('width', Math.abs(e[0] - a[0])); r.setAttribute('height', Math.abs(e[1] - a[1]));
+  r.setAttribute('stroke', hue(m)); r.setAttribute('display', '');
+}
+function runScript(m, t, dt) {
+  const s = m.script[0];
+  if (!s) return false;
+  if (s.fly) { const [tx, ty] = s.fly(); const left = moveAnchor(m, tx, ty, dt, reduce ? 1e7 : 280); if (left < 3 && Math.hypot(m.x - tx, m.y - ty) < 8) m.script.shift(); return true; }
+  if (s.draw) {
+    if (s.t0 == null) { s.t0 = t; const b = boxC(s.mods); s.a = [b.x0, b.y0]; s.b = [b.x1, b.y1]; m.nobob = true; }
+    const u = reduce ? 1 : Math.min(1, (t - s.t0) / 1.3), e = u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+    m.ax = m.x = lerp(s.a[0], s.b[0], e); m.ay = m.y = lerp(s.a[1], s.b[1], e); m.vx = m.vy = 0;   // 眼点就是笔尖
+    drawRect(s.a, [m.x, m.y], m);
+    if (u >= 1) {
+      $('fxDraw').setAttribute('display', 'none'); m.nobob = false;
+      s.task.range = s.mods.slice(); s.task.src = s.src;
+      if (!TASKS.includes(s.task)) { s.task.unlisted = true; TASKS.unshift(s.task); }
+      renderRanges(); renderTasks(); m.script.shift();
+    }
+    return true;
+  }
+  if (s.spit) {
+    const tk = s.spit;
+    if (s.t0 == null) {
+      s.t0 = t; tk.unlisted = false;
+      if (!TASKS.includes(tk)) TASKS.unshift(tk);
+      renderTasks(); $('tasks').prepend(tk.el); tk.el.classList.add('new');
+      const rc = tk.el.getBoundingClientRect(); s.to = [rc.left + rc.width / 2, rc.top + rc.height / 2]; s.from = [m.x, m.y];
+      s.bg = mk('g', {}, $('fxBub'));
+      mk('rect', { x: -32, y: -10, width: 64, height: 20, rx: 10, class: 'bub', stroke: hue(m) }, s.bg);
+      mk('text', { y: 3.5, 'text-anchor': 'middle', class: 'bubt' }, s.bg).textContent = tk.id;
+    }
+    const u = reduce ? 1 : Math.min(1, (t - s.t0) / 0.75), e = 1 - Math.pow(1 - u, 3);
+    s.bg.setAttribute('transform', `translate(${lerp(s.from[0], s.to[0], e)} ${lerp(s.from[1], s.to[1], e) - Math.sin(u * Math.PI) * 36}) scale(${0.5 + 0.5 * e})`);
+    if (u >= 1) { s.bg.remove(); tk.el.classList.remove('new'); m.script.shift(); }
+    return true;
+  }
+  if (s.call) { s.call(); m.script.shift(); return true; }
+  if (s.wait) { if (s.t0 == null) s.t0 = t; if (t - s.t0 >= s.wait) m.script.shift(); return true; }
+  m.script.shift(); return true;
+}
+
+// ---------- 拖动形象来分配任务（PB-40） ----------
+let adrag = null;
+function avatarAt(x, y) {
+  let best = null, bd = 1e9;
+  Object.values(M).forEach(m => { const d = Math.hypot(m.x - x, m.y - y), lim = 22 * Math.max(m.sc || 1, .5); if (d < lim && d < bd && !m.script.length && !m.hidden) { bd = d; best = m; } });
+  return best;
+}
+function taskBoxAt(x, y) {
+  if (mode === 'git') return null;
+  return TASKS.find(t => t.range && !t.unlisted && boxesC(t.range).some(b => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1));
+}
+const inRest = (x, y) => { const r = document.querySelector('.rest').getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
+function previewText(m, x, y) {
+  const tk = taskBoxAt(x, y), self = m === M.me;
+  if (inRest(x, y)) return '松手取消';
+  if (m.state === 'rest') return tk ? `提醒 ${m.name} 上线，上线后接手 ${tk.id}` : `提醒 ${m.name} 上线`;
+  if (tk) return self ? (tk.state === 'pending' ? `我来领取 ${tk.id}` : `我加入 ${tk.id}`) : `指派给 ${m.name}：${tk.id}`;
+  return self ? (m.task ? `我退出 ${m.task}` : '放回白板') : (m.task ? `请 ${m.name} 退出 ${m.task}` : `${m.name} 当前没有任务`);
+}
+window.addEventListener('mousedown', (e) => {
+  if (!document.body.classList.contains('bm') || document.body.classList.contains('ex') || e.button !== 0) return;
+  if (e.target.closest('#taskbar') || e.target.closest('header')) return;
+  const m = avatarAt(e.clientX, e.clientY); if (!m) return;
+  e.preventDefault(); e.stopPropagation();
+  adrag = { m, x: e.clientX, y: e.clientY, was: m.state };
+  m.dragging = true; if (m !== M.me && M.me.state === 'wander' && !M.me.script.length) M.me.tow = m;
+  $('dragTip').style.display = 'block';
+}, true);
+function dragAvatarMove(e) {
+  const m = adrag.m; adrag.x = e.clientX; adrag.y = e.clientY;
+  m.x = m.ax = e.clientX; m.y = m.ay = e.clientY; m.vx = m.vy = 0;
+  const tip = $('dragTip'); tip.textContent = previewText(m, e.clientX, e.clientY) + '（Esc 取消）';
+  tip.style.left = (e.clientX + 18) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+}
+function endDrag() { if (!adrag) return; adrag.m.dragging = false; M.me.tow = null; $('dragTip').style.display = 'none'; const a = adrag; adrag = null; return a; }
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && adrag) { endDrag(); say('已取消'); } });
+function leaveTask(m) {
+  const tk = TASKS.find(x => x.id === m.task);
+  if (tk && tk.claimer === m.k) { tk.state = 'pending'; tk.claimer = null; tk.busy = false; }
+  m.task = null; m.carry = null; m.state = 'wander'; m.ww = null; renderTasks(); renderRanges();
+  fillSlots();
+}
+// 有人退出、空出位子：被挤在框外等空位的人自动进框
+function fillSlots() {
+  Object.values(M).filter(x => x.state === 'squeezed').forEach(x => {
+    if (usedSlots() >= SLOTS) return;
+    const tk = TASKS.find(y => y.id === x.task); x.tagText = '';
+    if (tk) { toAgent(x, `pb! slot task=${tk.id}`); joinTask(x, tk); } else { x.state = 'wander'; x.task = null; }
+  });
+}
+function joinTask(m, tk) {
+  if (m.task && m.task !== tk.id) leaveTask(m);
+  if (tk.state === 'pending') { tk.state = 'claimed'; tk.claimer = m.k; m.carry = tk; }
+  m.task = tk.id; m.state = 'box'; m.wt = null; renderTasks(); renderRanges();
+}
+function dragAvatarEnd(e) {
+  const a = endDrag(); const m = a.m, x = e.clientX, y = e.clientY, tk = taskBoxAt(x, y);
+  if (inRest(x, y)) return;
+  if (m.state === 'rest') {                       // 提醒上线；拖进框 = 上线后接手
+    toAgent(m, tk ? `pb! wake from=我 task=${tk.id}` : 'pb! wake from=我');
+    if (tk) { dropSlot(m); m.task = tk.id; m.state = 'box'; m.offline = true; m.wt = null; }
+    setTimeout(() => comeOnline(m), 5000);
+    return;
+  }
+  if (m === M.me) {
+    if (tk) { if (tk.claimer && tk.claimer !== 'me') toAgent(M[tk.claimer], `pb! join ${tk.id} from=我`); joinTask(m, tk); say(`我进入 ${tk.id}`); }
+    else if (m.task) { const id = m.task; leaveTask(m); say(`我退出 ${id}`); }
+    return;
+  }
+  if (tk) {
+    toAgent(m, `pb! assign ${tk.id} from=我`);
+    const prev = m.state; m.pendTask = tk.id; m.state = 'pendbox'; m.task = tk.id; m.tagText = '待确认';
+    setTimeout(() => { m.tagText = ''; fromAgent(m, '接受'); joinTask(m, tk); }, 3000);
+    m.prevState = prev;
+  } else if (m.task) {
+    const id = m.task; toAgent(m, `pb! leave ${id} from=我`);
+    m.tagText = '待确认';
+    setTimeout(() => { m.tagText = ''; fromAgent(m, '已退出'); leaveTask(m); }, 2500);
+  } else say(`${m.name} 当前没有任务`);
+}
+function comeOnline(m) {
+  fromAgent(m, '已上线');
+  m.offline = false;
+  if (inBoxState(m) && usedSlots() > SLOTS) { m.state = 'squeezed'; m.tagText = '等空位'; toAgent(m, `pb! full task=${m.task}`); }   // 空位满了：挤出范围框
+  else if (inBoxState(m)) { const tk = TASKS.find(x => x.id === m.task); if (tk) joinTask(m, tk); }
+  else if (m.state === 'rest') { dropSlot(m); m.state = 'wander'; m.ww = null; }
+  renderTasks();
+}
+
+// ---------- 演示按钮 ----------
+const freeWanderer = () => Object.values(M).find(m => m.state === 'wander' && !m.script.length && m !== M.me && !m.dragging);
+const newId = () => 'pb-' + Math.floor(Math.random() * 65536).toString(16).padStart(4, '0');
+const TITLES = [['THA3 图源接入 live 链', '把 THA3 也接进 THA4 的 live 场景链', ['tha3', 'ui']], ['蒸馏进度条', '训练与蒸馏界面显示剩余时间', ['train', 'ui']], ['部署脚本校验权重哈希', 'DEPLOY 安装后核对五个教师权重', ['pkg', 'poser']]];
+let ti = 0;
+$('btnPostR').onclick = () => {
+  if (mode === 'git') return say('git 树模式不画范围，请切回代码模块或手册条目模式');
+  window.showPane('tasks');
+  const m = freeWanderer(); if (!m) return say('没有空闲的游荡成员');
+  const [title, desc, guess] = TITLES[ti++ % TITLES.length];
+  const tk = { id: newId(), title, desc, state: 'pending', poster: m.k, range: null, src: 'none', guess };
+  m.script = [{ fly: () => { const b = boxC(guess); return [b.x0, b.y0]; } }, { draw: true, mods: guess, task: tk, src: 'auto' }, { fly: barPoint }, { spit: tk }, { wait: .3 }];
+  say(`${m.name}：用眼点拉框 → 飞到任务栏吐出任务`);
+};
+$('btnPost').onclick = () => {
+  window.showPane('tasks');
+  const m = freeWanderer(); if (!m) return say('没有空闲的游荡成员');
+  const tk = { id: newId(), title: '整理 README 措辞', desc: '「源码公开」措辞统一', state: 'pending', poster: m.k, range: null, src: 'none', guess: ['launch'] };
+  m.script = [{ fly: barPoint }, { spit: tk }, { wait: .3 }];
+  say(`${m.name}：不画范围，直接飞去吐出任务`);
+};
+$('btnClaim').onclick = () => {
+  if (mode === 'git') return say('git 树模式不画范围，请切回代码模块或手册条目模式');
+  window.showPane('tasks');
+  const tk = TASKS.find(x => x.state === 'pending' && !x.unlisted && !x.busy); if (!tk) return say('任务板上没有待领取的任务');
+  const m = freeWanderer(); if (!m) return say('没有空闲的游荡成员');
+  tk.busy = true;
+  m.script = [{ fly: cardPoint(tk) }, { wait: .25 }, { call: () => { tk.state = 'claimed'; tk.claimer = m.k; m.task = tk.id; m.carry = tk; m.mod = (tk.range || tk.guess)[0]; renderTasks(); renderRanges(); } }];
+  if (tk.range) m.script.push({ fly: () => { const b = boxC(tk.range); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]; } }, { call: () => { m.state = 'box'; } });
+  else m.script.push({ fly: () => { const b = boxC(tk.guess); return [b.x0, b.y0]; } }, { draw: true, mods: tk.guess, task: tk, src: 'claimed' }, { call: () => { m.state = 'box'; } });
+  say(`${m.name}：拖走 ${tk.id}${tk.range ? '，飞进范围框' : '，评估后补画范围'}`);
+};
+$('btnIdle').onclick = () => {
+  const m = Object.values(M).find(x => !x.script.length && (x.state === 'orbit' || x.state === 'wander') && !x.carry && x !== M.me); if (!m) return say('没有可以进入休息的成员');
+  ensureSlot(m); m.state = 'rest'; m.offline = true; renderTasks(); say(`${m.name}：30 分钟无行动，进入休息区`);
+};
+$('btnWake').onclick = () => {
+  const m = Object.values(M).find(x => x.state === 'rest'); if (!m) return say('休息区没有人');
+  comeOnline(m); say(`${m.name}：上线，开始游荡`);
+};
+$('btnMode').onclick = () => {
+  mode = { code: 'manual', manual: 'git', git: 'code' }[mode];
+  $('btnMode').textContent = { code: '代码模块模式', manual: '手册条目模式', git: 'git 树模式' }[mode];
+  $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
+  $('panel').classList.remove('on'); drawBoard(); renderTasks(); fitView();
+  Object.values(M).forEach(m => { m.wt = null; m.ww = null; });
+  say({ code: '代码模块模式：手册不在这里显示，默认是所有范围的共同部分', manual: '手册条目模式：横排列出手册，点条目展开', git: 'git 树模式：点提交看 diff；这个模式不画范围' }[mode]);
+};
+
+// ---------- 好友（PB-46） ----------
+{
+  const FR = [['Nora', '在线'], ['Kai', '休息中'], ['老周', '离线'], ['Ivy', '离线']];
+  const p = $('p-friends');
+  p.appendChild(div('ph', '好友'));
+  p.appendChild(div('note', '当前团队：quibit（一个项目一个团队）。从好友里选人，生成只有他能用的邀请码。'));
+  FR.forEach(([n, s]) => {
+    const r = div('row'); r.appendChild(div('', n)); const sm = document.createElement('small'); sm.textContent = s; r.appendChild(sm);
+    const b = document.createElement('button'); b.textContent = '邀请进团队'; b.style.marginTop = '4px';
+    b.onclick = (ev) => { ev.stopPropagation(); const code = 'INV-' + Math.random().toString(36).slice(2, 8).toUpperCase(); sm.textContent = `${s} · 定向邀请码 ${code}（仅限 ${n}，24 小时内有效）`; };
+    r.appendChild(b); p.appendChild(r);
+  });
+}
+
+// ---------- 初始化 ----------
+drawBoard(); renderTasks();
+fitView();
+Object.values(M).forEach(m => { const g = freeGoal(m, 0); m.x = m.ax = g[0]; m.y = m.ay = g[1]; });
+
+// ---------- 个人形象编辑 ----------
+const symInputs = [];
+for (let i = 0; i < 6; i++) {
+  const l = document.createElement('label'), cap = document.createElement('span'), inp = document.createElement('input');
+  inp.type = 'text'; inp.value = mine.sym[i] || ''; inp.placeholder = '—';
+  inp.addEventListener('input', () => { mine.sym[i] = inp.value; showJson(); });
+  l.appendChild(cap); l.appendChild(inp); $('syms').appendChild(l); symInputs.push({ cap });
+}
+function relabel() {
+  const r = ((mine.rot % 6) + 6) % 6;
+  symInputs.forEach((s, i) => { s.cap.textContent = PBAvatar.EDGE_NAMES[(i + r) % 6] + '边'; });
+  $('rotV').textContent = `当前 ${r * 60}°`;
+}
+$('rotL').onclick = () => { mine.rot = (((mine.rot || 0) - 1) % 6 + 6) % 6; relabel(); showJson(); };
+$('rotR').onclick = () => { mine.rot = ((mine.rot || 0) + 1) % 6; relabel(); showJson(); };
+$('hue').value = mine.hue; $('hue').addEventListener('input', () => { mine.hue = +$('hue').value; showJson(); });
+const ACC_NAME = { antenna: '天线', halo: '光环', crown: '冠', orbit: '轨道环', tail: '标签尾' };
+PBAvatar.ACC_KINDS.forEach(k => {
+  const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox';
+  c.checked = (mine.acc || []).some(a => a.kind === k);
+  c.onchange = () => { mine.acc = (mine.acc || []).filter(a => a.kind !== k); if (c.checked) mine.acc.push({ kind: k }); showJson(); };
+  l.appendChild(c); l.appendChild(document.createTextNode(' ' + ACC_NAME[k])); $('accs').appendChild(l);
+});
+const adopt = (cfg) => { mine.bio = cfg.bio; mine.tech = cfg.tech; mine.seed = cfg.seed; showJson(); };
+let rollN = 0;
+$('reroll').onclick = () => { adopt(PBAvatar.makeConfig('我#' + (++rollN) + '-' + Math.random())); buildGallery(); };
+$('save').onclick = () => { localStorage.setItem(KEY, JSON.stringify(mine)); $('saved').textContent = '已保存，大屏上的「我」已更新'; };
+function showJson() { $('json').textContent = JSON.stringify({ rot: mine.rot, sym: mine.sym, hue: mine.hue, acc: mine.acc }); $('saved').textContent = ''; }
+relabel(); showJson();
+const samples = [];
+function buildGallery() {
+  const grid = $('grid'); grid.replaceChildren(); samples.length = 0;
+  for (let i = 0; i < 12; i++) {
+    const cfg = PBAvatar.makeConfig('候选' + rollN + '#' + i);
+    const c = div('card'), av = div('av'); c.appendChild(av);
+    const s = document.createElement('small');
+    s.textContent = '生物侧：' + cfg.bio.map(p => ({ flagella: '触须', arc: '弧刺', fork: '叉须', thorn: '钩刺' })[p.kind]).join('、') +
+      '\n科技侧：' + cfg.tech.map(p => ({ shell: '外壳', bracket: '支架', diamond: '菱角', rod: '断续杆', fin: '棱刺' })[p.kind]).join('、');
+    c.appendChild(s); c.onclick = () => adopt(cfg);
+    grid.appendChild(c); samples.push({ av, cfg });
+  }
+}
+buildGallery();
+
+// ---------- 主循环 ----------
+// 位置每帧更新（弹簧 + 阻尼，不出内框，撞框有受击效果）；形象重绘限 20 帧/秒，休息的 5 帧/秒
+const K = 70, DAMP = 10, INSET = 8, R0 = 16;
+// PB-52-5：形象按白板比例缩放（跟模块一样大小不随屏幕固定）；缩到 DOT_AT 以下变成点：自己黄、别人白
+const DOT_AT = 0.3, AV_MAX = 2.2;
+const avScale = (m) => (m.state === 'rest' || m.script.length || m.dragging) ? 1 : Math.min(AV_MAX, vs);
+let lastT = null, lastG = -1e9, prevView = [vx, vy, vs];
+function gadgetKind(m) {
+  if (m.state === 'wander') return PBAvatar.GADGETS[Math.floor(hashS(m.k + Math.floor(m.gT)) % 5)];
+  return mode === 'manual' ? 'pen' : mode === 'git' ? 'hammer' : ['wrench', 'scope', 'wrench'][hashS(m.k + Math.floor(m.gT)) % 3];   // 改代码：扳手为主，偶尔示波器
+}
+function frame(ts) {
+  requestAnimationFrame(frame);
+  const t = ts / 1000, dt = lastT == null ? 0.016 : Math.min(0.05, t - lastT); lastT = t;
+  if (!document.body.classList.contains('bm')) {
+    if (ts - lastG < 50) return; lastG = ts;
+    const tt = reduce ? 0 : t;
+    $('pv').replaceChildren(PBAvatar.render(mine, { t: tt, active: $('pAct').checked, sleep: $('pSleep').checked, self: true }));
+    samples.forEach(s => s.av.replaceChildren(PBAvatar.render(Object.assign({}, mine, { bio: s.cfg.bio, tech: s.cfg.tech }), { t: tt, active: true, self: true })));
+    return;
+  }
+  if (document.body.classList.contains('ex')) return;   // 展开为编辑器时形象层被盖住，也不再计算（PB-37）
+  // 视图变了：世界坐标里的锚点跟着白板瞬移，形象凭惯性被甩出去
+  if (prevView[0] !== vx || prevView[1] !== vy || prevView[2] !== vs) {
+    const r = cvr();
+    Object.values(M).forEach(m => {
+      if (m.state === 'rest' || m.script.length || m.dragging) return;
+      const wx = (m.ax - r.left - prevView[0]) / prevView[2], wy = (m.ay - r.top - prevView[1]) / prevView[2];
+      m.ax = r.left + vx + wx * vs; m.ay = r.top + vy + wy * vs;
+    });
+    prevView = [vx, vy, vs];
+  }
+  const r = cvr(), minX = r.left + INSET + R0, maxX = r.right - INSET - R0, minY = r.top + INSET + R0, maxY = r.bottom - INSET - R0;
+  let gadgets = Object.values(M).filter(m => t - m.gT < 2.6).length;
+  Object.values(M).forEach(m => {
+    if (!m.dragging) {
+      if (!runScript(m, t, dt)) { const [gx, gy, sp] = freeGoal(m, t); moveAnchor(m, gx, gy, dt, reduce ? 1e7 : sp); }
+      if (reduce || m.nobob) { m.x = m.ax; m.y = m.ay; m.vx = m.vy = 0; }
+      else {
+        m.vx += (K * (m.ax - m.x) - DAMP * m.vx) * dt; m.vy += (K * (m.ay - m.y) - DAMP * m.vy) * dt;
+        m.x += m.vx * dt; m.y += m.vy * dt;
+        if (!isFinite(m.x + m.y + m.ax + m.ay)) { m.x = m.ax = r.left + r.width / 2; m.y = m.ay = r.top + r.height / 2; m.vx = m.vy = 0; }   // 兜底：目标失效时回到中央
+      }
+      // PB-52-1：锚点在屏幕外（视角移走了）就不再挡在框上，照常移出去，由边上的箭头指示
+      m.out = !m.script.length && m.state !== 'rest' && (m.ax < r.left || m.ax > r.right || m.ay < r.top || m.ay > r.bottom);
+      // 内框：不出框；撞上时反弹一点并触发受击（飞去侧栏的脚本与休息区除外）
+      if (!m.script.length && m.state !== 'rest' && !m.out) {
+        let hit = 0;
+        if (m.x < minX) { hit = Math.max(hit, -m.vx); m.x = minX; m.vx = Math.abs(m.vx) * 0.35; }
+        if (m.x > maxX) { hit = Math.max(hit, m.vx); m.x = maxX; m.vx = -Math.abs(m.vx) * 0.35; }
+        if (m.y < minY) { hit = Math.max(hit, -m.vy); m.y = minY; m.vy = Math.abs(m.vy) * 0.35; }
+        if (m.y > maxY) { hit = Math.max(hit, m.vy); m.y = maxY; m.vy = -Math.abs(m.vy) * 0.35; }
+        if (hit > 300 && t - m.hitT > 1) { m.hitT = t; m.hitKind = Math.random() < 0.5 ? 'blink' : 'shake'; }
+      }
+    }
+    // 小工具：工作中 15～40 秒一次，游荡减半频率，同时最多 5 个（PB-45）
+    if (!m.offline && m.state !== 'rest' && !m.dragging && t > m.gNext && gadgets < 5) {
+      m.gT = t; m.gKind = gadgetKind(m); gadgets++;
+      m.gNext = t + (m.state === 'wander' ? 2 : 1) * (15 + Math.random() * 25);
+    }
+    const bob = (m.nobob || m.state === 'rest' || reduce || m.dragging) ? 0 : Math.sin(t * 2 + m.ph) * 3;
+    m.g.setAttribute('transform', `translate(${m.x.toFixed(1)} ${(m.y + bob).toFixed(1)})`);
+    m.hidden = !!m.out && !m.dragging && (m.x < r.left || m.x > r.right || m.y < r.top || m.y > r.bottom);
+    m.g.setAttribute('display', m.hidden ? 'none' : '');
+    m.tag.textContent = m.tagText || '';
+    if (m.carry && m.carry.el && !m.hidden) {
+      m.bub.setAttribute('display', ''); m.bubT.textContent = m.carry.id;
+      const rc = m.carry.el.getBoundingClientRect(), left = document.body.classList.contains('left');
+      const sx = left ? rc.right : rc.left, sy = rc.top + rc.height / 2, k = Math.max(m.sc || 1, .6), ex = m.x + 43 * k, ey = m.y + bob - 29 * k;
+      m.line.setAttribute('d', `M${sx} ${sy}C${(sx + ex) / 2} ${sy} ${(sx + ex) / 2} ${ey} ${ex} ${ey}`);
+      m.line.setAttribute('display', rc.width ? '' : 'none');
+    } else { m.bub.setAttribute('display', 'none'); m.line.setAttribute('display', 'none'); }
+    const sleeping = (m.state === 'rest' && !m.script.length) || m.offline;   // 未上线：眼睛一直闭着（PB-40-3）
+    const sc = avScale(m), dot = sc < DOT_AT;
+    if (m.sc !== sc || m.dot !== dot) {   // 名字、标签、气泡跟着缩放挪位
+      m.sc = sc; m.nameT.setAttribute('y', (20 * sc + 10).toFixed(1)); m.tag.setAttribute('y', (20 * sc + 22).toFixed(1));
+      m.nameT.setAttribute('display', dot ? 'none' : ''); m.bub.setAttribute('transform', `scale(${Math.max(sc, .6).toFixed(3)})`);
+      if (dot !== m.dot) { m.dot = dot; m.lastR = -1e9; }
+    }
+    if (dot) {
+      if (m.lastR < 0) { m.lastR = ts; m.holder.replaceChildren(mk('circle', { r: m === M.me ? 4.5 : 3.5, fill: m === M.me ? '#f2c94c' : '#ffffff', opacity: m.offline ? .4 : .95 })); }
+    } else if (ts - m.lastR >= (sleeping ? 200 : 50)) {
+      m.lastR = ts;
+      const hu = t - m.hitT, opts = { t: reduce ? 0 : t, active: m.state !== 'wander', sleep: sleeping, self: m === M.me };
+      if (m.hitKind === 'blink' && hu < 0.25) opts.forceBlink = Math.sin(Math.PI * hu / 0.25);
+      if (m.hitKind === 'shake' && hu < 0.4) opts.ampBoost = 2.6 * (1 - hu / 0.4);
+      if (t - m.gT < 2.6) opts.gadget = { kind: m.gKind, u: (t - m.gT) / 2.6 };
+      const sv = PBAvatar.render(m.cfg, opts);
+      const z = 40 * sc; sv.setAttribute('width', z); sv.setAttribute('height', z); sv.setAttribute('x', -z / 2); sv.setAttribute('y', -z / 2);
+      m.holder.replaceChildren(sv);
+    }
+  });
+  drawArrows(r);
+  // 牵引光束：我的眼睛 → 被拖的形象（PB-40-1）
+  const beam = $('fxBeam');
+  if (adrag && adrag.m !== M.me && M.me.tow) {
+    const a = [M.me.x, M.me.y], b = [adrag.m.x, adrag.m.y], d = [];
+    for (let i = -1; i <= 1; i++) { const mx = (a[0] + b[0]) / 2 + i * 5, my = (a[1] + b[1]) / 2 - 10 + i * 4; d.push(`M${a[0]} ${a[1]}Q${mx} ${my} ${b[0]} ${b[1]}`); }
+    beam.setAttribute('d', d.join('')); beam.setAttribute('display', ''); beam.style.strokeDashoffset = String(-t * 60);
+  } else beam.setAttribute('display', 'none');
+}
+// PB-52-1：屏外形象的边缘箭头。从白板中心指向形象，落在内框上；自己黄色，其他白色；点击把视角移过去
+function drawArrows(r) {
+  const g = $('fxArr'), cx = r.left + r.width / 2, cy = r.top + r.height / 2, P = 22, used = [];
+  const x0 = r.left + P, x1 = r.right - P, y0 = r.top + P, y1 = r.bottom - P;
+  Object.values(M).forEach(m => {
+    if (!m.hidden) { if (m.arr) m.arr.setAttribute('display', 'none'); return; }
+    if (!m.arr) {
+      m.arr = mk('g', { class: 'arr' }, g); mk('path', { d: 'M9 0L-6 -7L-3 0L-6 7Z' }, m.arr); mk('text', { 'text-anchor': 'middle', y: 18 }, m.arr);
+      m.arr.addEventListener('click', () => {
+        const rr = cvr(), wx = (m.ax - rr.left - vx) / vs, wy = (m.ay - rr.top - vy) / vs;
+        vx = rr.width / 2 - wx * vs; vy = rr.height / 2 - wy * vs; applyView();
+      });
+    }
+    const dx = m.x - cx, dy = m.y - cy, k = Math.min(Math.abs((dx > 0 ? x1 - cx : cx - x0) / (dx || 1e-6)), Math.abs((dy > 0 ? y1 - cy : cy - y0) / (dy || 1e-6)));
+    let ax = cx + dx * k, ay = cy + dy * k;
+    for (const u of used) if (Math.hypot(u[0] - ax, u[1] - ay) < 18) { if (ax <= x0 + 1 || ax >= x1 - 1) ay += 20; else ax += 20; }   // 同一处叠着就顺着边错开
+    used.push([ax, ay]);
+    const col = m === M.me ? '#f2c94c' : '#ffffff';
+    m.arr.setAttribute('display', ''); m.arr.setAttribute('transform', `translate(${ax.toFixed(1)} ${ay.toFixed(1)})`);
+    const [pth, txt] = m.arr.children;
+    pth.setAttribute('transform', `rotate(${(Math.atan2(dy, dx) * 180 / Math.PI).toFixed(1)})`); pth.setAttribute('fill', col);
+    txt.setAttribute('fill', col); txt.textContent = m === M.me ? '我' : m.name;
+  });
+}
+requestAnimationFrame(frame);

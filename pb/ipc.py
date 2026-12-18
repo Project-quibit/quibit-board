@@ -1,0 +1,104 @@
+# Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+
+"""本机通道客户端（PBD-2）：CLI、MCP、测试用它找守护进程；守护进程不在时自动拉起（PBG-8-1）。"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+from .gitlayer import Git
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class DaemonUnavailable(RuntimeError):
+    pass
+
+
+def pb_dir_of(repo: str) -> str:
+    g = Git(repo)
+    try:
+        return g.pb_dir
+    finally:
+        g.close()
+
+
+class Client:
+    def __init__(self, repo: str, autostart: bool = True, timeout: float = 5.0):
+        self.repo = repo
+        self.pb_dir = pb_dir_of(repo)
+        self.autostart = autostart
+        self.timeout = timeout
+        self.sock = None
+        self.f = None
+        self.token = None
+
+    def _info(self):
+        try:
+            with open(os.path.join(self.pb_dir, "daemon.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _try_connect(self) -> bool:
+        info = self._info()
+        if not info:
+            return False
+        try:
+            s = socket.create_connection(("127.0.0.1", int(info["port"])), timeout=0.5)
+        except OSError:
+            return False
+        s.settimeout(self.timeout)
+        self.sock, self.f, self.token = s, s.makefile("rwb"), info["token"]
+        return True
+
+    def connect(self):
+        if self.sock:
+            return self
+        if self._try_connect():
+            return self
+        if not self.autostart:
+            raise DaemonUnavailable("daemon not running")
+        spawn_daemon(self.repo)
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if self._try_connect():
+                return self
+            time.sleep(0.05)
+        raise DaemonUnavailable("daemon did not start")
+
+    def call(self, op: str, **args):
+        self.connect()
+        self.f.write((json.dumps({"token": self.token, "op": op, "args": args}, ensure_ascii=False) + "\n")
+                     .encode("utf-8"))
+        self.f.flush()
+        line = self.f.readline()
+        if not line:
+            raise DaemonUnavailable("daemon closed the connection")
+        return json.loads(line)
+
+    def close(self):
+        for x in (self.f, self.sock):
+            try:
+                x and x.close()
+            except OSError:
+                pass
+        self.sock = self.f = None
+
+
+def spawn_daemon(repo: str, env=None, log_path=None):
+    env = dict(env or os.environ)
+    env["PYTHONPATH"] = ROOT + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    out = open(log_path, "ab") if log_path else subprocess.DEVNULL
+    return subprocess.Popen([sys.executable, "-m", "pb", "--repo", repo, "daemon"], cwd=ROOT, env=env,
+                            stdin=subprocess.DEVNULL, stdout=out, stderr=out, creationflags=flags,
+                            start_new_session=(os.name != "nt"))

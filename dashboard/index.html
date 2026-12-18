@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<!--
+Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
+Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>项目白板 · 成员形象与大屏第一版演示</title>
+<style>
+:root{
+  /* 图层前后标记（PB-37）：数值越大越靠前，各层只用这些变量，不写裸数字 */
+  --z-board:0;--z-board-ui:10;--z-bar:20;--z-avatars:40;--z-sheet:60;
+  --bg:#09080b;--bg2:#100d13;--line:#231d27;--line2:#332b38;--fg:#e6eaee;--fg2:#9aa4ae;--fg3:#5d6772;--accent:#7fe0d0;--warn:#e8a07a;--barw:300px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+body{display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px 14px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;flex:none}
+header h1{font-size:15px;font-weight:600;margin:0;letter-spacing:.04em}
+button{background:none;border:1px solid var(--line2);color:var(--fg2);border-radius:999px;padding:4px 12px;cursor:pointer;font-size:12.5px;font-family:inherit}
+button.on{border-color:var(--accent);color:var(--accent)}
+button:hover{color:var(--fg)}
+.demo{display:none;gap:6px;flex-wrap:wrap;align-items:center}
+body.bm .demo{display:flex}
+#msg{color:var(--fg3);font-size:12px}
+section{display:none;flex:1;min-height:0}section.on{display:block}
+body.bm header,body.bm section{margin-right:var(--barw)}
+body.bm.left header,body.bm.left section{margin-right:0;margin-left:var(--barw)}
+/* 个人形象 */
+#me{overflow:auto;padding:20px}
+.editor{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start;margin-bottom:22px}
+.preview{width:240px;height:240px;border:1px solid var(--line);border-radius:16px;background:var(--bg2);padding:26px}
+.ectl{display:flex;flex-direction:column;gap:12px;min-width:300px;color:var(--fg2);font-size:13px}
+.ectl .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ectl input[type=text]{background:var(--bg2);border:1px solid var(--line2);color:var(--fg);border-radius:8px;padding:5px 8px;width:64px;text-align:center;font-size:15px}
+.syms{display:grid;grid-template-columns:repeat(3,auto);gap:8px 14px}
+.syms label{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--fg3)}
+.ectl pre{margin:0;font-size:11px;color:var(--fg3);max-width:420px;white-space:pre-wrap;word-break:break-all}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--bg2);text-align:center;cursor:pointer}
+.card:hover{border-color:var(--accent)}
+.card .av{width:96px;height:96px;margin:6px auto}
+.card small{color:var(--fg3);font-size:11px;display:block;line-height:1.4;white-space:pre-line}
+h2{font-size:13px;color:var(--fg3);font-weight:600;margin:0 0 10px;letter-spacing:.05em}
+/* 流程图白板 */
+#board{position:relative;overflow:hidden}
+#board svg.canvas{width:100%;height:100%;cursor:grab;display:block}
+#board svg.canvas:active{cursor:grabbing}
+.mod{cursor:move}
+.mod rect.box{fill:#110e15;stroke:var(--line2);stroke-width:1.2}
+.mod.code rect.box{stroke:#3c4a52}.mod.art rect.box{stroke:#5a4a3c}.mod.doc rect.box{stroke:#3c4a3c}
+.mod:hover rect.box,.mod.sel rect.box{stroke:var(--accent)}
+.mod text{user-select:none}
+.mod text.t{fill:var(--fg);font-size:13px;font-weight:600}
+.mod text.k{fill:var(--fg3);font-size:10.5px}
+.edge path{fill:none;stroke:#4a5560;stroke-width:1.4}
+.edge.art path{stroke:#7a6650;stroke-dasharray:5 4}
+.edge.doc path{stroke:#4f6a4f;stroke-dasharray:2 4}
+.edge text{fill:var(--fg3);font-size:10px;user-select:none}
+.edge.hot path{stroke:var(--warn);stroke-width:2.2}
+.edge.hot text{fill:var(--warn)}
+.range rect{fill:rgba(255,255,255,.015);stroke-dasharray:7 5;stroke-width:1.6}
+.range text{font-size:11px;user-select:none}
+.panel{position:absolute;right:14px;top:14px;width:290px;max-height:calc(100% - 28px);overflow:auto;background:rgba(16,13,19,.96);border:1px solid var(--line2);border-radius:12px;padding:14px 16px;display:none;z-index:var(--z-board-ui)}
+.panel.on{display:block}
+.panel h3{margin:0 0 4px;font-size:14px}.panel .meta{color:var(--fg3);font-size:12px;margin-bottom:10px}
+.panel ul{list-style:none;padding-left:14px;margin:2px 0}.panel>ul{padding-left:0}
+.panel li{font-size:12.5px;color:var(--fg2);white-space:nowrap}
+.panel li.dir>span{color:var(--fg)}
+.panel li.flink{cursor:pointer}.panel li.flink:hover{color:var(--accent)}
+.gl{fill:none;stroke:#5a6570;stroke-width:1.6}.gl.wip{stroke-dasharray:4 4;stroke:#7a8590}
+.gl.todo{stroke:#4a525a;stroke-width:1.2}
+.gtask{fill:#6b7580;font-size:11px}.gtask.on{fill:#9fb6c0}
+.mod text.smoke{font-size:10.5px}.mod text.smoke.built{fill:#7fd69a}.mod text.smoke.failed{fill:#ef8a7a}.mod text.smoke.testing{fill:#e8c46a}.mod text.smoke.none{fill:#5d6772}
+.panel .smokehd{margin-top:8px}.panel .smokehd.built{color:#7fd69a}.panel .smokehd.failed{color:#ef8a7a}.panel .smokehd.testing{color:#e8c46a}
+.panel ul.smokes{list-style:none;margin:4px 0 0;padding:0;max-height:180px;overflow:auto;font:11.5px ui-monospace,Consolas,monospace}
+.panel ul.smokes li{padding:2px 4px;cursor:pointer;border-radius:4px}.panel ul.smokes li:hover{background:#17131c}
+.panel ul.smokes li.fail{color:#ef8a7a}.panel ul.smokes li.run{color:#e8c46a}
+.mod .xcross{stroke:hsl(var(--mh) 25% 40% / .45);stroke-width:1;fill:none;pointer-events:none}
+.mod.store rect.box{stroke:#4a4a5c}
+.range .rlink{fill:none;stroke-dasharray:3 5;stroke-width:1.2}
+.gnode{cursor:pointer}.gnode circle{fill:#110e15;stroke:var(--accent);stroke-width:1.8}.gnode.wip circle{stroke:#9aa4ae;stroke-dasharray:2 2}
+.gnode text{user-select:none}.gm{fill:var(--fg2);font-size:10.5px}.gh{fill:var(--fg3);font:10px ui-monospace,Consolas,monospace}.gb{fill:var(--accent);font-size:10px}.gw{fill:var(--fg3);font:10.5px ui-monospace,Consolas,monospace}
+.panel li .who{color:var(--accent);font-size:11px;margin-left:6px}
+.legend{position:absolute;left:14px;bottom:12px;color:var(--fg3);font-size:11.5px;display:flex;gap:6px 16px;flex-wrap:wrap;right:14px}
+.legend i{display:inline-block;width:22px;border-top:1.6px solid #4a5560;vertical-align:middle;margin-right:5px}
+.legend i.a{border-top:1.6px dashed #7a6650}.legend i.d{border-top:1.6px dotted #4f6a4f}.legend i.h{border-top:2.2px solid var(--warn)}.legend i.r{border-top:1.6px dashed var(--fg2)}
+.rest{position:absolute;left:14px;top:14px;background:rgba(16,13,19,.92);border:1px dashed var(--line2);border-radius:12px;padding:8px 14px 6px;max-width:60%;z-index:var(--z-board-ui)}
+.rest h4{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--fg3);letter-spacing:.06em}
+.rest .row{display:flex;gap:10px;flex-wrap:wrap;min-height:20px}
+.rest .row:empty::after{content:'暂无';color:var(--fg3);font-size:12px}
+.rest .m{text-align:center;font-size:11px;color:var(--fg3);width:50px}
+.rest .m .av{width:44px;height:44px;margin:0 auto}
+/* 侧边任务栏：顶天立地 */
+#taskbar{position:fixed;top:0;bottom:0;right:0;width:var(--barw);background:#0c0a0f;border-left:1px solid var(--line2);display:none;flex-direction:column;z-index:var(--z-bar)}
+body.bm #taskbar{display:flex}
+body.left #taskbar{right:auto;left:0;border-left:0;border-right:1px solid var(--line2)}
+#taskbar .hd{padding:8px 16px 8px;border-bottom:1px solid var(--line)}
+.snav{display:flex;gap:4px;padding:10px 10px 8px;border-bottom:1px solid var(--line);flex:none}
+.snav button{padding:4px 8px;white-space:nowrap}.snav #expand{margin-left:auto}
+#taskbar .pane{display:none;flex:1;min-height:0;flex-direction:column}
+#taskbar .pane.on{display:flex}
+#taskbar .pane.scroll{overflow:auto;padding:10px 12px;display:none}#taskbar .pane.scroll.on{display:block}
+.ph{font-size:14px;font-weight:600;margin:4px 0 8px}
+.note{font-size:12px;color:var(--fg3);margin:6px 0}
+.back{font-size:12px;color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:4px}
+.mono{font-family:ui-monospace,Consolas,monospace}
+#taskbar .row{padding:7px 8px;border-radius:8px;cursor:pointer;font-size:13px}
+#taskbar .row:hover,.frow:hover,.hrow:hover{background:#17131c}
+#taskbar .row small{display:block;color:var(--fg3);font-size:11px}
+.md{font-size:12.5px;color:var(--fg2);line-height:1.6}
+.md p{margin:2px 0}.md .sp{height:6px}.md h5{font-size:13px;color:var(--fg);margin:8px 0 2px}
+.md .li{position:relative;margin:1px 0}.md .bu{position:absolute;left:0;color:var(--fg3);transform:translateX(calc(-100% + 6px))}
+.md b{color:var(--fg)}.md s{color:var(--fg3)}.md code{font-size:11.5px;background:#17131c;padding:0 4px;border-radius:4px}
+.md table{border-collapse:collapse;margin:6px 0;font-size:11.5px}.md td,.md th{border:1px solid var(--line2);padding:3px 6px;vertical-align:top}.md th{color:var(--fg)}
+.md a.ref,a.ref{color:var(--accent);cursor:pointer;text-decoration:underline dotted}
+.crumb{font-size:12.5px;margin-bottom:8px;color:var(--fg3)}.crumb a{color:var(--accent);text-decoration:none}
+.ftable{border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+.frow{display:grid;grid-template-columns:18px minmax(60px,1fr) minmax(0,1.3fr) auto;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid var(--line);font-size:12.5px;cursor:pointer}
+.frow:first-child{border-top:0}
+.frow .fn{color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.frow .fm{color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}.frow .ft{color:var(--fg3);font-size:11px;white-space:nowrap}
+.ic{width:13px;height:11px;display:inline-block;border:1.4px solid var(--fg3);border-radius:2px}.ic.d{border-color:#6aa3d8;background:rgba(106,163,216,.25);border-top-width:3px}
+.fhead{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--fg2);border:1px solid var(--line2);border-radius:8px;padding:6px 8px;margin-bottom:8px}
+.fbtn{display:flex;gap:6px;margin:6px 0 8px;flex-wrap:wrap}
+.mav{width:22px;height:22px;flex:none;display:inline-block}
+.code,.diff{border:1px solid var(--line2);border-radius:8px;overflow:auto;font:11.5px/1.55 ui-monospace,Consolas,monospace;margin-bottom:10px}
+.cl,.dl{display:flex;white-space:pre}.cl .ln,.dl .ln{width:30px;flex:none;text-align:right;padding-right:8px;color:var(--fg3);user-select:none}
+.dl .sg{width:14px;flex:none;color:var(--fg3)}.dl.add{background:rgba(70,160,90,.16)}.dl.add .sg{color:#6fd08a}.dl.del{background:rgba(200,80,80,.16)}.dl.del .sg{color:#e07a7a}
+.dl.gap{color:var(--fg3);padding-left:10px;background:#120f16}
+.dh{padding:6px 10px;border-bottom:1px solid var(--line2);background:#120f16;display:flex;justify-content:space-between;gap:8px}.dh .stat{color:var(--fg3)}
+.hrow{display:flex;gap:8px;align-items:center;padding:7px 6px;border-top:1px solid var(--line);cursor:pointer}
+.hrow .ht{flex:1;min-width:0}.hrow .ht b{display:block;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hrow .ht small{color:var(--fg3);font-size:11px}.hrow .hh{font-size:11px;color:var(--fg3)}
+/* 轻量编辑器：侧栏完全展开（PB-36） */
+body.ex #taskbar{width:100vw;left:0;right:0;z-index:var(--z-sheet)}   /* 展开后整页编辑器在形象层之上 */
+body.bm.ex #fx{display:none}
+#p-editor{flex-direction:row!important}
+.etree{width:240px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:8px 10px}
+.edir{font-size:11px;color:var(--fg3);margin:8px 0 2px}
+.efile{font-size:12.5px;padding:3px 8px;border-radius:6px;cursor:pointer;color:var(--fg2)}.efile:hover{background:#17131c}.efile.on{color:var(--accent);background:#141a1c}.efile.dirty::after{content:' ●';color:var(--warn)}.efile.ro{cursor:default;color:var(--fg3)}
+.emain{flex:1;display:flex;flex-direction:column;min-width:0}
+.ebar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#epath{font-size:12.5px;color:var(--fg)}#emsg{font-size:12px;color:var(--fg3)}
+.ewrap{flex:1;display:flex;min-height:0;font:13px/1.55 ui-monospace,Consolas,monospace}
+#egut{margin:0;padding:10px 8px;width:44px;text-align:right;color:var(--fg3);overflow:hidden;user-select:none;background:#0e0c11;font:inherit}
+#etext{flex:1;background:var(--bg);color:var(--fg);border:0;outline:0;resize:none;padding:10px 12px;font:inherit;tab-size:2;white-space:pre}
+#taskbar .hd b{font-size:14px}
+#taskbar .hd small{display:block;color:var(--fg3);font-size:11.5px}
+#tasks{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:9px}
+.task{border:1px solid var(--line2);border-radius:14px;padding:8px 11px;background:var(--bg2);cursor:pointer;transition:opacity .35s}
+.task .id{font:11px ui-monospace,Consolas,monospace;color:var(--fg3)}
+.task .ti{font-size:13px;color:var(--fg)}
+.task .st{font-size:11px;color:var(--fg3);margin-top:2px}
+.task.new{opacity:0}
+.task.ghost{border-style:dashed;opacity:.55;background:transparent}
+.task .more{display:none;font-size:12px;color:var(--fg2);margin-top:6px;border-top:1px solid var(--line);padding-top:6px;white-space:pre-line}
+.task.open .more{display:block}
+/* 形象覆盖层 */
+#fx{position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:var(--z-avatars);display:none;overflow:visible}
+body.bm #fx{display:block}
+#fx .bub{fill:#16121b;stroke-width:1.2}
+#fx .bubt{fill:var(--fg);font:10px ui-monospace,Consolas,monospace}
+#fx .tline{fill:none;stroke-width:1.2;stroke-dasharray:4 4}
+#fxDraw{fill:rgba(127,224,208,.04);stroke-dasharray:7 5;stroke-width:1.6}
+/* PB-38 视觉：主页同款蜂巢背景（淡银脉冲）、模块自动配色、连线 */
+#hive{position:fixed;inset:0;width:100%;height:100%;z-index:var(--z-board);pointer-events:none;display:none;opacity:.8}
+body.bm #hive{display:block}
+body.bm.ex #hive{display:none}
+#board{background:transparent}
+#board svg.canvas{position:relative;z-index:var(--z-board)}
+.mod rect.box,.mcol rect.box{fill:rgba(17,14,21,.86);stroke:hsl(var(--mh) 38% 42%)}
+.mod .bar,.mcol .bar{stroke:hsl(var(--mh) 70% 66%);stroke-width:2.4;stroke-linecap:round}
+.mod:hover rect.box,.mod.sel rect.box{stroke:hsl(var(--mh) 70% 66%)}
+.mod .sub rect{fill:rgba(255,255,255,.02);stroke:hsl(var(--mh) 30% 34%);stroke-dasharray:3 3}
+.mod .sub text{fill:var(--fg2);font-size:11px;font-family:ui-monospace,Consolas,monospace}
+.edge path{stroke-dasharray:none}
+.edge.short path{stroke-dasharray:6 5}
+.edge.art.short path{stroke-dasharray:6 5}
+.edge.doc path{stroke:#4f6a4f;stroke-dasharray:2 4;opacity:.7}
+/* PB-42 手册条目模式：横排列出手册 */
+.mcol text.t{fill:var(--fg);font-size:13px;font-weight:600}
+.ment{cursor:pointer}
+.ment rect{fill:rgba(255,255,255,.025);stroke:var(--line2)}
+.ment:hover rect,.ment.open rect{stroke:hsl(var(--mh) 60% 60%)}
+.ment text{user-select:none}
+.ment .eid{fill:hsl(var(--mh) 70% 70%);font:11px ui-monospace,Consolas,monospace}
+.ment .etl{fill:var(--fg2);font-size:11.5px}
+.ment .esn{fill:var(--fg3);font-size:11px}
+.ment .eopen{fill:var(--accent);font-size:11px;cursor:pointer}
+.mfold{fill:var(--fg3);font-size:11px;cursor:pointer}.mfold:hover{fill:var(--accent)}
+.edge.mref text{fill:#6f8a6f}
+/* PB-40 拖动形象 */
+/* PB-52：出屏形象的边缘箭头（自己黄、其他白）；左键拖空白画任务范围；侧栏可收起 */
+#fxArr .arr{pointer-events:auto;cursor:pointer}
+#fxArr .arr path{stroke:#09080b;stroke-width:1.2}
+#fxArr .arr text{font:10px ui-monospace,Consolas,monospace;paint-order:stroke;stroke:#09080b;stroke-width:3px}
+#fxSel{fill:rgba(127,224,208,.06);stroke:var(--accent);stroke-dasharray:6 4;stroke-width:1.4}
+body.fold{--barw:0px}
+body.fold #taskbar{display:none}
+#unfold{display:none;position:fixed;top:10px;right:8px;z-index:var(--z-bar);padding:4px 9px}
+body.bm.fold #unfold{display:block}
+body.left #unfold{right:auto;left:8px}
+body.left #fold{transform:scaleX(-1)}
+body.left #unfold{transform:scaleX(-1)}
+#fxBeam{fill:none;stroke:#f2c94c;stroke-width:1.2;stroke-dasharray:3 6;opacity:.75}
+#fx .avtag{fill:var(--warn);font-size:10px}
+#fx .avname{fill:var(--fg2);font:10.5px system-ui,sans-serif;paint-order:stroke;stroke:#09080b;stroke-width:3px}
+#dragTip{position:fixed;display:none;z-index:var(--z-avatars);pointer-events:none;background:rgba(16,13,19,.95);border:1px solid var(--line2);border-radius:8px;padding:3px 9px;font-size:12px;color:var(--fg)}
+#toasts{position:fixed;left:16px;bottom:44px;z-index:var(--z-board-ui);display:flex;flex-direction:column-reverse;gap:6px;pointer-events:none}
+body.bm.left #toasts{left:calc(var(--barw) + 16px)}
+body:not(.bm) #toasts{display:none}
+.toast{background:rgba(16,13,19,.95);border:1px solid var(--line2);border-radius:8px;padding:4px 10px;font:12px ui-monospace,Consolas,"Microsoft YaHei",monospace;color:var(--fg2);transition:opacity .6s}
+.toast.in{color:var(--accent)}.toast.gone{opacity:0}
+#slots{font-weight:400;color:var(--fg2);margin-left:6px}
+/* PB-46 好友 */
+#p-friends .note{color:var(--fg3);font-size:12px;margin:0 0 10px}
+#p-friends .row{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+#p-friends small{color:var(--fg3);display:block;font-size:11.5px}
+</style>
+</head>
+<body class="bm">
+<header>
+  <h1>项目白板 · 演示</h1>
+  <button data-t="board" class="tab on">大屏</button><button data-t="me" class="tab">个人形象</button>
+  <div class="demo">
+    <button id="btnPostR">发布并画范围</button><button id="btnPost">发布不画范围</button><button id="btnClaim">领取任务</button>
+    <button id="btnIdle">模拟 30 分钟无行动</button><button id="btnWake">唤醒</button><button id="btnSide">任务栏换边</button><button id="btnMode" class="on">代码模块模式</button>
+    <span id="msg"></span>
+  </div>
+</header>
+
+<canvas id="hive"></canvas>
+<section id="board" class="on">
+  <svg class="canvas" id="cv"><g id="world"><g id="edges"></g><g id="ranges"></g><g id="mods"></g></g></svg>
+  <div class="rest"><h4>休息区 · 30 分钟无行动 · 拖出来 = 提醒上线 <b id="slots"></b></h4><div class="row" id="restRow"></div></div>
+  <div class="panel" id="panel"></div>
+  <div class="legend"><span><i></i><b id="lg1" style="font-weight:400">代码接口</b>（近的直虚线，远的绕曲线）</span><span><i class="a"></i>美术资源</span><span><i class="h"></i>两人同调一个接口（轻度重叠）</span><span><i class="r"></i>任务范围（拖模块，框跟着走）</span><span>滚轮缩放 · 中键拖动平移 · 左键拖空白画任务范围 · 左键拖形象：进框 = 指派/加入，空地 = 退出 · 屏外的人看边上的箭头，点箭头跳过去</span></div>
+</section>
+
+<section id="me">
+  <div class="editor">
+    <div class="preview" id="pv"></div>
+    <div class="ectl">
+      <div class="row"><button id="rotL">⟲ 外框逆转 60°</button><button id="rotR">⟳ 外框顺转 60°</button><span id="rotV"></span></div>
+      <div>边外悬浮符号（任意字符，最多显示 2 个；符号跟着边旋转）</div>
+      <div class="syms" id="syms"></div>
+      <div class="row">色相 <input type="range" id="hue" min="0" max="359"> <button id="reroll">换一套外围</button></div>
+      <div class="row" id="accs"></div>
+      <div class="row"><label><input type="checkbox" id="pAct" checked> 工作中</label><label><input type="checkbox" id="pSleep"> 休息（闭眼）</label><button id="save">保存为我的形象</button><span id="saved"></span></div>
+      <pre id="json"></pre>
+    </div>
+  </div>
+  <h2>候选外围（点击采用，保留符号、旋转和配件）</h2>
+  <div class="grid" id="grid"></div>
+</section>
+
+<aside id="taskbar">
+  <nav class="snav"><button data-p="tasks" class="on">任务</button><button data-p="manual">手册</button><button data-p="files">文件</button><button data-p="hist">历史</button><button data-p="friends">好友</button><button id="fold" title="收起侧栏">»</button><button id="expand" title="展开为轻量编辑器">⤢</button></nav>
+  <div class="pane on" id="p-tasks"><div class="hd"><small>点击卡片看详情 · 虚影 = 已被领取</small></div><div id="tasks"></div></div>
+  <div class="pane scroll" id="p-manual"></div>
+  <div class="pane scroll" id="p-files"></div>
+  <div class="pane scroll" id="p-hist"></div>
+  <div class="pane scroll" id="p-friends"></div>
+  <div class="pane" id="p-editor">
+    <div class="etree" id="etree"></div>
+    <div class="emain">
+      <div class="ebar"><span id="epath" class="mono"></span><button id="esave">保存（一步）</button><button id="ecommit">提交</button><span id="emsg"></span></div>
+      <div class="ewrap"><pre id="egut"></pre><textarea id="etext" spellcheck="false" wrap="off"></textarea></div>
+    </div>
+  </div>
+</aside>
+
+<svg id="fx"><g id="fxLines"></g><path id="fxBeam" display="none"/><rect id="fxDraw" rx="14" display="none"/><rect id="fxSel" rx="14" display="none"/><g id="fxAv"></g><g id="fxBub"></g><g id="fxArr"></g></svg>
+<button id="unfold" title="展开侧栏">«</button>
+
+<script src="avatar.js?v=1218h"></script>
+<script src="repo-data.js?v=1218h"></script>
+<script src="manual-data.js?v=1218h"></script>
+<script src="modules-data.js?v=1218h"></script>
+<div id="toasts"></div><div id="dragTip"></div>
+<script src="board.js?v=1218h"></script>
+<script src="hive-bg.js?v=1218h"></script>
+<script src="sidebar.js?v=1218h"></script>
+</body>
+</html>

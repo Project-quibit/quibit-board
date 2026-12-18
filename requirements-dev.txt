@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest==8.3.4
+pluggy==1.6.0
+iniconfig==2.3.0
+packaging==26.2
+tomli==2.4.1; python_version < "3.11"

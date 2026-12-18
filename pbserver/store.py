@@ -1,0 +1,911 @@
+# Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+
+"""协调服务端存储层（PBV-2 至 PBV-10，对应 PBG-10、PBG-11、PBG-12、PBG-18、PBG-22、PBG-28）。
+
+同步代码，单连接；由 app.py 放在唯一的数据库线程里调用，所以不需要额外加锁。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+
+from pbcore import cbor, globs
+from pbcore import linemap
+from pbcore.objects import ZERO32, CheckedBundle, conflict_id, file_cell, file_items, log_hash, touched_cells
+
+# 目录库：只放跨团队必须共享的东西——设备、成员关系、团队与区域的索引（PB-47-1）
+DIR_SCHEMA = """
+CREATE TABLE IF NOT EXISTS org_members (
+  org_id TEXT, account_id TEXT, PRIMARY KEY (org_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS devices (
+  machine_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, pubkey BLOB NOT NULL,
+  name TEXT NOT NULL, created_at REAL NOT NULL, revoked_at REAL
+);
+CREATE INDEX IF NOT EXISTS devices_account ON devices(account_id);
+CREATE TABLE IF NOT EXISTS teams (
+  org_id TEXT PRIMARY KEY, dir_id TEXT NOT NULL UNIQUE, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS region_index (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit (
+  t REAL, kind TEXT, region_id TEXT, machine_id TEXT, detail TEXT
+);
+"""
+
+# 团队库：每个团队一个 SQLite 文件，放在随机命名的目录里；团队之间不共享任何表（PB-47-1、PB-47-3）
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS regions (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, tier TEXT NOT NULL,
+  epoch INTEGER NOT NULL DEFAULT 1, head_seq INTEGER NOT NULL DEFAULT 0,
+  head_hash BLOB NOT NULL, salt BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS entry_numbers (
+  region_id TEXT, path TEXT, prefix TEXT, next_no INTEGER,
+  PRIMARY KEY (region_id, path, prefix)
+);
+CREATE TABLE IF NOT EXISTS machine_chain (
+  region_id TEXT, machine_id TEXT, last_mseq INTEGER NOT NULL, last_hash BLOB NOT NULL,
+  frozen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (region_id, machine_id)
+);
+CREATE TABLE IF NOT EXISTS bundles_hot (
+  region_id TEXT, seq INTEGER, epoch INTEGER, machine_id TEXT, mseq INTEGER,
+  bundle_id BLOB, h BLOB, t_server REAL, t_client INTEGER, meta BLOB, steps BLOB,
+  patch BLOB, sig BLOB, notes BLOB,
+  PRIMARY KEY (region_id, seq), UNIQUE (region_id, machine_id, mseq)
+);
+CREATE INDEX IF NOT EXISTS bundles_hot_bid ON bundles_hot(bundle_id);
+CREATE TABLE IF NOT EXISTS bundle_packs (
+  region_id TEXT, seq_from INTEGER, seq_to INTEGER, t_from REAL, t_to REAL, blob BLOB,
+  PRIMARY KEY (region_id, seq_from)
+);
+CREATE TABLE IF NOT EXISTS summaries (
+  region_id TEXT, path TEXT, day TEXT, machine_id TEXT, steps INTEGER, "add" INTEGER,
+  del INTEGER, "mod" INTEGER, intent_sample TEXT, seq_from INTEGER, seq_to INTEGER,
+  PRIMARY KEY (region_id, path, day, machine_id)
+);
+CREATE TABLE IF NOT EXISTS cells (
+  region_id TEXT, cell_id TEXT, path TEXT, kind TEXT, lines INTEGER, lang TEXT,
+  last_seq INTEGER, last_machine TEXT, heat_7d INTEGER DEFAULT 0, manual_refs TEXT,
+  PRIMARY KEY (region_id, cell_id)
+);
+CREATE INDEX IF NOT EXISTS cells_path ON cells(region_id, path);
+CREATE TABLE IF NOT EXISTS cell_touch (
+  region_id TEXT, cell_id TEXT, seq INTEGER, machine_id TEXT
+);
+CREATE INDEX IF NOT EXISTS cell_touch_idx ON cell_touch(region_id, cell_id, seq);
+-- 按行判定冲突（PBG-34）：每次文件改动的改前、改后 blob 与改动块
+CREATE TABLE IF NOT EXISTS line_touch (
+  region_id TEXT, cell_id TEXT, seq INTEGER, machine_id TEXT, before BLOB, after BLOB, hunks TEXT
+);
+CREATE INDEX IF NOT EXISTS line_touch_idx ON line_touch(region_id, cell_id, seq);
+CREATE TABLE IF NOT EXISTS leases (
+  id TEXT PRIMARY KEY, region_id TEXT, target TEXT, path TEXT, mode TEXT,
+  holder_machine TEXT, acquired_at REAL, expires_at REAL
+);
+CREATE INDEX IF NOT EXISTS leases_target ON leases(region_id, target);
+CREATE INDEX IF NOT EXISTS leases_exp ON leases(expires_at);
+CREATE TABLE IF NOT EXISTS slots (
+  region_id TEXT, machine_id TEXT, state TEXT, acquired_at REAL, last_bundle_at REAL,
+  PRIMARY KEY (region_id, machine_id)
+);
+CREATE TABLE IF NOT EXISTS slot_replace (
+  id TEXT PRIMARY KEY, region_id TEXT, requester TEXT, holder TEXT, deadline REAL, state TEXT
+);
+CREATE TABLE IF NOT EXISTS conflicts (
+  id BLOB PRIMARY KEY, region_id TEXT, cell_id TEXT, seq_early INTEGER, seq_late INTEGER,
+  machine_early TEXT, assignee TEXT, state TEXT, resolved_seq INTEGER, created_at REAL
+);
+CREATE INDEX IF NOT EXISTS conflicts_state ON conflicts(region_id, state);
+CREATE TABLE IF NOT EXISTS versions (
+  region_id TEXT, no INTEGER, seq INTEGER, label TEXT, created_by TEXT, map_snapshot BLOB,
+  PRIMARY KEY (region_id, no)
+);
+CREATE TABLE IF NOT EXISTS git_links (
+  region_id TEXT, machine_id TEXT, commit_id TEXT, author_name TEXT, t INTEGER,
+  mseq_from INTEGER, mseq_to INTEGER, files INTEGER, "add" INTEGER, del INTEGER
+);
+CREATE INDEX IF NOT EXISTS git_links_t ON git_links(region_id, t);
+CREATE TABLE IF NOT EXISTS checkpoints (
+  region_id TEXT, epoch INTEGER, seq INTEGER, hash BLOB, server_sig BLOB,
+  PRIMARY KEY (region_id, epoch, seq)
+);
+CREATE TABLE IF NOT EXISTS audit (
+  t REAL, kind TEXT, region_id TEXT, machine_id TEXT, detail TEXT
+);
+CREATE TABLE IF NOT EXISTS areas (
+  region_id TEXT, machine_id TEXT, globs TEXT NOT NULL, last_change REAL NOT NULL DEFAULT 0,
+  t REAL NOT NULL, PRIMARY KEY (region_id, machine_id)
+);
+"""
+
+
+class StoreError(Exception):
+    pass
+
+
+def _cell_kind(cell: str) -> str:
+    return {"f": "file", "s": "symbol", "m": "manual"}.get(cell[:1], "file")
+
+
+def _open(path: str) -> sqlite3.Connection:
+    db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=FULL")  # PBG-10-3：落盘后才 ack
+    return db
+
+
+class Store:
+    """按团队分库（PB-47）：目录库放设备与成员关系，每个团队的数据在自己的库里。
+
+    团队由服务器根据区域推导（region_index），不接受客户端传来的团队 ID。
+    区域相关的查询只会落在该区域所属团队的库上，所以团队之间没有共享的表可以越权读，
+    也没有跨团队的对象去重（「这个批已经存在」只在本团队内可见）。
+    """
+
+    def __init__(self, path: str, cfg: dict, signer=None):
+        self.cfg = cfg
+        self.signer = signer  # callable(bytes) -> sig，用于检查点
+        self.memory = path == ":memory:"
+        self.root = None if self.memory else os.path.join(os.path.dirname(os.path.abspath(path)), "teams")
+        self.db = _open(path)          # 目录库
+        self.db.executescript(DIR_SCHEMA)
+        self._teams: dict[str, sqlite3.Connection] = {}   # org_id -> 团队库连接
+
+    def close(self):
+        for t in self._teams.values():
+            t.close()
+        self._teams.clear()
+        self.db.close()
+
+    # ------------------------------------------------------------ 团队库路由
+
+    def _team_by_org(self, org: str, create: bool = False):
+        if org in self._teams:
+            return self._teams[org]
+        row = self.db.execute("SELECT dir_id FROM teams WHERE org_id=?", (org,)).fetchone()
+        if not row:
+            if not create:
+                return None
+            dir_id = os.urandom(12).hex()   # 目录名用随机 ID，不用团队名（PB-47-1）
+            self.db.execute("INSERT INTO teams VALUES (?,?,?)", (org, dir_id, time.time()))
+        else:
+            dir_id = row["dir_id"]
+        if self.memory:
+            t = _open(":memory:")
+        else:
+            d = os.path.join(self.root, dir_id)
+            os.makedirs(d, exist_ok=True)
+            t = _open(os.path.join(d, "team.db"))
+        t.executescript(SCHEMA)
+        self._teams[org] = t
+        return t
+
+    def _org_of(self, region: str):
+        r = self.db.execute("SELECT org_id FROM region_index WHERE id=?", (region,)).fetchone()
+        return r["org_id"] if r else None
+
+    def _t(self, region: str):
+        org = self._org_of(region)
+        return self._team_by_org(org) if org else None
+
+    def team_db(self, region: str):
+        """测试与管理命令用：区域所属团队的库连接。"""
+        return self._t(region)
+
+    def _all_teams(self) -> list:
+        for r in self.db.execute("SELECT org_id FROM teams").fetchall():
+            self._team_by_org(r["org_id"])
+        return list(self._teams.values())
+
+    def team_dir(self, org: str):
+        r = self.db.execute("SELECT dir_id FROM teams WHERE org_id=?", (org,)).fetchone()
+        return r["dir_id"] if r else None
+
+    # ------------------------------------------------------------ 事务
+
+    @staticmethod
+    def _begin(db):
+        db.execute("BEGIN IMMEDIATE")
+
+    @staticmethod
+    def _commit(db):
+        db.execute("COMMIT")
+
+    @staticmethod
+    def _rollback(db):
+        try:
+            db.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+
+    def audit(self, kind, region=None, machine=None, detail=""):
+        db = (self._t(region) if region else None) or self.db
+        db.execute("INSERT INTO audit VALUES (?,?,?,?,?)", (time.time(), kind, region, machine, detail))
+
+    # ------------------------------------------------------------ 设备信息（目录库，按需查，代替跨库 JOIN）
+
+    def _dev_info(self, machines) -> dict:
+        out = {}
+        for m in set(machines):
+            r = self.db.execute("SELECT pubkey, name FROM devices WHERE machine_id=?", (m,)).fetchone()
+            if r:
+                out[m] = (bytes(r["pubkey"]), r["name"])
+        return out
+
+    # ------------------------------------------------------------ 管理（设备、团队、区域）
+
+    def enroll(self, pubkey: bytes, account: str, name: str) -> str:
+        from pbcore.objects import machine_id_from_pub
+        mid = machine_id_from_pub(pubkey)
+        row = self.db.execute("SELECT pubkey FROM devices WHERE machine_id=?", (mid,)).fetchone()
+        if row and bytes(row["pubkey"]) != pubkey:
+            raise StoreError("machine id collision with a different key")
+        self.db.execute(
+            "INSERT INTO devices(machine_id, account_id, pubkey, name, created_at) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(machine_id) DO UPDATE SET account_id=excluded.account_id, name=excluded.name",
+            (mid, account, pubkey, name, time.time()))
+        self.audit("device.enroll", machine=mid, detail=account)
+        return mid
+
+    def revoke(self, machine: str) -> None:
+        self.db.execute("UPDATE devices SET revoked_at=? WHERE machine_id=?", (time.time(), machine))
+        for t in self._all_teams():
+            self._begin(t)
+            try:
+                t.execute("DELETE FROM leases WHERE holder_machine=?", (machine,))
+                t.execute("DELETE FROM slots WHERE machine_id=?", (machine,))
+                self._commit(t)
+            except Exception:
+                self._rollback(t)
+                raise
+        self.audit("device.revoke", machine=machine)
+
+    def region_create(self, region: str, org: str, tier: str) -> None:
+        if tier not in self.cfg["tiers"]:
+            raise StoreError(f"unknown tier {tier}")
+        if self._org_of(region):
+            raise StoreError(f"region {region} exists")
+        t = self._team_by_org(org, create=True)
+        t.execute(
+            "INSERT INTO regions(id, org_id, tier, epoch, head_seq, head_hash, salt) VALUES (?,?,?,1,0,?,?)",
+            (region, org, tier, ZERO32, os.urandom(16)))
+        self.db.execute("INSERT INTO region_index VALUES (?,?)", (region, org))
+
+    def member_add(self, org: str, account: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO org_members VALUES (?,?)", (org, account))
+
+    def device(self, machine: str):
+        return self.db.execute("SELECT * FROM devices WHERE machine_id=?", (machine,)).fetchone()
+
+    def region(self, region: str):
+        t = self._t(region)
+        return t.execute("SELECT * FROM regions WHERE id=?", (region,)).fetchone() if t else None
+
+    def regions_for_account(self, account: str) -> list:
+        out = []
+        for m in self.db.execute("SELECT org_id FROM org_members WHERE account_id=? ORDER BY org_id", (account,)):
+            t = self._team_by_org(m["org_id"])
+            if t:
+                out += t.execute("SELECT * FROM regions ORDER BY id").fetchall()
+        return sorted(out, key=lambda r: r["id"])
+
+    def can_access(self, account: str, region: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM region_index r JOIN org_members m ON m.org_id=r.org_id WHERE m.account_id=? AND r.id=?",
+            (account, region)).fetchone() is not None
+
+    def bundle_count(self, region: str) -> int:
+        t = self._t(region)
+        return t.execute("SELECT COUNT(*) c FROM bundles_hot WHERE region_id=?", (region,)).fetchone()["c"] if t else 0
+
+    def git_links_for(self, region: str, commit: str) -> list:
+        t = self._t(region)
+        return t.execute("SELECT * FROM git_links WHERE region_id=? AND commit_id=?", (region, commit)).fetchall() if t else []
+
+    # ------------------------------------------------------------ 批日志
+
+    def find_bundle(self, region: str, bid: bytes):
+        r = self._t(region).execute("SELECT seq, h FROM bundles_hot WHERE region_id=? AND bundle_id=?",
+                                    (region, bid)).fetchone()
+        return (r["seq"], bytes(r["h"])) if r else None
+
+    def chain_state(self, region: str, machine: str) -> dict:
+        r = self._t(region).execute("SELECT * FROM machine_chain WHERE region_id=? AND machine_id=?",
+                                    (region, machine)).fetchone()
+        if not r:
+            return {"mseq": 0, "hash": ZERO32, "frozen": False}
+        return {"mseq": r["last_mseq"], "hash": bytes(r["last_hash"]), "frozen": bool(r["frozen"])}
+
+    def hash_at(self, region: str, seq: int):
+        if seq == 0:
+            return ZERO32
+        r = self._t(region).execute("SELECT h FROM bundles_hot WHERE region_id=? AND seq=?", (region, seq)).fetchone()
+        return bytes(r["h"]) if r else None
+
+    def _freeze(self, region, machine, why):
+        self._t(region).execute(
+            "INSERT INTO machine_chain(region_id, machine_id, last_mseq, last_hash, frozen) VALUES (?,?,0,?,1) "
+            "ON CONFLICT(region_id, machine_id) DO UPDATE SET frozen=1", (region, machine, ZERO32))
+        self.audit("chain.fork_freeze", region, machine, why)
+
+    def accept_batch(self, items: list, now: float) -> list:
+        """组提交（PBG-10-3）：每个团队库一个事务，依次校验链、分配 seq、写入。
+
+        items: [{"region", "machine", "cb": CheckedBundle}]
+        返回与 items 等长的结果列表。
+        """
+        results = [None] * len(items)
+        groups: dict[int, tuple] = {}
+        for i, it in enumerate(items):
+            t = self._t(it["region"])
+            if t is None:
+                results[i] = {"status": "nack", "reason": "no_region"}
+                continue
+            groups.setdefault(id(t), (t, []))[1].append(i)
+        for t, idx in groups.values():
+            self._begin(t)
+            try:
+                for i in idx:
+                    it = items[i]
+                    results[i] = self._accept_one(t, it["region"], it["machine"], it["cb"], now)
+                self._commit(t)
+            except Exception:
+                self._rollback(t)
+                raise
+        return results
+
+    def _accept_one(self, db, region: str, machine: str, cb: CheckedBundle, now: float) -> dict:
+        dup = self.find_bundle(region, cb.bid)
+        if dup:  # PBG-18-1 幂等：重发直接回原 seq
+            return {"status": "dup", "seq": dup[0], "h": dup[1]}
+        ch = self.chain_state(region, machine)
+        if ch["frozen"]:
+            return {"status": "nack", "reason": "frozen"}
+        slot = db.execute("SELECT 1 FROM slots WHERE region_id=? AND machine_id=?", (region, machine)).fetchone()
+        if not slot:
+            return {"status": "nack", "reason": "no_slot"}
+        mseq, prev = cb.meta["mseq"], cb.meta["prev"]
+        if mseq <= ch["mseq"]:
+            # 同一个 mseq 出现两个不同哈希：分叉（PBG-18-2）
+            self._freeze(region, machine, f"mseq {mseq} reused")
+            return {"status": "nack", "reason": "fork", "expect": ch["mseq"] + 1}
+        if mseq > ch["mseq"] + 1:
+            return {"status": "nack", "reason": "gap", "expect": ch["mseq"] + 1}
+        if prev != ch["hash"]:
+            self._freeze(region, machine, f"prev mismatch at mseq {mseq}")
+            return {"status": "nack", "reason": "fork", "expect": ch["mseq"] + 1}
+
+        reg = self.region(region)
+        seq = reg["head_seq"] + 1
+        h = log_hash(bytes(reg["head_hash"]), seq, cb.bid)
+        base_seq = cb.meta.get("base_seq", 0) if isinstance(cb.meta.get("base_seq"), int) else 0
+
+        # 并发判定（PBG-10-5）与越租判定（PBG-11-2）
+        cells = touched_cells(cb.step_objs)
+        concurrent, over_lease, conflicts = [], [], []
+        others = db.execute(
+            "SELECT * FROM leases WHERE region_id=? AND holder_machine<>? AND mode='exclusive' AND expires_at>?",
+            (region, machine, now)).fetchall()
+        fitems = file_items(cb.step_objs)
+        for cell, path in cells:
+            r = db.execute(
+                "SELECT seq, machine_id FROM cell_touch WHERE region_id=? AND cell_id=? AND seq>? AND machine_id<>? "
+                "ORDER BY seq DESC LIMIT 1", (region, cell, base_seq, machine)).fetchone()
+            lines = None
+            if r and cell in fitems:
+                # ----2026-12-18 16:20 只有改到同一行才算冲突，同一文件的不同行自动合并 PBG-34s
+                hit = self._line_clash(db, region, cell, base_seq, machine, fitems[cell])
+                if hit is None:
+                    r = None
+                else:
+                    r, lines = hit
+                # ----2026-12-18 16:20 只有改到同一行才算冲突，同一文件的不同行自动合并 PBG-34e
+            if r:
+                concurrent.append([cell, r["seq"]])
+                cid = conflict_id(region, cell, r["seq"], seq)
+                db.execute(
+                    "INSERT OR IGNORE INTO conflicts VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (cid, region, cell, r["seq"], seq, r["machine_id"], machine, "open", None, now))
+                c = {"id": cid, "cell": cell, "path": path, "seq_early": r["seq"],
+                     "seq_late": seq, "machine_early": r["machine_id"], "assignee": machine}
+                if lines:
+                    c["lines"] = lines
+                conflicts.append(c)
+            for L in others:
+                tgt = L["target"]
+                hit = tgt == cell or (tgt.startswith("g:") and globs.match(tgt[2:], path))
+                if hit:
+                    over_lease.append([cell, L["holder_machine"], L["id"]])
+        # PBG-33-3：只差大小写的两条路径在 Windows / mac 上是同一个文件，报警不合并
+        # PBG-33-4：改名时本机持有的租约跟到新路径；别人持有旧路径的租约就记一条提醒
+        case_clash, renamed = [], []
+        for st in cb.step_objs:
+            for f in (st.get("files") or []) if isinstance(st, dict) else []:
+                if not isinstance(f, dict) or not isinstance(f.get("path"), str) or f.get("op") == "B":
+                    continue
+                r2 = db.execute("SELECT path FROM cells WHERE region_id=? AND lower(path)=lower(?) AND path<>? LIMIT 1",
+                                (region, f["path"], f["path"])).fetchone()
+                if r2:
+                    case_clash.append([f["path"], r2["path"]])
+                src = f.get("from")
+                if f.get("op") == "R" and isinstance(src, str):
+                    oc, nc = file_cell(src), file_cell(f["path"])
+                    db.execute("UPDATE leases SET target=?, path=? WHERE region_id=? AND target=? AND holder_machine=?",
+                               (nc, f["path"], region, oc, machine))
+                    held = db.execute("SELECT holder_machine FROM leases WHERE region_id=? AND target=? AND expires_at>?",
+                                      (region, oc, now)).fetchall()
+                    renamed.append([src, f["path"]] + [h["holder_machine"] for h in held][:4])
+        notes = {}
+        if case_clash:
+            notes["case_clash"] = case_clash[:16]
+        if renamed:
+            notes["renamed"] = renamed[:16]
+        if concurrent:
+            notes["concurrent"] = concurrent
+        if over_lease:
+            notes["over_lease"] = over_lease
+        notes_b = cbor.dumps(notes)
+        steps_b = cbor.dumps(cb.steps)
+        db.execute(
+            "INSERT INTO bundles_hot VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (region, seq, reg["epoch"], machine, mseq, cb.bid, h, now,
+             cb.meta.get("t_client", 0) if isinstance(cb.meta.get("t_client"), int) else 0,
+             cb.meta_bytes, steps_b, cb.patch, cb.sig, notes_b))
+        db.execute("UPDATE regions SET head_seq=?, head_hash=? WHERE id=?", (seq, h, region))
+        db.execute(
+            "INSERT INTO machine_chain(region_id, machine_id, last_mseq, last_hash, frozen) VALUES (?,?,?,?,0) "
+            "ON CONFLICT(region_id, machine_id) DO UPDATE SET last_mseq=excluded.last_mseq, last_hash=excluded.last_hash",
+            (region, machine, mseq, cb.bid))
+        for cell, its in fitems.items():
+            for it in its:
+                db.execute("INSERT INTO line_touch VALUES (?,?,?,?,?,?,?)",
+                           (region, cell, seq, machine, it["before"], it["after"],
+                            json.dumps(it["hunks"]) if it["hunks"] is not None else None))
+        for cell, path in cells:
+            db.execute("INSERT INTO cell_touch VALUES (?,?,?,?)", (region, cell, seq, machine))
+            db.execute(
+                "INSERT INTO cells(region_id, cell_id, path, kind, last_seq, last_machine, heat_7d) "
+                "VALUES (?,?,?,?,?,?,1) ON CONFLICT(region_id, cell_id) DO UPDATE SET "
+                "last_seq=excluded.last_seq, last_machine=excluded.last_machine, heat_7d=heat_7d+1",
+                (region, cell, path, _cell_kind(cell), seq, machine))
+        db.execute("UPDATE slots SET last_bundle_at=?, state='active' WHERE region_id=? AND machine_id=?",
+                   (now, region, machine))
+        checkpoint = None
+        every = self.cfg.get("checkpoint_every", 256)
+        if self.signer and every and seq % every == 0:
+            checkpoint = self._checkpoint(region, reg["epoch"], seq, h)
+        return {"status": "ok", "seq": seq, "h": h, "epoch": reg["epoch"], "notes": notes,
+                "conflicts": conflicts, "checkpoint": checkpoint}
+
+    def _checkpoint(self, region, epoch, seq, h) -> dict:
+        body = cbor.dumps([region, epoch, seq, h])
+        sig = self.signer(body)
+        self._t(region).execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)", (region, epoch, seq, h, sig))
+        return {"region": region, "epoch": epoch, "seq": seq, "h": h, "sig": sig}
+
+    def checkpoint_now(self, region: str):
+        reg = self.region(region)
+        if not reg or reg["head_seq"] == 0 or not self.signer:
+            return None
+        last = self._t(region).execute("SELECT MAX(seq) s FROM checkpoints WHERE region_id=? AND epoch=?",
+                                       (region, reg["epoch"])).fetchone()["s"]
+        if last == reg["head_seq"]:
+            return None
+        return self._checkpoint(region, reg["epoch"], reg["head_seq"], bytes(reg["head_hash"]))
+
+    def head(self, region: str) -> dict:
+        reg = self.region(region)
+        return {"epoch": reg["epoch"], "seq": reg["head_seq"], "h": bytes(reg["head_hash"])}
+
+    def _pushes(self, rows) -> list:
+        info = self._dev_info(r["machine_id"] for r in rows)
+        out = []
+        for r in rows:
+            if r["machine_id"] in info:   # 与原来的 JOIN devices 一致：设备记录不存在的批不推送
+                out.append(self.row_to_push(r, *info[r["machine_id"]]))
+        return out
+
+    def rows_since(self, region: str, since: int, limit: int) -> list:
+        rows = self._t(region).execute(
+            "SELECT * FROM bundles_hot WHERE region_id=? AND seq>? ORDER BY seq LIMIT ?",
+            (region, since, limit)).fetchall()
+        return self._pushes(rows)
+
+    @staticmethod
+    def row_to_push(r, pubkey: bytes, name: str) -> dict:
+        return {
+            "region": r["region_id"], "seq": r["seq"], "epoch": r["epoch"], "h": bytes(r["h"]),
+            "machine": r["machine_id"], "name": name, "pk": pubkey,
+            "b": bytes(r["meta"]), "sig": bytes(r["sig"]), "steps": cbor.loads(r["steps"], canonical=False),
+            "notes": cbor.loads(r["notes"], canonical=False) if r["notes"] else {},
+            "patch": bytes(r["patch"]) if r["patch"] is not None else None,
+            "t_server": r["t_server"],
+        }
+
+    def push_row(self, region: str, seq: int) -> dict:
+        r = self._t(region).execute("SELECT * FROM bundles_hot WHERE region_id=? AND seq=?", (region, seq)).fetchone()
+        p = self._pushes([r])
+        return p[0] if p else None
+
+    def subscribe_snapshot(self, region: str, since_epoch: int, since_seq: int, since_h, limit: int):
+        """订阅时一次性读出：头部、是否需要重置、补发的批（PBG-17-1）。"""
+        hd = self.head(region)
+        reset = False
+        start = since_seq
+        if since_seq > 0:
+            if since_epoch != hd["epoch"] or since_seq > hd["seq"] or self.hash_at(region, since_seq) != since_h:
+                reset = True
+                start = 0
+        rows = self.rows_since(region, start, limit)
+        return hd, reset, start, rows
+
+    # ------------------------------------------------------------ 租约（PBG-11）
+
+    def _line_clash(self, db, region, cell, base_seq, machine, mine: list):
+        """PBG-34：本批对这个文件的改动与 base_seq 之后别的机器的改动有没有改到同一行。
+        返回 None（没撞）或 (那条 touch, [[起, 止], …] 撞到的行，1 起)。
+        换算不了坐标（缺改动块、二进制、blob 链接不上）时按整个文件算撞。"""
+        rows = db.execute("SELECT * FROM line_touch WHERE region_id=? AND cell_id=? ORDER BY seq",
+                          (region, cell)).fetchall()
+        hop = {}                                       # 改前 blob → (改后 blob, 改动块)：用来换算坐标
+        for x in rows:
+            if x["before"] is not None and x["after"] is not None and x["hunks"] is not None:
+                hop.setdefault(bytes(x["before"]), (bytes(x["after"]), json.loads(x["hunks"])))
+
+        def walk(src, dst):                            # src 沿改动链走到 dst 经过的改动块
+            path, cur = [], src
+            for _ in range(64):
+                if cur == dst:
+                    return path
+                if cur not in hop:
+                    return None
+                cur, h = hop[cur]
+                path.append(h)
+            return None
+
+        for x in reversed([x for x in rows if x["seq"] > base_seq and x["machine_id"] != machine]):
+            for it in mine:
+                if it["hunks"] is None or x["hunks"] is None or it["before"] is None or x["before"] is None:
+                    return x, None
+                xb, xa, mb = bytes(x["before"]), bytes(x["after"]) if x["after"] is not None else None, it["before"]
+                if xa is not None and it["after"] is not None and xa == it["after"]:
+                    continue                           # 两边改成一样：视为一致
+                if xa is not None and walk(xa, mb) is not None:
+                    continue                           # 这次改动本来就基于它
+                theirs = linemap.old_ranges(json.loads(x["hunks"]))
+                if xb != mb:
+                    fwd, back = walk(xb, mb), walk(mb, xb)
+                    if fwd is not None:
+                        for h in fwd:
+                            theirs = linemap.map_ranges(theirs, h, True)
+                    elif back is not None:
+                        for h in reversed(back):
+                            theirs = linemap.map_ranges(theirs, h, False)
+                    else:
+                        return x, None
+                hit = linemap.overlap(linemap.old_ranges(it["hunks"]), theirs)
+                if hit:
+                    return x, [[a + 1, max(a + 1, b)] for a, b in hit][:8]
+        return None
+
+    def _lease_conflicts(self, db, region, machine, target, path, now) -> list:
+        rows = db.execute(
+            "SELECT * FROM leases WHERE region_id=? AND holder_machine<>? AND expires_at>?",
+            (region, machine, now)).fetchall()
+        out = []
+        for r in rows:
+            t2 = r["target"]
+            if t2 == target:
+                hit = True
+            elif target.startswith("g:") and t2.startswith("g:"):
+                hit = globs.overlap(target[2:], t2[2:])
+            elif target.startswith("g:"):
+                hit = globs.match(target[2:], r["path"] or "")
+            elif t2.startswith("g:"):
+                hit = globs.match(t2[2:], path or "")
+            else:
+                hit = False
+            if hit:
+                out.append(r)
+        return out
+
+    @staticmethod
+    def lease_view(r, now) -> dict:
+        return {"id": r["id"], "target": r["target"], "path": r["path"], "mode": r["mode"],
+                "holder": r["holder_machine"], "expires_in": max(0.0, round(r["expires_at"] - now, 3))}
+
+    def lease_acquire(self, region: str, machine: str, items: list, ttl: float, now: float) -> list:
+        ttl = max(1.0, min(float(ttl), 3600.0))
+        db = self._t(region)
+        self._begin(db)
+        try:
+            res = []
+            own = db.execute(
+                "SELECT target FROM leases WHERE region_id=? AND holder_machine=? AND expires_at>?",
+                (region, machine, now)).fetchall()
+            n_own = len(own)
+            n_glob = sum(1 for r in own if r["target"].startswith("g:"))
+            area = self.area_get(region, machine)
+            for it in items:
+                target, path, mode = it.get("target", ""), it.get("path", ""), it.get("mode", "exclusive")
+                if mode not in ("exclusive", "shared") or not isinstance(target, str) or not target:
+                    res.append({"target": target, "granted": False, "error": "bad_item"})
+                    continue
+                if not self._in_area(area, path):
+                    res.append({"target": target, "path": path, "granted": False, "error": "out_of_area"})
+                    continue
+                conf = self._lease_conflicts(db, region, machine, target, path, now)
+                blocking = [c for c in conf if c["mode"] == "exclusive" or mode == "exclusive"]
+                hard = [c for c in conf if c["mode"] == "exclusive" and mode == "exclusive"]
+                mine = db.execute(
+                    "SELECT * FROM leases WHERE region_id=? AND holder_machine=? AND target=? AND expires_at>?",
+                    (region, machine, target, now)).fetchone()
+                entry = {"target": target, "path": path, "mode": mode,
+                         "conflicts": [self.lease_view(c, now) for c in blocking]}
+                if hard and target.startswith("g:"):
+                    # 两边都要独占一片目录：不发给后来者，只告知（建议性，写入不拦截）
+                    entry.update(granted=False)
+                elif mine:
+                    db.execute("UPDATE leases SET expires_at=?, mode=? WHERE id=?", (now + ttl, mode, mine["id"]))
+                    entry.update(granted=True, id=mine["id"], expires_in=ttl, new=False)
+                else:
+                    if n_own + 1 > self.cfg["lease_max"]:
+                        entry.update(granted=False, error="lease_limit")
+                    elif target.startswith("g:") and n_glob + 1 > self.cfg["lease_glob_max"]:
+                        entry.update(granted=False, error="glob_limit")
+                    else:
+                        lid = os.urandom(8).hex()
+                        db.execute("INSERT INTO leases VALUES (?,?,?,?,?,?,?,?)",
+                                   (lid, region, target, path, mode, machine, now, now + ttl))
+                        n_own += 1
+                        n_glob += target.startswith("g:")
+                        entry.update(granted=True, id=lid, expires_in=ttl, new=True)
+                res.append(entry)
+            self._commit(db)
+            return res
+        except Exception:
+            self._rollback(db)
+            raise
+
+    def lease_renew(self, region: str, machine: str, ids: list, ttl: float, now: float) -> list:
+        ttl = max(1.0, min(float(ttl), 3600.0))
+        db = self._t(region)
+        ok = []
+        for lid in ids:
+            cur = db.execute(
+                "UPDATE leases SET expires_at=? WHERE id=? AND region_id=? AND holder_machine=? AND expires_at>?",
+                (now + ttl, lid, region, machine, now))
+            if cur.rowcount:
+                ok.append(lid)
+        return ok
+
+    def lease_release(self, region: str, machine: str, ids: list) -> list:
+        db = self._t(region)
+        out = []
+        for lid in ids:
+            r = db.execute("SELECT * FROM leases WHERE id=? AND region_id=? AND holder_machine=?",
+                           (lid, region, machine)).fetchone()
+            if r:
+                db.execute("DELETE FROM leases WHERE id=?", (lid,))
+                out.append(r)
+        return out
+
+    def lease_force(self, region: str, machine: str, lid: str, now: float, holder_offline_for) -> tuple:
+        """PBG-11-4：持有人本人，或持有机器离线超过 TTL 后任何成员可强制释放；每次记审计。"""
+        db = self._t(region)
+        r = db.execute("SELECT * FROM leases WHERE id=? AND region_id=?", (lid, region)).fetchone()
+        if not r:
+            return False, "not_found", None
+        holder = r["holder_machine"]
+        ttl = self.cfg["lease_ttl"]
+        if holder != machine and (holder_offline_for is None or holder_offline_for < ttl):
+            return False, "holder_online", None
+        db.execute("DELETE FROM leases WHERE id=?", (lid,))
+        self.audit("lease.force", region, machine, f"{lid} held by {holder}")
+        return True, "ok", r
+
+    def lease_expire(self, now: float) -> list:
+        out = []
+        for t in self._all_teams():
+            rows = t.execute("SELECT * FROM leases WHERE expires_at<=?", (now,)).fetchall()
+            if rows:
+                t.execute("DELETE FROM leases WHERE expires_at<=?", (now,))
+                out += rows
+        return out
+
+    def leases_list(self, region: str, now: float) -> list:
+        return [self.lease_view(r, now) for r in self._t(region).execute(
+            "SELECT * FROM leases WHERE region_id=? AND expires_at>? ORDER BY acquired_at", (region, now))]
+
+    def restart_grace(self, now: float) -> None:
+        """PBG-30-1：服务器重启时租约到期时间统一顺延到「启动时间 + 60 秒」。"""
+        g = self.cfg["restart_lease_grace"]
+        for t in self._all_teams():
+            t.execute("UPDATE leases SET expires_at=MAX(expires_at, ?)", (now + g,))
+
+    # ------------------------------------------------------------ 空位（PBG-12）
+
+    def slot_acquire(self, region: str, machine: str, limit, now: float) -> dict:
+        db = self._t(region)
+        if db.execute("SELECT 1 FROM slots WHERE region_id=? AND machine_id=?", (region, machine)).fetchone():
+            return {"ok": True}
+        n = db.execute("SELECT COUNT(*) c FROM slots WHERE region_id=?", (region,)).fetchone()["c"]
+        if limit is None or n < limit:
+            db.execute("INSERT INTO slots VALUES (?,?,?,?,?)", (region, machine, "active", now, now))
+            return {"ok": True}
+        return {"ok": False, "holders": self.slot_holders(region, now)}
+
+    def slot_holders(self, region: str, now: float) -> list:
+        idle = self.cfg["slot_idle"]
+        rows = self._t(region).execute("SELECT * FROM slots WHERE region_id=?", (region,)).fetchall()
+        info = self._dev_info(r["machine_id"] for r in rows)
+        return [{"machine": r["machine_id"], "name": info[r["machine_id"]][1], "last_bundle_at": r["last_bundle_at"],
+                 "idle": (now - (r["last_bundle_at"] or 0)) > idle}
+                for r in rows if r["machine_id"] in info]
+
+    def slot_release(self, region: str, machine: str) -> list:
+        db = self._t(region)
+        db.execute("DELETE FROM slots WHERE region_id=? AND machine_id=?", (region, machine))
+        rows = db.execute("SELECT * FROM leases WHERE region_id=? AND holder_machine=?", (region, machine)).fetchall()
+        db.execute("DELETE FROM leases WHERE region_id=? AND holder_machine=?", (region, machine))
+        return rows
+
+    def slot_replace(self, region: str, requester: str, target: str, now: float) -> tuple:
+        """第一版只支持顶替「空闲」空位（PBG-12-3）；向在用空位发起询问的 60 秒流程见 PBV-9 简化点。"""
+        db = self._t(region)
+        r = db.execute("SELECT * FROM slots WHERE region_id=? AND machine_id=?", (region, target)).fetchone()
+        if not r:
+            return False, "not_holder", []
+        if now - (r["last_bundle_at"] or 0) <= self.cfg["slot_idle"]:
+            return False, "not_idle", []
+        released = self.slot_release(region, target)
+        db.execute("INSERT INTO slots VALUES (?,?,?,?,?)", (region, requester, "active", now, now))
+        self.audit("slot.replace", region, requester, f"replaced idle {target}")
+        return True, "ok", released
+
+    # ------------------------------------------------------------ 工作区（PB-50）
+
+    @staticmethod
+    def _area_view(r) -> dict:
+        return {"machine": r["machine_id"], "globs": json.loads(r["globs"]), "last_change": r["last_change"]}
+
+    def area_get(self, region: str, machine: str):
+        r = self._t(region).execute("SELECT * FROM areas WHERE region_id=? AND machine_id=?",
+                                    (region, machine)).fetchone()
+        return self._area_view(r) if r else None
+
+    def area_set(self, region: str, machine: str, globs_: list, now: float, cooldown: float) -> dict:
+        """PB-50：每台机器在一个区域里只有一个当前工作区。每次声明变化都受冷却限制，
+        第一次声明和重报相同的值除外。服务器的判定为准。"""
+        cur = self.area_get(region, machine)
+        last = cur["last_change"] if cur else 0.0
+        if cur is None or globs_ != cur["globs"]:
+            wait = cooldown - (now - last) if last else 0
+            if wait > 0:
+                return {"ok": False, "error": "cooldown", "wait": round(wait, 1), "area": cur}
+            last = now
+        self._t(region).execute(
+            "INSERT INTO areas VALUES (?,?,?,?,?) ON CONFLICT(region_id, machine_id) DO UPDATE SET "
+            "globs=excluded.globs, last_change=excluded.last_change, t=excluded.t",
+            (region, machine, json.dumps(globs_, ensure_ascii=False), last, now))
+        self.audit("area.set", region, machine, json.dumps(globs_, ensure_ascii=False)[:200])
+        return {"ok": True, "area": {"machine": machine, "globs": globs_, "last_change": last}}
+
+    def _in_area(self, area, path: str) -> bool:
+        """PB-50-2：服务器也按工作区拦租约，防止旧客户端或改过的客户端绕过。没登记过工作区等于整个区域。"""
+        if area is None or not path:
+            return True
+        return any(globs.match(g, path) for g in list(area["globs"]) + list(self.cfg.get("area_always", [])))
+
+    def areas_list(self, region: str) -> list:
+        return [self._area_view(r) for r in self._t(region).execute(
+            "SELECT * FROM areas WHERE region_id=? ORDER BY machine_id", (region,))]
+
+    # ------------------------------------------------------------ 冲突单、git 挂接
+
+    def conflicts_list(self, region: str, state=None) -> list:
+        q = "SELECT * FROM conflicts WHERE region_id=?"
+        args = [region]
+        if state:
+            q += " AND state=?"
+            args.append(state)
+        return [{"id": bytes(r["id"]), "cell": r["cell_id"], "seq_early": r["seq_early"], "seq_late": r["seq_late"],
+                 "machine_early": r["machine_early"], "assignee": r["assignee"], "state": r["state"]}
+                for r in self._t(region).execute(q + " ORDER BY seq_late", args)]
+
+    def conflict_close(self, region: str, cid: bytes, machine: str) -> bool:
+        cur = self._t(region).execute(
+            "UPDATE conflicts SET state='closed' WHERE id=? AND region_id=? AND (assignee=? OR machine_early=?)",
+            (cid, region, machine, machine))
+        return cur.rowcount > 0
+
+    # ------------------------------------------------------------ 备份、自检、注销、导出（PBG-33-12、13、14）
+
+    def backup(self, out_dir: str, keep: int = 14, now: float | None = None) -> list:
+        """VACUUM INTO：目录库和每个团队库各一份快照，放到 out_dir/<日期>/；只留最近 keep 份。
+        加密和异地（D 盘、HF 私有桶）由部署脚本负责，这里只出明文快照。"""
+        day = time.strftime("%Y%m%d-%H%M%S", time.localtime(now or time.time()))
+        d = os.path.join(out_dir, day)
+        os.makedirs(d, exist_ok=True)
+        made = []
+        self.db.execute("VACUUM INTO ?", (os.path.join(d, "directory.db"),))
+        made.append("directory.db")
+        for org in [r["org_id"] for r in self.db.execute("SELECT org_id FROM teams").fetchall()]:
+            t = self._team_by_org(org)
+            name = f"team-{self.team_dir(org)}.db"
+            t.execute("VACUUM INTO ?", (os.path.join(d, name),))
+            made.append(name)
+        olds = sorted(x for x in os.listdir(out_dir) if os.path.isdir(os.path.join(out_dir, x)))
+        for x in olds[:-keep] if keep > 0 else []:
+            p = os.path.join(out_dir, x)
+            for fn in os.listdir(p):
+                os.unlink(os.path.join(p, fn))
+            os.rmdir(p)
+        return made
+
+    def fsck(self) -> list:
+        """PRAGMA integrity_check 加日志哈希链从头重算（同 git fsck）。返回问题列表，空表示正常。"""
+        bad = []
+        if self.db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            bad.append("directory: integrity_check failed")
+        for org in [r["org_id"] for r in self.db.execute("SELECT org_id FROM teams").fetchall()]:
+            t = self._team_by_org(org)
+            if t.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                bad.append(f"team {self.team_dir(org)}: integrity_check failed")
+                continue
+            for reg in t.execute("SELECT * FROM regions").fetchall():
+                h, n = ZERO32, 0
+                for r in t.execute("SELECT seq, bundle_id, h FROM bundles_hot WHERE region_id=? ORDER BY seq", (reg["id"],)):
+                    if r["seq"] != n + 1:
+                        break                          # 冷存的段不在热表里：从热表第一条接着验
+                    h = log_hash(h, r["seq"], bytes(r["bundle_id"]))
+                    if h != bytes(r["h"]):
+                        bad.append(f"region {reg['id']}: hash chain broken at seq {r['seq']}")
+                        break
+                    n = r["seq"]
+                else:
+                    if n == reg["head_seq"] and n and bytes(reg["head_hash"]) != h:
+                        bad.append(f"region {reg['id']}: head hash mismatch")
+        return bad
+
+    def account_delete(self, account: str) -> int:
+        """PBG-33-14：注销账号。批原样保留（PBG-32-12），设备名改成「已注销成员」并吊销，成员关系删除。"""
+        rows = self.db.execute("SELECT machine_id FROM devices WHERE account_id=?", (account,)).fetchall()
+        now = time.time()
+        self.db.execute("UPDATE devices SET name='已注销成员', account_id='deleted:' || machine_id, "
+                        "revoked_at=COALESCE(revoked_at, ?) WHERE account_id=?", (now, account))
+        self.db.execute("DELETE FROM org_members WHERE account_id=?", (account,))
+        self.audit("account_delete", detail=f"{len(rows)} devices")
+        return len(rows)
+
+    def team_export(self, org: str) -> dict:
+        """PBG-33-14：团队管理员导出本团队数据：区域、批原文（十六进制）、冲突、工作区。"""
+        t = self._team_by_org(org)
+        if t is None:
+            return {}
+        out = {"org": org, "regions": []}
+        for reg in t.execute("SELECT * FROM regions").fetchall():
+            rid = reg["id"]
+            out["regions"].append({
+                "id": rid, "tier": reg["tier"], "epoch": reg["epoch"], "head_seq": reg["head_seq"],
+                "bundles": [{"seq": r["seq"], "machine": r["machine_id"], "mseq": r["mseq"], "t": r["t_server"],
+                             "meta": bytes(r["meta"]).hex(), "steps": bytes(r["steps"]).hex(), "sig": bytes(r["sig"]).hex()}
+                            for r in t.execute("SELECT * FROM bundles_hot WHERE region_id=? ORDER BY seq", (rid,))],
+                "conflicts": [{**c, "id": c["id"].hex()} for c in self.conflicts_list(rid)],
+                "areas": self.areas_list(rid)})
+        return out
+
+    def git_link(self, region: str, machine: str, link: dict) -> None:
+        # ----2026-12-18 11:18 提交时间从 time 字段读取（t 是消息类型键） PBV-14s
+        self._t(region).execute("INSERT INTO git_links VALUES (?,?,?,?,?,?,?,?,?,?)", (
+            region, machine, str(link.get("commit", ""))[:64], str(link.get("author", ""))[:100],
+            int(link.get("time", 0)), int(link.get("mseq_from", 0)), int(link.get("mseq_to", 0)),
+            int(link.get("files", 0)), int(link.get("add", 0)), int(link.get("del", 0))))
+        # ----2026-12-18 11:18 提交时间从 time 字段读取（t 是消息类型键） PBV-14e

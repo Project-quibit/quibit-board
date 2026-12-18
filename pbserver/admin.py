@@ -1,0 +1,85 @@
+# Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+
+"""管理命令（PBV-13）：设备登记、区域、成员、吊销。设备码流程的替身。"""
+
+from __future__ import annotations
+
+import json
+import time
+
+from pbcore import proto
+
+from .store import Store
+
+
+def run(args) -> int:
+    st = Store(args.db, proto.server_config(None))
+    try:
+        if args.cmd == "enroll":
+            mid = st.enroll(bytes.fromhex(args.pubkey), args.account, args.name)
+            print(mid)
+        elif args.cmd == "region-create":
+            st.region_create(args.region, args.org, args.tier)
+            print(f"region {args.region} ({args.tier})")
+        elif args.cmd == "member-add":
+            st.member_add(args.org, args.account)
+            print(f"{args.account} -> {args.org}")
+        elif args.cmd == "revoke":
+            st.revoke(args.machine)
+            print(f"revoked {args.machine}")
+        elif args.cmd == "backup":                     # PBG-33-12：每天由计划任务调用
+            print("\n".join(st.backup(args.out, args.keep)))
+        elif args.cmd == "fsck":                       # PBG-33-13
+            bad = st.fsck()
+            print("\n".join(bad) or "ok")
+            return 1 if bad else 0
+        elif args.cmd == "account-delete":             # PBG-33-14
+            print(f"{st.account_delete(args.account)} devices")
+        elif args.cmd == "export":
+            with open(args.out, "w", encoding="utf-8") as f:
+                json.dump(st.team_export(args.org), f, ensure_ascii=False)
+            print(args.out)
+        elif args.cmd == "show":
+            reg = st.region(args.region)
+            if not reg:
+                print("no such region")
+                return 1
+            n = st.bundle_count(args.region)
+            print(f"region {reg['id']} tier={reg['tier']} epoch={reg['epoch']} head={reg['head_seq']} bundles={n}")
+            for lv in st.leases_list(args.region, time.time()):
+                print(f"  lease {lv['target']} {lv['mode']} by {lv['holder']} ({lv['expires_in']}s)")
+        return 0
+    finally:
+        st.close()
+
+
+def add_parser(sub):
+    p = sub.add_parser("admin", help="管理命令")
+    p.add_argument("--db", required=True)
+    s2 = p.add_subparsers(dest="cmd", required=True)
+    e = s2.add_parser("enroll")
+    e.add_argument("pubkey")
+    e.add_argument("--account", required=True)
+    e.add_argument("--name", required=True)
+    r = s2.add_parser("region-create")
+    r.add_argument("region")
+    r.add_argument("--org", required=True)
+    r.add_argument("--tier", default="free")
+    m = s2.add_parser("member-add")
+    m.add_argument("org")
+    m.add_argument("account")
+    v = s2.add_parser("revoke")
+    v.add_argument("machine")
+    b = s2.add_parser("backup")
+    b.add_argument("out")
+    b.add_argument("--keep", type=int, default=14)
+    s2.add_parser("fsck")
+    ad = s2.add_parser("account-delete")
+    ad.add_argument("account")
+    ex = s2.add_parser("export")
+    ex.add_argument("org")
+    ex.add_argument("out")
+    w = s2.add_parser("show")
+    w.add_argument("region")
+    p.set_defaults(func=run)

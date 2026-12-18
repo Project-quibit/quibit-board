@@ -1,0 +1,177 @@
+[
+  {
+    "type": "file",
+    "path": "LICENSE",
+    "size": 362434
+  },
+  {
+    "type": "file",
+    "path": "README.md",
+    "size": 2357
+  },
+  {
+    "type": "file",
+    "path": "index.json",
+    "size": 6555
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/core/2026.10.31-r3/EasyVtuberStudio-CORE-2026.10.31-r3.zip",
+    "size": 12428424
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/core/2026.10.31-r3/SHA256SUMS-2026.10.31-r3.txt",
+    "size": 107
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/core/2026.10.31-r4/EasyVtuberStudio-CORE-2026.10.31-r4.zip",
+    "size": 12428861
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/core/2026.10.31-r4/SHA256SUMS-2026.10.31-r4.txt",
+    "size": 108
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/mediapipe/2026.10.31-r1/mediapipe.zip",
+    "size": 3350321
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/openseeface/2026.10.31-r1/openseeface.zip",
+    "size": 127800044
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/output_enhancement/2026.10.31-r1/output_enhancement.zip",
+    "size": 112319083
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/tha3_models/2026.10.31-r1/tha3_models.zip",
+    "size": 837163714
+  },
+  {
+    "type": "file",
+    "path": "packages/windows-x64/tha4_training/2026.10.31-r1/tha4_training.zip",
+    "size": 650285755
+  },
+  {
+    "type": "file",
+    "path": "seed/data/character_models/baiten_from_project_forlon9/bai_450k/character_model/body_morpher.pt",
+    "size": 1332713
+  },
+  {
+    "type": "file",
+    "path": "seed/data/character_models/baiten_from_project_forlon9/bai_450k/character_model/character.png",
+    "size": 192602
+  },
+  {
+    "type": "file",
+    "path": "seed/data/character_models/baiten_from_project_forlon9/bai_450k/character_model/character_model.yaml",
+    "size": 127
+  },
+  {
+    "type": "file",
+    "path": "seed/data/character_models/baiten_from_project_forlon9/bai_450k/character_model/face_morpher.pt",
+    "size": 491887
+  },
+  {
+    "type": "file",
+    "path": "seed/data/character_models/baiten_from_project_forlon9/bai_450k/parts/beitou.gif",
+    "size": 170363
+  },
+  {
+    "type": "file",
+    "path": "seed/data/character_models/baiten_from_project_forlon9/bai_450k/parts/blade_l.png",
+    "size": 1242776
+  },
+  {
+    "type": "file",
+    "path": "seed/data/character_models/baiten_from_project_forlon9/bai_450k/parts/blade_s.png",
+    "size": 1534898
+  },
+  {
+    "type": "file",
+    "path": "seed/data/images/CC-BY-NC.txt",
+    "size": 19755
+  },
+  {
+    "type": "file",
+    "path": "seed/data/images/README.md",
+    "size": 316
+  },
+  {
+    "type": "file",
+    "path": "seed/deps/tha3/images/README.md",
+    "size": 420
+  },
+  {
+    "type": "file",
+    "path": "seed/deps/tha3/images/bai.png",
+    "size": 1141012
+  },
+  {
+    "type": "file",
+    "path": "seed/deps/tha3/images/bai2.png",
+    "size": 1309257
+  },
+  {
+    "type": "file",
+    "path": "seed/deps/tha3/images/baigongshi.png",
+    "size": 948795
+  },
+  {
+    "type": "file",
+    "path": "seed/deps/tha3/images/bailingjie.png",
+    "size": 727620
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/.gitkeep",
+    "size": 0
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/basic_layers/layer_0.json",
+    "size": 1623
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/basic_layers/layer_2.json",
+    "size": 1033
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/basic_layers/layer_5.json",
+    "size": 1032
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/basic_layers/manifest.json",
+    "size": 4264
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/basic_layers/slot_1/region_wobble_mask.png",
+    "size": 1519
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/basic_layers/slot_4/region_wobble_mask.png",
+    "size": 2765
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/load_preview_ui_state.json",
+    "size": 5203
+  },
+  {
+    "type": "file",
+    "path": "seed/workspace/region_wobble_mask.png",
+    "size": 9766
+  }
+]
