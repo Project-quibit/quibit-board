@@ -24,6 +24,11 @@ if (matchMedia('(max-width:760px)').matches) document.body.classList.add('fold')
 const KEY = 'pb-my-avatar';
 let mine;
 if (offline) try { mine = JSON.parse(localStorage.getItem(KEY)); } catch (e) { mine = null; }
+const lookMeta = document.querySelector('meta[name="board-look"]');
+if (lookMeta && /^\d{1,3},[0-7]$/.test(lookMeta.content)) {
+  const [hue, style] = lookMeta.content.split(',').map(Number);
+  mine = PBAvatar.makeConfig('profile-' + style, {hue});
+}
 if (!mine || !Array.isArray(mine.sym)) mine = PBAvatar.makeConfig('我', { sym: SYM([[0, '★'], [3, '我']]), acc: [] });
 
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {

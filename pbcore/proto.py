@@ -22,7 +22,7 @@ TIERS_DEFAULT = {
         "bundle_cap": 10,  # 批数桶：容量
         "byte_rate": 0,  # 字节桶：免费版不设
         "byte_cap": 0,
-        "patches": False,
+        "patches": True,
         "slots": 3,
     },
     "paid": {

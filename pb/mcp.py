@@ -27,7 +27,7 @@ TOOLS = [
          "reverts": {"type": "array", "items": {"type": "string"},
                      "description": "撤销哪几步（步 ID，十六进制）；撤销是新的一步，原步保留（PBG-33-16）"}},
          "required": ["intent"]}},
-    {"name": "sync_pull", "description": "拉取其他机器的步（免费版只同步元数据，不写文件）。",
+    {"name": "sync_pull", "description": "拉取其他机器的步（在步间应用已验签的文本补丁，返回 changes，冲突保留原文）。",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "area_declare", "description": "声明工作区变化（PB-50）。只能在本机的工作区内改文件。要改范围外的文件，"
                                           "先声明一次把它们包含进来，改完再声明一次改回去。每次声明之间有冷却。"

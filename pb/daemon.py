@@ -88,6 +88,7 @@ class Daemon:
         self.acked_mseq = self.outbox[0].mseq - 1 if self.outbox else self.chain.mseq
         self.sent: dict = {}  # mseq -> bid（已发出、未确认）
         self.acked_set: set = set()
+        self.ack_write = None
         self.need_token: set = {e.mseq for e in self.outbox}
         self.hold_until = 0.0
 
@@ -95,6 +96,7 @@ class Daemon:
         self.conn_state = "offline"
         self.offline_since = time.time()
         self.welcome = None
+        self.sync_mode, self.manual = "site", []
         self.tier = self.cfg.get("tier", "free")
         self.params = dict(proto.TIERS_DEFAULT.get(self.tier, proto.TIERS_DEFAULT["free"]))
         self.bucket = TokenBucket(self.params["bundle_rate"], self.params["bundle_cap"])
@@ -121,6 +123,9 @@ class Daemon:
         self.last_scan = time.monotonic()
         self.head_marker = self.git.head_marker()
         self.last_head_poll = time.monotonic()
+        self.work_lock = asyncio.Lock()
+        self.idle_after = time.monotonic()+2
+        self.auto_changes=[]
         self.flushing = False
         self.stop_event = None
         self.token = secrets.token_hex(16)
@@ -237,15 +242,22 @@ class Daemon:
             await asyncio.sleep(delay)
 
     async def subscribe(self):
+        from pathlib import Path
+        settings = Path(self.git.top)/".pb"/"manual"
+        extra=None
+        if settings.resolve()==settings and settings.is_file() and settings.stat().st_size<=4096:
+            extra=[x.strip() for x in settings.read_text(encoding="utf-8-sig").splitlines() if x.strip() and not x.startswith("#")]
         st = self.state
-        r = await self.conn.request({"t": "subscribe", "region": self.region,
+        r = await self.conn.request({"t": "subscribe","manual":extra,"content_version":2, "region": self.region,
                                      "since": [st["epoch"], st["applied_seq"]],
                                      "h": bytes.fromhex(st["applied_h"]),
-                                     "patches": self.tier == "paid"}, timeout=5)
+                                     "patches": True}, timeout=5)
         if r.get("t") != "sub_ok":
             raise ConnectionError(r.get("error", "subscribe failed"))
+        self.sync_mode, self.manual = r.get("sync_mode","site"), r.get("manual",[])
         self.tier = r["tier"]
         self.params = r["params"]
+        self.params["patches"]=r.get("content_version")==2 and self.params["patches"]
         self.bucket.rate = float(self.params["bundle_rate"])
         self.bucket.capacity = float(self.params["bundle_cap"])
         self.slot = r["slot"]
@@ -365,8 +377,10 @@ class Daemon:
             # 负数 id：不会与 Conn.request 的正数请求号相撞
             msg = {"t": "bundle.put", "id": -e.mseq, "region": self.region, "b": e.meta_b, "sig": e.sig,
                    "steps": e.steps}
-            if e.patch is not None and self.tier == "paid":
-                msg["patch"] = e.patch
+            if e.patch is not None and self.params.get("patches"):
+                from pbcore import content
+                if self.sync_mode=="site" or all(content.allowed(p,self.sync_mode,self.manual) for p in content.decode(e.patch)):
+                    msg["patch"] = e.patch
             msgs.append(msg)
         if msgs:
             asyncio.get_running_loop().create_task(self._send_many(msgs))
@@ -395,13 +409,22 @@ class Daemon:
             self.acked_mseq = e.mseq
             done.append(e)
         if done:
-            asyncio.get_running_loop().run_in_executor(self.gx, self.chain.mark_acked, done[-1].commit)
+            # ----2026-12-18 23:40 等待回执引用落盘 BH-76s
+            self.ack_write=asyncio.get_running_loop().run_in_executor(self.gx, self.chain.mark_acked, done[-1].commit)
+            # ----2026-12-18 23:40 等待回执引用落盘 BH-76e
 
     async def on_nack(self, m: dict):
         mseq = m.get("mseq")
         reason = m.get("reason")
         if mseq not in self.sent:
             return  # 已经改写或重发过
+        if reason == "pool_full":
+            self.pool_until=m["until"]
+            self.hold_until=time.monotonic()+max(1,min(60,m["until"]-time.time()))
+            self.sent.clear()
+            self.notice("pool_full","流量池已满，下次补充时间 "+time.strftime("%Y-%m-%d %H:%M:%S",time.localtime(m["until"])))
+            self.pump()
+            return
         if reason == "rate":
             # PBD-6-2：改写尾部，步放回窗口，攒成更大的批
             wait = float(m.get("retry_after", 1.0))
@@ -454,7 +477,7 @@ class Daemon:
             for f in o.get("files", []) or []:
                 if isinstance(f, dict):
                     files.append({k: f.get(k) for k in ("path", "op", "add", "del", "mod") if k in f}
-                                 | ({"after": bytes(f["after"]).hex()} if f.get("after") else {}))
+                                 | {k: bytes(f[k]).hex() for k in ("before","after") if f.get(k)})
         return {"seq": seq, "h": h, "machine": machine, "name": name, "own": own, "mseq": meta.get("mseq"),
                 "base_seq": meta.get("base_seq", 0), "intents": [o.get("intent", "") for o in objs],
                 "files": files, "notes": notes or {}, "t_server": t_server}
@@ -473,7 +496,7 @@ class Daemon:
             patch = m.get("patch")
             cb = O.check_bundle(bytes(m["b"]), bytes(m["sig"]), [bytes(s) for s in m["steps"]], pk,
                                 patch=bytes(patch) if patch is not None else None)
-            if cb.meta.get("region") != self.region:
+            if cb.meta.get("region") != self.region or cb.meta.get("machine") != machine:
                 return
             if not pinned:
                 self.state["peers"][machine] = pk.hex()
@@ -484,6 +507,8 @@ class Daemon:
         rec = self.make_record(seq, bytes(m["h"]), machine, m.get("name", ""), cb.meta, cb.steps,
                                m.get("notes", {}), m.get("t_server", 0), own=own)
         rec["patch"] = patch is not None
+        if patch and not own:
+            rec["payload"] = patch
         self.head_seq = max(self.head_seq, seq)
         self.place(rec, cb.bid)
 
@@ -500,6 +525,8 @@ class Daemon:
             expect = O.log_hash(prev_h, r["seq"], b)
             if expect != bytes(r["h"]):
                 self.notice("log_hash", f"seq {r['seq']} 的日志哈希与本地重算不一致（PBG-27-3）", seq=r["seq"])
+                r.pop("payload",None)
+            self.idle_after=time.monotonic()+2
             self.rlog.append(r)
             self.rlog_file.append(r)
             self.state["applied_seq"] = r["seq"]
@@ -577,6 +604,15 @@ class Daemon:
     async def tick(self):
         now = time.monotonic()
         scan_due = now - self.last_scan >= float(self.cfg["scan_interval"])
+        if self.work_lock.locked():
+            return
+        if (self.online and not self.pending and not self.local_leases and not self.flushing and now>=self.idle_after
+                and self.state["applied_seq"]>self.state.get("written_seq",0)):
+            async with self.work_lock:
+                from .apply import drain
+                self.auto_changes=(self.auto_changes+await self.in_git(drain,self))[-300:]
+                await self.report_conflicts()
+                self.save_state()
         if (self.pending or scan_due) and not self.flushing:
             if self.uploading:
                 ready = (now - self.last_flush >= self.window() and not self.unsent()
@@ -590,7 +626,13 @@ class Daemon:
                     if not ok:
                         return
                     token = True
-                await self.flush(scan_due, token)
+                # ----2026-12-18 23:35 避免扫描吞掉并发声明的步 BH-74s
+                if scan_due:
+                    async with self.work_lock:
+                        await self.flush(True,token)
+                else:
+                    await self.flush(False,token)
+                # ----2026-12-18 23:35 避免扫描吞掉并发声明的步 BH-74e
         marker = self.git.head_marker()
         if marker != self.head_marker or (marker is None and now - self.last_head_poll > 5):
             self.head_marker = marker
@@ -623,12 +665,12 @@ class Daemon:
             steps = [bytes(r["sb"]) for r in take]
             entries = [tuple(e) for r in take for e in r.get("entries", [])]
             und = self.lane_seq.get("undeclared", 0) + 1
-            paid = self.tier == "paid"
+            send_content = self.params.get("patches", True)
             base_seq = self.state["applied_seq"]
 
             def work():
                 self.chain.stage(entries)
-                patch = self.make_patch(entries) if paid else None
+                patch = self.make_patch(entries) if send_content else None
                 return self.chain.build(steps, base_seq, scan_exclude=exclude, patch=patch,
                                         undeclared_lane_seq=und)
 
@@ -650,8 +692,10 @@ class Daemon:
             self.flushing = False
 
     def make_patch(self, entries: list):
-        """付费版补丁段（PBO-5-3）：上一个影子 tree 到本批内容的 diff。git 工作线程里调用。"""
+        """同步补丁段（PBO-5-3）：上一个影子 tree 到本批内容的 diff。git 工作线程里调用。"""
+        from pbcore import content
         patches = {}
+        size = 0
         last = {}
         for mode, oid, path in entries:
             last[path] = oid
@@ -661,10 +705,17 @@ class Daemon:
             new_b = self.git.read_blob(oid) if oid else None
             if (old_b and b"\0" in old_b[:8000]) or (new_b and b"\0" in new_b[:8000]):
                 continue
-            patches[path] = stepcap.unified(path, old_b, new_b)
-        patches, flagged = secretscan.scrub_patches(patches)   # PBG-33-9：命中就扣下补丁，只发文件名、哈希、行号
-        for p, hits in flagged.items():
-            self.notice("secret", f"{p} 疑似含密钥（{'、'.join(hits)}），这一步只同步了文件名和哈希，没有上传内容", path=p)
+            if not content.allowed(path,self.sync_mode,self.manual):
+                continue
+            total = sum(len(v or b"") for v in (old_b,new_b))
+            if total + size > content.LIMIT - 131072:
+                continue
+            if secretscan.name_hit(path) or any(rule.search((v or b"").decode("utf8","replace"))
+                    for _,rule in secretscan.CONTENT_RULES for v in (old_b,new_b)):
+                self.notice("secret", f"{path} 疑似含密钥，只同步元数据", path=path)
+                continue
+            size += total
+            patches[path] = [old_b,new_b]
         return stepcap.pack_patch(patches)
 
     async def link_head(self):
@@ -917,7 +968,7 @@ class Daemon:
         res = {
             "ok": True, "state": self.conn_state, "server": self.cfg["server"], "region": self.region,
             "machine": self.machine, "name": self.cfg.get("name", ""), "tier": self.tier,
-            "window": self.window(), "slot": self.slot, "frozen": self.frozen,
+            "sync_mode":self.sync_mode, "pool_until":getattr(self,"pool_until",0), "window": self.window(), "slot": self.slot, "frozen": self.frozen,
             "applied_seq": self.state["applied_seq"], "head_seq": self.head_seq,
             "outbox": len(self.outbox), "pending_steps": len(self.pending), "mseq": self.chain.mseq,
             "local_leases": [{"path": p, "lanes": ls} for p, ls in self.local_leases.items()],
@@ -935,8 +986,25 @@ class Daemon:
         res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         return res
 
+    async def report_conflicts(self):
+        for report in list(self.state.get("reports",[]))[:20]:
+            reply=await self.collab_request("conflict.report",report)
+            if reply.get("retry"):
+                break
+            if reply.get("ok"):
+                self.state["reports"].remove(report)
+                self.save_state()
+
     async def op_pull(self, lane: str = "cli", **_):
         t0 = time.perf_counter()
+        from .apply import drain
+        busy = bool(self.pending or self.flushing or self.local_leases or (not self.online and self.work_lock.locked()))
+        changes = [] if busy or self.state.get('written_seq',0)>=self.state['applied_seq'] else await self.in_git(drain,self)
+        if not busy:
+            changes=self.auto_changes+changes
+            self.auto_changes=[]
+            self.save_state()
+            await self.report_conflicts()
         cur = self.lane_cursor.get(lane, 0)
         recs = [r for r in self.rlog if r["seq"] > cur and not r["own"]]
         self.lane_cursor[lane] = self.state["applied_seq"]
@@ -985,7 +1053,7 @@ class Daemon:
                           "steps": [privacy.envelope(i, r.get("name") or r["machine"], r["seq"]) for i in r["intents"]],
                           "files": [{k: f.get(k) for k in ("path", "op", "add", "del", "mod")} for f in r["files"]],
                           "notes": r.get("notes", {})})
-        res = {"ok": True, "mode": "metadata_only" if self.tier == "free" else "metadata_only(paid apply TODO)",
+        res = {"ok": True, "mode": self.sync_mode, "deferred": busy, "changes": changes,
                "state": self.conn_state, "applied_seq": self.state["applied_seq"], "items": items,
                "synced": {p: {"seq": check[p][0]["seq"], "machine": check[p][0]["machine"], "synced": v}
                           for p, v in syn.items()}, "synced_partial": partial,
@@ -1018,7 +1086,14 @@ class Daemon:
         end = time.monotonic() + float(timeout)
         while time.monotonic() < end:
             if not self.pending and not self.outbox and self.state["applied_seq"] >= int(seq) and not self.flushing:
+                # ----2026-12-18 23:40 避免空队列提前返回 BH-76s
+                if self.ack_write is not None:
+                    if not self.ack_write.done():
+                        await asyncio.sleep(0.02)
+                        continue
+                    self.ack_write.result()
                 return {"ok": True, "applied_seq": self.state["applied_seq"], "mseq": self.chain.mseq}
+                # ----2026-12-18 23:40 避免空队列提前返回 BH-76e
             await asyncio.sleep(0.02)
         return {"ok": False, "pending": len(self.pending), "outbox": len(self.outbox),
                 "applied_seq": self.state["applied_seq"], "state": self.conn_state}
@@ -1110,7 +1185,15 @@ class Daemon:
                             res = {"ok": False, "error": "unknown_op"}
                         else:
                             args.setdefault("lane", "cli")
-                            res = await fn(self, **args)
+                            # ----2026-12-18 23:39 断线登记和查询不排在 Git 后面 BH-75s
+                            if not self.online and req["op"] in ("declare","pull"):
+                                res = await fn(self, **args)
+                            elif req["op"] in ("pull","declare","commit"):
+                                async with self.work_lock:
+                                    res = await fn(self, **args)
+                            else:
+                                res = await fn(self, **args)
+                            # ----2026-12-18 23:39 断线登记和查询不排在 Git 后面 BH-75e
                 except Exception as e:
                     log.exception("ipc op failed")
                     res = {"ok": False, "error": f"{type(e).__name__}: {e}"}

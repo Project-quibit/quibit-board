@@ -285,3 +285,31 @@ def test_cross_team_access_denied(tmp_path):
         run(main())
     finally:
         srv.stop()
+
+
+@pytest.mark.parametrize("mode",["manual","github"])
+def test_server_strips_code_but_syncs_docs(env,mode):
+    from pb.stepcap import pack_patch
+    from pbserver.member import policy
+    srv,d=env
+    store=Store(srv.db,proto.server_config(TEST_CFG))
+    policy(store.db,"org")
+    store.db.execute("UPDATE policy SET mode=? WHERE org='org'",(mode,))
+    async def main():
+        a,b=Client(srv.url,d["A"]),Client(srv.url,d["B"])
+        for cl in (a,b):
+            await cl.c.connect()
+            r=await cl.c.request({"t":"subscribe","region":"r1","since":[0,0],"patches":True})
+            assert r["sync_mode"]==mode
+        for path,want in (("src/a.py",False),("docs/a.md",True)):
+            patch=pack_patch({path:[None,b"content"]})
+            await a.put("r1",path=path,patch=patch)
+            push=(await b.wait(lambda msg:msg["t"]=="push" and msg["seq"]==1+int(want)))[0]
+            assert push.get("patch")== (patch if want else None)
+        assert [bool(r["patch"]) for r in store.rows_since("r1",0,10)]==[False,True]
+        for cl in (a,b):
+            await cl.c.close()
+    try:
+        run(main())
+    finally:
+        store.close()

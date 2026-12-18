@@ -1,0 +1,273 @@
+# Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
+
+"""PB-70/71/75. Local authority; web actions never accept a caller-supplied identity."""
+
+import calendar
+import hashlib
+import json
+import secrets
+import time
+from datetime import datetime, timezone
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS hosting(org TEXT,period TEXT,bytes INTEGER,cost INTEGER,remainder INTEGER,PRIMARY KEY(org,period));
+CREATE TABLE IF NOT EXISTS profiles(
+ account TEXT PRIMARY KEY, lang TEXT, hue INTEGER, style INTEGER DEFAULT 0, accepted TEXT,
+ github INTEGER UNIQUE, login TEXT, qualified INTEGER DEFAULT 0, balance INTEGER DEFAULT 0,
+ premium REAL DEFAULT 0, role TEXT DEFAULT 'member');
+CREATE TABLE IF NOT EXISTS policy(
+ org TEXT PRIMARY KEY, mode TEXT DEFAULT 'site', manual TEXT DEFAULT '[]', owners TEXT DEFAULT '[]',
+ checked REAL DEFAULT 0, fund INTEGER DEFAULT 0, plan TEXT, expiry REAL DEFAULT 0, renewed REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS vouchers(hash TEXT PRIMARY KEY, value INTEGER, expires REAL);
+CREATE TABLE IF NOT EXISTS journal(account TEXT,org TEXT,kind TEXT,amount INTEGER,balance INTEGER,at REAL);
+CREATE TABLE IF NOT EXISTS kicks(org TEXT,account TEXT,hash TEXT,until REAL, PRIMARY KEY(org,account,hash));
+CREATE TABLE IF NOT EXISTS device_login(account TEXT PRIMARY KEY, code TEXT, until REAL, next REAL, delay INTEGER);
+"""
+PRICES = {"week": 1000, "month": 3000}
+
+
+def month(t, delta=1):
+    d = datetime.fromtimestamp(t, timezone.utc)
+    y, m = divmod(d.year * 12 + d.month - 1 + delta, 12)
+    return d.replace(
+        year=y, month=m + 1, day=min(d.day, calendar.monthrange(y, m + 1)[1])
+    ).timestamp()
+
+
+def issue(db, value, days):
+    if not 1 <= value <= 100000000 or not 1 <= days <= 3650:
+        raise ValueError("range")
+    code = "".join(
+        secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(16)
+    )
+    db.execute(
+        "INSERT INTO vouchers VALUES(?,?,?)",
+        (digest(code), value, time.time() + days * 86400),
+    )
+    return code
+
+
+def digest(s):
+    return hashlib.sha256(s.strip().upper().encode()).hexdigest()
+
+
+def policy(db, org):
+    if not db.execute("SELECT 1 FROM policy WHERE org=?", (org,)).fetchone():
+        db.execute("INSERT OR IGNORE INTO policy(org) VALUES(?)", (org,))
+    return db.execute("SELECT * FROM policy WHERE org=?", (org,)).fetchone()
+
+
+def members(db, org):
+    return db.execute(
+        """SELECT m.account_id a,p.github,p.login,p.role,p.premium FROM org_members m
+        LEFT JOIN profiles p ON p.account=m.account_id WHERE m.org_id=?""",
+        (org,),
+    ).fetchall()
+
+
+def managers(db, org):
+    ids = json.loads(policy(db, org)["owners"])
+    owners = {r["a"] for r in members(db, org) if r["github"] in ids}
+    creator = db.execute(
+        "SELECT owner FROM team_meta WHERE org_id=?", (org,)
+    ).fetchone()
+    return owners or ({creator[0]} if creator else set())
+
+
+def view(db, org, account):
+    p = policy(db, org)
+    admin = account in managers(db, org)
+    people = members(db, org)
+    return dict(
+        admin=admin,
+        mode=p["mode"],
+        fund=p["fund"],
+        expiry=p["expiry"],
+        plan=p["plan"],
+        exempt=any(r["role"] == "admin" for r in people),
+        people=[
+            dict(id=digest(r["a"]), name=r["login"] or r["a"].partition("@")[0])
+            for r in people
+            if r["a"] != account
+        ]
+        if admin
+        else [],
+    )
+
+
+def profile(db, a):
+    db.execute("INSERT OR IGNORE INTO profiles(account) VALUES(?)", (a,))
+    return dict(
+        db.execute(
+            "SELECT lang,hue,style,accepted,login,balance,premium,qualified FROM profiles WHERE account=?",
+            (a,),
+        ).fetchone()
+    )
+
+
+def transact(db, fn, *args):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        r = fn(*args)
+        db.commit()
+        return r
+    except Exception:
+        db.rollback()
+        raise
+
+
+def log(db, a, org, kind, n, balance):
+    db.execute(
+        "INSERT INTO journal VALUES(?,?,?,?,?,?)",
+        (a, org, kind, n, balance, time.time()),
+    )
+
+
+def purchase(db, org, plan, a, renew=False):
+    p = policy(db, org)
+    now = time.time()
+    if any(r["role"] == "admin" for r in members(db, org)):
+        return
+    if renew and p["plan"] != plan:
+        return
+    if plan not in PRICES or p["fund"] < PRICES[plan]:
+        raise ValueError("insufficient funds")
+    if renew and (p["expiry"] <= now or p["expiry"] > now + 86400 or p["plan"] != plan):
+        return
+    start = max(now, p["expiry"])
+    end = month(start) if plan == "month" else start + 604800
+    db.execute(
+        "UPDATE policy SET expiry=?,plan=?,fund=fund-? WHERE org=?",
+        (end, plan, PRICES[plan], org),
+    )
+    log(db, a, org, "renew" if renew else plan, -PRICES[plan], p["fund"] - PRICES[plan])
+
+
+def tier(db, org, default):
+    p = db.execute("SELECT * FROM policy WHERE org=?", (org,)).fetchone()
+    if any(r["role"] == "admin" for r in members(db, org)):
+        return "paid"
+    if p and p["plan"]:
+        if (
+            time.time() < p["expiry"] <= time.time() + 86400
+            and p["fund"] >= PRICES[p["plan"]]
+            and not db.in_transaction
+        ):
+            transact(db, purchase, db, org, p["plan"], "system", True)
+        return "paid" if p["expiry"] > time.time() else default
+    return default
+
+
+def action(st, a, op, org="", value=""):
+    db = st.db
+    user = profile(db, a)
+    now = time.time()
+    if op == "preferences":
+        obj = json.loads(value)
+        if (
+            not isinstance(obj, dict)
+            or type(obj.get("hue")) is not int
+            or type(obj.get("style")) is not int
+            or obj.get("lang") not in ("zh", "en")
+            or obj.get("hue") not in range(360)
+            or obj.get("style") not in range(8)
+        ):
+            raise ValueError("preferences")
+        db.execute(
+            "UPDATE profiles SET lang=?,hue=?,style=? WHERE account=?",
+            (obj["lang"], obj["hue"], obj["style"], a),
+        )
+    elif op == "accept":
+        db.execute("UPDATE profiles SET accepted=? WHERE account=?", (value, a))
+    elif op == "role":
+        if value not in ("member", "premium", "admin"):
+            raise ValueError("role")
+        db.execute("UPDATE profiles SET role=? WHERE account=?", (value, a))
+    elif op == "redeem":
+        row = db.execute(
+            "DELETE FROM vouchers WHERE hash=? AND expires>? RETURNING value",
+            (digest(value), now),
+        ).fetchone()
+        if not row:
+            raise ValueError("invalid code")
+        n = row[0]
+        db.execute("UPDATE profiles SET balance=balance+? WHERE account=?", (n, a))
+        log(db, a, None, op, n, user["balance"] + n)
+    elif op == "premium":
+        if user["balance"] < 990:
+            raise ValueError("insufficient funds")
+        db.execute(
+            "UPDATE profiles SET balance=balance-990,premium=? WHERE account=?",
+            (month(max(now, user["premium"])), a),
+        )
+        log(db, a, None, op, -990, user["balance"] - 990)
+    elif op != "profile":
+        if not st.is_member(org, a):
+            raise ValueError("not a member")
+        p = policy(db, org)
+        if op == "contribute":
+            n = int(value)
+            if n <= 0 or user["balance"] - n < (-500 if user["qualified"] else 0):
+                raise ValueError("insufficient funds")
+            db.execute("UPDATE profiles SET balance=balance-? WHERE account=?", (n, a))
+            db.execute("UPDATE policy SET fund=fund+? WHERE org=?", (n, org))
+            log(db, a, org, "debit", -n, user["balance"] - n)
+            log(db, a, org, op, n, p["fund"] + n)
+        elif op == "plan":
+            purchase(db, org, value, a)
+        elif a not in managers(db, org):
+            raise ValueError("admin only")
+        elif op == "mode":
+            if value not in ("site", "github", "manual"):
+                raise ValueError("bad mode")
+            db.execute("UPDATE policy SET mode=? WHERE org=?", (value, org))
+        elif op == "kick":
+            target = next(
+                (r["a"] for r in members(db, org) if digest(r["a"]) == value), None
+            )
+            if not target or target == a:
+                raise ValueError("bad target")
+            st.team_leave(org, target)
+            db.execute(
+                """INSERT OR REPLACE INTO kicks SELECT org_id,account_id,code_hash,?
+             FROM member_left WHERE org_id=? AND account_id=?""",
+                (now + 86400, org, target),
+            )
+            db.execute(
+                "DELETE FROM member_left WHERE org_id=? AND account_id=?", (org, target)
+            )
+        else:
+            raise ValueError("bad operation")
+    return profile(db, a)
+
+
+def storage(db, org, size, settle=False):
+    from .pools import SYD
+
+    period = datetime.now(SYD).strftime("%Y-%m")
+    if (
+        not db.execute("SELECT 1 FROM team_meta WHERE org_id=?", (org,)).fetchone()
+        or size < 0
+    ):
+        raise ValueError("invalid team or size")
+    old = db.execute(
+        "SELECT period,remainder FROM hosting WHERE org=? ORDER BY period DESC LIMIT 1",
+        (org,),
+    ).fetchone()
+    if old and old[0] == period:
+        return dict(period=period, settled=True)
+    cost, remainder = divmod(size * 32 + (old[1] if old else 0), 10**9)
+    if any(r["role"] == "admin" for r in members(db, org)):
+        cost, remainder = 0, old[1] if old else 0
+    if settle:
+        fund = policy(db, org)["fund"]
+        if fund < cost:
+            raise ValueError("insufficient funds")
+        db.execute("UPDATE policy SET fund=fund-? WHERE org=?", (cost, org))
+        db.execute(
+            "INSERT INTO hosting VALUES(?,?,?,?,?)",
+            (org, period, size, cost, remainder),
+        )
+        log(db, "system", org, "storage", -cost, fund - cost)
+    return dict(period=period, settled=settle, bytes=size, points=cost)

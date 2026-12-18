@@ -13,6 +13,8 @@ import os
 import sqlite3
 import time
 
+from . import member, pools
+
 from pbcore import cbor, globs, privacy
 from pbcore import linemap
 from pbcore.objects import ZERO32, CheckedBundle, conflict_id, file_cell, file_items, log_hash, touched_cells
@@ -184,7 +186,7 @@ class Store:
         self.memory = path == ":memory:"
         self.root = None if self.memory else os.path.join(os.path.dirname(os.path.abspath(path)), "teams")
         self.db = _open(path)          # 目录库
-        self.db.executescript(DIR_SCHEMA)
+        self.db.executescript(DIR_SCHEMA + member.SCHEMA + pools.SCHEMA)
         self._teams: dict[str, sqlite3.Connection] = {}   # org_id -> 团队库连接
 
     def close(self):
@@ -374,6 +376,8 @@ class Store:
         if self.db.execute("SELECT 1 FROM member_left WHERE account_id=? AND code_hash=? AND blocked=1",
                            (account, ch)).fetchone():
             return None   # WEB-48-5
+        if self.db.execute("SELECT 1 FROM kicks WHERE account=? AND hash=? AND until>?",(account,ch,now)).fetchone():
+            return None
         back = self.db.execute("SELECT org_id FROM member_left WHERE account_id=? AND code_hash=? AND left_at>?",
                                (account, ch, now - self.REJOIN_WINDOW)).fetchone()
         if back:   # WEB-48-3：24 小时内凭原邀请码回来，不看有效期、不扣次数
@@ -395,6 +399,10 @@ class Store:
             self.db.execute("DELETE FROM member_left WHERE org_id=? AND account_id=?", (org, account))
             self.audit("team.join", detail=account)
         return self.team_info(org)
+
+    def content_policy(self,region):
+        p=member.policy(self.db,self._org_of(region))
+        return p["mode"],json.loads(p["manual"])
 
     def team_info(self, org: str) -> dict:
         m = self.db.execute("SELECT name FROM team_meta WHERE org_id=?", (org,)).fetchone()
@@ -477,7 +485,7 @@ class Store:
 
     def teams_of(self, account: str) -> list:
         orgs = [r["org_id"] for r in self.db.execute("SELECT org_id FROM org_members WHERE account_id=? ORDER BY org_id", (account,))]
-        return [self.team_info(o) for o in orgs]
+        return [dict(self.team_info(o), **member.view(self.db,o,account)) for o in orgs]
 
     def board_snapshot(self, region: str, online: set, now: float | None = None) -> dict | None:
         """PB-68 / PBV-16 第一版：大屏只拿原始数据，状态由浏览器推导。"""
@@ -517,7 +525,8 @@ class Store:
             ls = t.execute("SELECT path, acquired_at FROM leases WHERE region_id=? AND holder_machine=? AND expires_at>?",
                            (region, mid, now)).fetchall()
             acts = [last_t, ar["t"] if ar else 0, sl["last_bundle_at"] or 0 if sl else 0] + [x["acquired_at"] for x in ls]
-            members.append({"id": mid, "name": d["name"], "account": d["account_id"].split("@")[0][:24],
+            look = self.db.execute("SELECT hue,style FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
+            members.append({"appearance": dict(look) if look else None,"id": mid, "name": d["name"], "account": d["account_id"].split("@")[0][:24],
                             "online": mid in online, "last_action": max(acts) or None,
                             "area": json.loads(ar["globs"]) if ar else [], "slot": bool(sl),
                             "leases": [x["path"] for x in ls][:32], "files": files[:32],
@@ -535,7 +544,8 @@ class Store:
                    for r in t.execute('SELECT commit_id, machine_id, author_name, t, files, "add", del FROM git_links '
                                       "WHERE region_id=? ORDER BY t DESC LIMIT 50", (region,))]
         reg = t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone()
-        return {"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+        gift = self.db.execute("SELECT account,amount,at FROM journal WHERE org=? AND kind='contribute' ORDER BY rowid DESC LIMIT 1",(org,)).fetchone()
+        return {"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
                 "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits}
 
     def enroll_web(self, pubkey: bytes, account: str, name: str) -> str:
@@ -558,7 +568,8 @@ class Store:
 
     def region(self, region: str):
         t = self._t(region)
-        return t.execute("SELECT * FROM regions WHERE id=?", (region,)).fetchone() if t else None
+        r = t.execute("SELECT * FROM regions WHERE id=?", (region,)).fetchone() if t else None
+        return dict(r,tier=member.tier(self.db,r["org_id"],r["tier"])) if r else None
 
     def regions_for_account(self, account: str) -> list:
         out = []
@@ -1089,6 +1100,29 @@ class Store:
         def field(key, limit=100):
             v = req.get(key, "")
             return privacy.scrub_text(v, limit).strip() if isinstance(v, str) else ""
+        if req["t"] == "conflict.report":
+            path=privacy.safe_rel_path(req.get("path"))
+            seq=req.get("seq")
+            if not path or not isinstance(seq,int) or not 0<seq<2**63:
+                return {"ok":False,"error":"invalid_report"}
+            from pbcore.objects import file_cell,sha256
+            cell=file_cell(path)
+            peer=db.execute("SELECT machine_id FROM cell_touch WHERE region_id=? AND cell_id=? AND seq=?",
+                            (region,cell,seq)).fetchone()
+            if not peer or peer[0]==machine:
+                return {"ok":False,"error":"invalid_peer"}
+            existing=db.execute("""SELECT id FROM conflicts WHERE region_id=? AND cell_id=? AND state='open'
+                AND ((seq_early=? AND assignee=?) OR (seq_late=? AND machine_early=?))""",
+                (region,cell,seq,machine,seq,machine)).fetchone()
+            if existing:
+                return {"ok":True,"idempotent":True}
+            cid=sha256(conflict_id(region,cell,seq,seq)+machine.encode())[:16]
+            created=db.execute("INSERT OR IGNORE INTO conflicts VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
+                (cid,region,cell,seq,seq,peer[0],machine,"open",None,time.time()))
+            if not created.rowcount:
+                return {"ok":True,"idempotent":True}
+            return {"ok":True,"conflict":dict(id=cid.hex(),cell=cell,path=path,seq_early=seq,
+                seq_late=seq,machine_early=peer[0],assignee=machine,state="open")}
         if req["t"] == "smoke.list":
             module = field("module")
             record = db.execute("SELECT latest, previous FROM smoke_cache WHERE region=? AND module=?",

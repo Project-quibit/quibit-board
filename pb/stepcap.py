@@ -218,7 +218,7 @@ def pack_patch(patches: dict):
         blob = zlib.compress(cbor.dumps(items), 6)
         if len(blob) <= O.PATCH_MAX:
             return blob
-        biggest = max(items, key=lambda k: len(items[k]))
+        biggest = max(items, key=lambda k: len(cbor.dumps(items[k])))
         del items[biggest]
     return None
 

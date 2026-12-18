@@ -11,12 +11,22 @@ import time
 from pbcore import proto
 
 from .store import Store
+from . import ghapp, member
 
 
 def run(args) -> int:
     st = Store(args.db, proto.server_config(None))
     try:
-        if args.cmd == "enroll":
+        if args.cmd == "storage":
+            from pathlib import Path
+            root=Path(args.directory).resolve(strict=True)
+            if not (root/"HEAD").is_file() or not (root/"objects").is_dir():
+                raise ValueError("expected bare repository")
+            size=sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and f.resolve()==f)
+            print(json.dumps(member.transact(st.db,member.storage,st.db,args.org,size,args.settle)))
+        elif args.cmd == "issue-code":
+            print(member.issue(st.db,args.points,args.days))
+        elif args.cmd == "enroll":
             mid = st.enroll(bytes.fromhex(args.pubkey), args.account, args.name)
             print(mid)
         elif args.cmd == "region-create":
@@ -59,7 +69,13 @@ def run(args) -> int:
 def _web(st, args) -> int:
     from .store import StoreError
     try:
-        if args.op == "team-create":
+        if args.op in ("identity-start","identity-poll"):
+            out = ghapp.identity(st.db,args.account,args.op=="identity-start")
+            if out.get("login"):
+                ghapp.refresh_due(st.db,args.account)
+        elif args.op in ("profile","role","preferences","accept","mode","kick","redeem","premium","contribute","plan"):
+            out = member.transact(st.db,member.action,st,args.account,args.op,args.arg,args.name)
+        elif args.op == "team-create":
             out = st.team_create(args.account, args.arg)
         elif args.op == "invite":
             out = st.invite_create(args.arg, args.account)
@@ -68,7 +84,6 @@ def _web(st, args) -> int:
             if out is None:
                 out = {"error": "invalid"}
         elif args.op == "gh-bind":                    # PBS-26-5：--arg state，--name 安装 ID
-            from . import ghapp
             if not args.name.isdigit():
                 raise StoreError("bad installation")
             ln = st.link_by_state(args.arg, args.account)
@@ -83,6 +98,7 @@ def _web(st, args) -> int:
                 out = st.link_bind_many(ln["org"], info["targets"], int(args.name), info["account"], args.account)
             else:
                 out = st.link_bind(ln["org"], ln["kind"], ln["name"], int(args.name), info["account"], args.account)
+            ghapp.refresh_due(st.db,args.account)
         elif args.op == "leave":                      # WEB-48：--arg 团队 ID
             out = st.team_leave(args.arg, args.account)
         elif args.op == "link":                       # PBS-26：--arg 团队 ID，--name repo:owner/name 或 org:name
@@ -94,9 +110,9 @@ def _web(st, args) -> int:
             out = {"machine": st.enroll_web(bytes.fromhex(args.arg), args.account, args.name)}
         else:
             out = {"error": "op"}
-    except (StoreError, ValueError) as e:
+    except (StoreError, ValueError, ghapp.GhError) as e:
         out = {"error": str(e)}
-    print(json.dumps(out, ensure_ascii=False))
+    print(json.dumps(out, ensure_ascii=True))
     return 0 if "error" not in out else 1
 
 
@@ -126,8 +142,15 @@ def add_parser(sub):
     ex = s2.add_parser("export")
     ex.add_argument("org")
     ex.add_argument("out")
+    storage=s2.add_parser("storage")
+    storage.add_argument("org")
+    storage.add_argument("directory")
+    storage.add_argument("--settle",action="store_true")
+    issue = s2.add_parser("issue-code")
+    issue.add_argument("points",type=int)
+    issue.add_argument("--days",type=int,default=30)
     wb = s2.add_parser("web")
-    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll", "link", "leave", "gh-bind"])
+    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll", "link", "leave", "gh-bind","profile","role","preferences","accept","mode","kick","redeem","premium","contribute","plan","identity-start","identity-poll"])
     wb.add_argument("--account", required=True)
     wb.add_argument("--arg", default="")
     wb.add_argument("--name", default="")

@@ -97,3 +97,6 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - CLI 与 MCP 一一对应：`pb smoke`、`pb smoke --list`、`pb task …`、`pb negotiate …`、`pb commit --revert`。
 - 官网账号与团队（PB-69）：`web_login`（对应 `pb login <邮箱>` / `pb whoami` / `pb logout`）登录 quibit.work，Cookie 30 天有效，成功后自动登记本机。`start` 返回的发信说明必须原样转告操作员，由操作员本人发信；不要替人发邮件，也不要索要邮箱密码。
 - `team_manage`（对应 `pb team list|create|join|invite|leave|link`）：建队、凭邀请码入队、生成邀请码、退出团队、把团队关联到 GitHub（默认 `kind=any`：操作员在 GitHub 上装在哪里就关联哪里；也可指定 `kind=repo` 加 `owner/仓库` 或 `kind=org`）。退出前先向操作员确认；关联目前只记为「待 GitHub 验证」，返回的安装链接交给操作员打开。
+
+## PB-72 GitHub 协调（2026-12-18）
+核实团队模式、目标仓库、git status、git diff 和远程分支。GitHub 模式用 git fetch 后对照双方提交，本地验证合并，遇到冲突按双方协商流程处理。回滚用 git revert 追加记录。不要改写共享历史。每次 push、开 PR、远程设置修改或删除分支前，列明目标、内容和影响，等操作员明确答「是」并指示提交，再用 git 或 gh 操作。公开发布前检查隐私。CLI/MCP 的 link 只登记团队关联。

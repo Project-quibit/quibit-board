@@ -81,3 +81,9 @@
 
     python -m pip install -r requirements-dev.txt
     python -m pytest
+
+## 2026-12-18 同步更新
+
+所有档位都可在步与步之间用 `pb pull` 或 `sync_pull` 写入已验签的文本改动。加入前请确认信任团队，保留独立备份。拉取可能修改脚本和项目指令。签名只能确认来源。遇到重叠变更会保留本地文件，查看 changes 和冲突单。二进制、超限或疑似含密钥的内容可能仅有元数据。
+
+管理员可在账户面板选择本站同步、只同步手册或 GitHub 协调。后两种仅传手册正文，管理员可在仓库根目录的 `.pb/manual` 每行追加一个 glob，重连生效。GitHub 操作遵循 [协作指南](skill/quibit-board/SKILL.md)，另附 [项目手册整理指南](skill/project-manual/SKILL.md)。

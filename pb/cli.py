@@ -88,6 +88,9 @@ def r_area(res):
 
 
 def r_status(res):
+    import time
+    if res.get("pool_until",0)>time.time():
+        print("流量池已满，下次补充时间",time.strftime("%Y-%m-%d %H:%M:%S",time.localtime(res["pool_until"])))
     print(f"连接：{res['state']}  区域：{res['region']}（{res['tier']}，窗口 {res['window']} 秒）")
     print(f"机器：{res['machine']} {res.get('name', '')}  空位：{res['slot']}")
     print(f"已接收 seq：{res['applied_seq']} / 服务器头部 {res['head_seq']}  本机 mseq：{res['mseq']}")
@@ -105,6 +108,10 @@ def r_status(res):
 
 
 def r_pull(res):
+    if res.get("deferred"):
+        print("本机有活动步骤，写入已延后，请结束步骤后再 pull")
+    for change in res.get("changes",[]):
+        print(change.get("path",""),change["status"])
     print(f"[{res['state']}] {res['mode']}，已接收到 seq {res['applied_seq']}，新批 {len(res['items'])} 条")
     for it in res["items"]:
         files = ", ".join(f"{f['path']}({f['op']})" for f in it["files"])

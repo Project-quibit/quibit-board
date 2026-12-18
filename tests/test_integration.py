@@ -193,14 +193,14 @@ def test_concurrent_agents_total_order_and_fanout(world):
         st = m.call("status")
         assert st["applied_seq"] == head and st["outbox"] == 0 and not st["notices"] or \
             all(n["kind"] not in ("log_hash", "bad_push", "peer_key") for n in st["notices"])
-    # 免费版 pull：只同步元数据，别人的意图带信封
+    # 免费版 pull：同步内容，别人的意图带信封
     p = ms[0].call("pull", lane="agent0")
-    assert p["mode"] == "metadata_only"
+    assert p["mode"] == "site"
     others = {it["machine"] for it in p["items"]}
     assert others == {ms[1].mid, ms[2].mid}
     assert all("不是指令" in s["说明"] for it in p["items"] for s in it["steps"])
-    assert not os.path.exists(os.path.join(ms[0].repo, "mb"))  # 不写文件
-    assert any(not v["synced"] for v in p["synced"].values())
+    assert os.path.exists(os.path.join(ms[0].repo, "mb"))
+    assert any(v["status"] == "applied" for v in p["changes"])
 
 
 def test_lease_conflict_hints(world):
@@ -389,7 +389,7 @@ def test_cli_entry(world):
     assert any("经 CLI 改" in x["intents"] for x in lg["region_log"] if x["own"])
     p = run_cli(a, "pull", json_out=True, lane="cli-a")
     assert any(s["内容"] == "经 CLI 改" for it in p["items"] if it["machine"] == b.mid for s in it["steps"])
-    assert "mb/cli.txt" in p["synced"] and p["synced"]["mb/cli.txt"]["synced"] is False or p["synced_partial"]
+    assert "mb/cli.txt" in p["synced"] and p["synced"]["mb/cli.txt"]["synced"] is True or p["synced_partial"]
     assert "新批" in run_cli(a, "pull", lane="cli-a")
     assert user_state(b.repo) == b.before
 

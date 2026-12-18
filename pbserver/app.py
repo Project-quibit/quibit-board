@@ -16,10 +16,11 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from pbcore import objects as O, proto
+from pbcore import objects as O, proto, content, cbor
 from pbcore.ratelimit import TokenBucket
 
 from .store import Store
+from . import member, ghapp, pools
 
 log = logging.getLogger("pbserver")
 
@@ -35,6 +36,8 @@ def load_server_key(path: str):
     return priv
 
 
+
+
 class Session:
     def __init__(self, hub: "Hub", ws: WebSocket):
         self.hub = hub
@@ -48,6 +51,7 @@ class Session:
         self.q: asyncio.Queue = asyncio.Queue()
         self.qbytes = 0
         self.gap_sent = False
+        self.traffic = {}
         self.closed = False
 
     def send(self, msg: dict, droppable: bool = False, region=None, seq=None) -> bool:
@@ -61,6 +65,9 @@ class Session:
                 self.qbytes += len(g)
                 self.q.put_nowait(g)
             return False
+        key=msg.get("region") or region or next(iter(self.regions),None)
+        if key in self.regions:
+            self.traffic[key]=self.traffic.get(key,0)+len(data)
         self.qbytes += len(data)
         self.q.put_nowait(data)
         return True
@@ -111,7 +118,7 @@ class Hub:
         self.put_q = asyncio.Queue()
         self.started = time.time()
         await self.db(self.store.restart_grace, self.started)  # PBV-12
-        self.tasks = [asyncio.create_task(self.committer()), asyncio.create_task(self.sweeper()),
+        self.tasks = [asyncio.create_task(self.maintenance()),asyncio.create_task(self.committer()), asyncio.create_task(self.sweeper()),
                       asyncio.create_task(self.checkpointer()), asyncio.create_task(self.revoker())]
 
     async def shutdown(self):
@@ -247,9 +254,46 @@ class Hub:
                 if cp:
                     self.broadcast(region, {"t": "checkpoint", **cp})
 
+    async def maintenance(self):
+        import sqlite3
+        def owners():
+            path=self.store.db.execute("PRAGMA database_list").fetchone()[2]
+            return path
+        def renew():
+            for (org,) in self.store.db.execute("SELECT org FROM policy WHERE plan IS NOT NULL").fetchall():
+                member.tier(self.store.db,org,"free")
+        while True:
+            try:
+                await self.db(renew)
+            except (ValueError, sqlite3.Error):
+                log.exception("renewal failed")
+            path=await self.db(owners)
+            if path:
+                def run():
+                    db=sqlite3.connect(path,isolation_level=None)
+                    db.row_factory=sqlite3.Row
+                    try:
+                        ghapp.refresh_due(db)
+                    finally:
+                        db.close()
+                try:
+                    await asyncio.to_thread(run)
+                except sqlite3.Error:
+                    log.exception("owner refresh failed")
+            await asyncio.sleep(3600)
+
     async def revoker(self):
         while True:
             await asyncio.sleep(5)
+            for region, sessions in list(self.subs.items()):
+                reg = await self.db(self.store.region,region)
+                mode,manual = await self.db(self.store.content_policy,region)
+                for s in list(sessions):
+                    if region in s.traffic:
+                        await self.db(pools.advance,self.store.db,region,s.traffic.pop(region))
+                    state=s.regions.get(region,{})
+                    if state.get("tier")!=reg["tier"] or state.get("sync_mode")!=mode or state.get("manual")!=manual or not await self.db(self.store.can_access,s.account,region):
+                        s.close_soon("membership or policy changed")
             since = self.revoke_check
             self.revoke_check = time.time()
             rows = await self.db(lambda: self.store.db.execute(
@@ -280,6 +324,8 @@ async def handle(ws: WebSocket, hub: Hub):
     finally:
         s.closed = True
         for region in list(s.regions):
+            if region in s.traffic:
+                await hub.db(pools.advance,hub.store.db,region,s.traffic.pop(region))
             hub.subs.get(region, set()).discard(s)
         if s.machine:
             hub.by_machine.get(s.machine, set()).discard(s)
@@ -296,7 +342,11 @@ async def recv(s: Session, timeout: float) -> dict:
     data = await asyncio.wait_for(s.ws.receive_bytes(), timeout)
     if len(data) > proto.MAX_MESSAGE:
         raise ConnectionError("message too large")
-    return proto.unpack(data)
+    m=proto.unpack(data)
+    key=m.get("region") or next(iter(s.regions),None)
+    if isinstance(key,str) and (key in s.regions or m.get("t")=="subscribe"):
+        s.traffic[key]=s.traffic.get(key,0)+len(data)
+    return m
 
 
 async def handshake(s: Session) -> bool:
@@ -340,6 +390,20 @@ async def serve(s: Session):
             s.close_soon("idle")
             return
         t = m["t"]
+        region=m.get("region")
+        if isinstance(region,str) and region in s.regions:
+            if not await hub.db(hub.store.can_access,s.account,region):
+                s.close_soon("no access")
+                return
+            until=await hub.db(pools.advance,hub.store.db,region,s.traffic.pop(region,0))
+            if until and t=="bundle.put":
+                try:
+                    seq=cbor.loads(m["b"])["mseq"]
+                except Exception:
+                    seq=0
+                s.send({"t":"bundle.nack","id":m.get("id"),"region":region,"mseq":seq,
+                        "reason":"pool_full","until":until})
+                continue
         fn = HANDLERS.get(t)
         if fn is None:
             if "id" in m:
@@ -372,7 +436,16 @@ async def h_subscribe(s: Session, m: dict):
     tier = reg["tier"]
     params = hub.tier_params(tier)
     slot = await hub.db(hub.store.slot_acquire, region, s.machine, params["slots"], time.time())
-    st = {"patches": bool(m.get("patches")) and params["patches"], "tier": tier, "buffer": []}
+    extra=m.get("manual")
+    if isinstance(extra,list) and len(extra)<=32 and all(isinstance(x,str) and 0<len(x)<=120 and x.count("*")<=4 for x in extra):
+        def set_manual():
+            db=hub.store.db
+            org=reg["org_id"]
+            if s.account in member.managers(db,org):
+                db.execute("UPDATE policy SET manual=? WHERE org=?",(member.json.dumps(extra),org))
+        await hub.db(set_manual)
+    mode,manual=await hub.db(hub.store.content_policy,region)
+    st = {"sync_mode":mode,"manual":manual,"patches": bool(m.get("patches")) and params["patches"], "tier": tier, "buffer": []}
     s.regions[region] = st
     hub.subs.setdefault(region, set()).add(s)
     since = m.get("since") or [0, 0]
@@ -385,7 +458,7 @@ async def h_subscribe(s: Session, m: dict):
     conflicts = [c for c in conflicts if s.machine in (c["machine_early"], c["assignee"])]
     areas = await hub.db(hub.store.areas_list, region)
     s.send({"t": "sub_ok", "id": rid, "region": region, "head": [hd["epoch"], hd["seq"]], "h": hd["h"],
-            "reset": reset, "start": start, "slot": slot, "tier": tier, "params": params,
+            "content_version":2,"sync_mode":mode,"manual":manual,"reset": reset, "start": start, "slot": slot, "tier": tier, "params": params,
             "leases": leases, "conflicts": conflicts, "areas": areas})
     last = start
     for row in rows:
@@ -421,6 +494,17 @@ async def h_put(s: Session, m: dict):
         return
     st = s.regions[region]
     params = hub.tier_params(st["tier"])
+    mode,manual=await hub.db(hub.store.content_policy,region)
+    if not await hub.db(hub.store.can_access,s.account,region):
+        s.close_soon("membership changed")
+        return
+    if mode!="site" and cb.patch:
+        try:
+            paths=content.decode(cb.patch)
+            if not all(isinstance(k,str) and content.allowed(k,mode,manual) for k in paths):
+                cb.patch=None
+        except Exception:
+            cb.patch=None
     if not params["patches"]:
         cb.patch = None
     bb, yb = hub.bucket(s.machine, region, st["tier"])
@@ -604,7 +688,7 @@ async def h_collab(s, m):
 
 
 HANDLERS = {
-    "smoke.report":h_collab, "smoke.list":h_collab, "task.update":h_collab, "conflict.negotiate":h_collab,
+    "conflict.report":h_collab, "smoke.report":h_collab, "smoke.list":h_collab, "task.update":h_collab, "conflict.negotiate":h_collab,
     "ping": h_ping, "subscribe": h_subscribe, "bundle.put": h_put, "pull": h_pull,
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,

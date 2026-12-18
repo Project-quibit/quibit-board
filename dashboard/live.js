@@ -46,7 +46,8 @@
   window.PB_LIVE = { org: ORG, team: TEAM };
 
   // ---------- 成员 ----------
-  const cfgOf = (m) => PBAvatar.makeConfig((m.account || '') + '/' + m.name, { sym: ['', '', '', '', (m.name || '?').slice(0, 1), ''], acc: [] });
+  const cfgOf = (m) => m.appearance && m.appearance.hue != null ?
+    PBAvatar.makeConfig('profile-' + m.appearance.style,{hue:m.appearance.hue}) : PBAvatar.makeConfig((m.account || '') + '/' + m.name, { sym: ['', '', '', '', (m.name || '?').slice(0, 1), ''], acc: [] });
   const now = () => Date.now() / 1000;
   function want(m, s) {
     const idle = !m.last_action || now() - m.last_action > REST_AFTER;
@@ -142,6 +143,16 @@
     hint.append(p, c, b, x); document.body.appendChild(hint);
   }
   function apply(s) {
+    let badge = document.getElementById('poolNotice');
+    if (!badge) {
+      badge=document.createElement('aside'); badge.id='poolNotice';
+      badge.style.cssText='position:fixed;bottom:12px;right:12px;z-index:80;color:#c9ecff;background:#15283d;padding:8px 14px;border-radius:8px;pointer-events:none';
+      document.body.appendChild(badge);
+    }
+    const notices=[];
+    if(s.pool_until>now()) notices.push('流量池已满，下次补充时间 '+new Date(s.pool_until*1000).toLocaleString());
+    if(s.gift && now()-s.gift[2]<60) notices.push(s.gift[0]+' 往团队资金池贡献 '+s.gift[1]+' 积分');
+    badge.textContent=notices.join(' · '); badge.hidden=!notices.length;
     emptyHint(s);
     applyTasks(s); applyMembers(s); applyCommits(s); applyConflicts(s);
     H.renderTasks(); H.renderRanges();
