@@ -543,10 +543,17 @@ async def h_pull(s: Session, m: dict):
     rows = await hub.db(hub.store.rows_since, region, int(m.get("since", 0)), limit)
     hd = await hub.db(hub.store.head, region)
     items = []
+    # ----2026-12-19 03:20 一次拉 500 批时消息超过 1 MB 上限，连接被断开 PB-87s
+    size = 0
     for row in rows:
         if not s.regions[region]["patches"]:
             row = dict(row, patch=None)
+        n = sum(len(v) for v in (row.get("patch"), row.get("b"), *(row.get("steps") or [])) if isinstance(v, (bytes, bytearray)))
+        if items and size + n > proto.MAX_MESSAGE - 65536:
+            break
+        size += n
         items.append({k: v for k, v in row.items() if v is not None})
+    # ----2026-12-19 03:20 一次拉 500 批时消息超过 1 MB 上限，连接被断开 PB-87e
     s.send({"t": "batch", "id": m.get("id"), "region": region, "items": items, "head": [hd["epoch"], hd["seq"]]})
 
 

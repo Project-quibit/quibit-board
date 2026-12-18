@@ -55,6 +55,7 @@ class Daemon:
         self.state.setdefault("epoch", 0)
         self.state.setdefault("peers", {})
         self.state.setdefault("pending_links", [])
+        self.seed_paths = set()
         self.state.setdefault("last_link_mseq", 0)
         if self.git.children:
             self.state.setdefault("repo_heads",{n:c.head() for n,c in self.git.children.items()})
@@ -705,6 +706,9 @@ class Daemon:
         for path, oid in last.items():
             old = self.git.tree_entry(self.chain.tree, path)
             old_b = old[1] if old else None
+            if path in self.seed_paths:   # PB-87：首次导入，改前为空
+                self.seed_paths.discard(path)
+                old_b = None
             new_b = self.git.read_blob(oid) if oid else None
             if (old_b and b"\0" in old_b[:8000]) or (new_b and b"\0" in new_b[:8000]):
                 continue
@@ -908,6 +912,19 @@ class Daemon:
                 "pending": len(self.pending), "state": self.conn_state, "inbox": self.take_inbox(lane),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
                 **({"out_of_area": {"files": outside, "area": self.active_area()}} if outside else {})}
+
+    async def op_seed(self, lane: str = "seed", files=(), intent: str = "", **_):
+        """PB-87：首次导入。把这些文件当成新增文件提交一步，补丁带完整内容（改前为空）。
+        调用方（pb seed）负责分块、每块之后 sync_wait，保证一块一批、补丁不超限。"""
+        paths = [p for p in (privacy.safe_rel_path(x) for x in files) if p][:60]
+        if not paths:
+            return {"ok": False, "error": "no_files"}
+        def mark():
+            for p in paths:
+                self.chain.snap.set(p, None)
+        await self.in_git(mark)
+        self.seed_paths.update(paths)
+        return await self.op_commit(lane, intent or "首次导入代码与手册", files=paths)
 
     async def collab_request(self, kind, args):
         if not self.online:
@@ -1182,7 +1199,7 @@ class Daemon:
     OPS = {"area": op_area, "declare": op_declare, "commit": op_commit, "release": op_release, "status": op_status,
            "pull": op_pull, "log": op_log, "sync_wait": op_sync_wait, "ping": op_ping, "shutdown": op_shutdown,
            "smoke": op_smoke, "task": op_task, "negotiate": op_negotiate,
-           "smoke_list": op_smoke_list}
+           "smoke_list": op_smoke_list, "seed": op_seed}
 
     async def ipc_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:

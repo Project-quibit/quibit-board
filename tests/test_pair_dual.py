@@ -99,6 +99,31 @@ def test_dual_repo_project(tmp_path):
         # 两个真实仓库的 HEAD、index 不被改动
         assert {n: sh(proj / n, "rev-parse", "HEAD").strip() for n in ("code", "docs")} == heads
         assert "m.py" in sh(proj / "code", "status", "--porcelain")
+        # PB-87：首次导入已有文件（含一张图，只劝阻），然后从网站读回核对
+        from pb.upstream import seed, Sync
+        (proj / "code" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 64)
+        old_home = os.environ.get("PB_HOME")
+        os.environ["PB_HOME"] = env["PB_HOME"]
+        try:
+            r = seed(str(proj), ["code/a.txt", "docs/src/m.py", "code/logo.png", "../evil", "stray.txt"])
+            assert r["ok"] and r["files"] == 3 and r["art_files"] == ["code/logo.png"] and "封禁" in r["art_warning"], r
+            st = Store(srv.db, proto.server_config(TEST_CFG))
+            rows = st.rows_since(region, 0, 1000)
+            st.close()
+            seeded = {f["path"]: f["op"] for row in rows for s_ in row["steps"] for f in O.cbor.loads(bytes(s_)).get("files", [])
+                      if "首次导入" in O.cbor.loads(bytes(s_)).get("intent", "")}
+            assert seeded == {"code/a.txt": "A", "docs/src/m.py": "A", "code/logo.png": "A"}, seeded
+            plan = Sync(str(proj), "site").plan()
+            assert plan["counts"]["overwrite"] == 0 and plan["counts"]["add"] == 0, plan
+            assert {"code/a.txt", "docs/src/m.py", "code/src/m.py", "docs/a.txt"} <= set(plan["_all"]["same"]), plan["_all"]
+            assert "code/logo.png" in plan["meta_only"]            # 二进制只有元数据
+            # 网站上的内容比本地新时，读回覆盖并留备份
+            (proj / "docs" / "src" / "m.py").unlink()
+            r2 = Sync(str(proj), "site").sync()
+            assert r2["counts"]["add"] == 1 and (proj / "docs" / "src" / "m.py").read_text() == "print(1)\n".replace("\n", os.linesep) or \
+                (proj / "docs" / "src" / "m.py").read_bytes().replace(b"\r\n", b"\n") == b"print(1)\n"
+        finally:
+            os.environ.pop("PB_HOME") if old_home is None else os.environ.__setitem__("PB_HOME", old_home)
         # PB-83-5：设备通道登记公开仓（不联网：用不支持的网址验证路径和报错）
         from pb.upstream import link_public
         old_home = os.environ.get("PB_HOME")

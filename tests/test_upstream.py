@@ -101,3 +101,27 @@ def test_rejects_paths(tmp_path):
         U.Sync(str(repo), NAME)          # 第一次要 --into
     assert not U._safe_rel("../x") and not U._safe_rel(".git/config") and U._safe_rel("a/b.txt")
     assert U.run(str(repo), "status", "https://evil.com/a/b", "x")["ok"] is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="目录连接只在 Windows")
+def test_junction_and_hardlink_blocked(tmp_path):
+    """PB-84-8：路径经过目录连接或是硬链接的文件，只读不写。"""
+    import subprocess
+    up = make_upstream(tmp_path)
+    repo = mkrepo(tmp_path / "proj")
+    os.makedirs(repo / ".git" / "pb", exist_ok=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repo / "res").mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(repo / "res" / "d"), str(outside)], check=True,
+                   stdout=subprocess.DEVNULL)
+    (repo / "res" / "a.txt").write_text("old\n", encoding="utf-8")
+    os.link(repo / "res" / "a.txt", tmp_path / "twin.txt")
+    old = time.time() - 3600
+    os.utime(repo / "res" / "a.txt", (old, old))
+    f = factory(up, tmp_path)
+    r = U.Sync(str(repo), NAME, "res", adapter_factory=f).sync()
+    assert sorted(r["_all"]["blocked"] if "_all" in r else r["files"]["blocked"]) == ["a.txt", "d/b.txt"]
+    assert not any(outside.iterdir())                                  # 没写到连接另一头
+    assert (repo / "res" / "a.txt").read_text() == "old\n"             # 硬链接没被换掉
+    assert (repo / "res" / "gone.txt").read_text() == "G\n"            # 普通文件照常

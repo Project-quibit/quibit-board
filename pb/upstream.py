@@ -104,15 +104,112 @@ class GitAdapter:
         return self.git("cat-file", "blob", f"{self.head}:{path}")
 
 
-def adapter(canon, url):
+ART_EXT = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tga", ".dds", ".ktx", ".exr", ".hdr", ".psd", ".tif", ".tiff",
+           ".webp", ".avif", ".fbx", ".obj", ".blend", ".glb", ".abc", ".max", ".ma", ".mb", ".wav", ".ogg", ".mp3",
+           ".flac", ".bank", ".fsb", ".mp4", ".webm", ".avi", ".mov", ".bik", ".ttf", ".otf", ".woff", ".woff2",
+           ".zip", ".7z", ".rar", ".pak", ".vromfs", ".bin", ".dxp", ".gz"}
+ART_WARNING = ("根据网站使用规范，协作板只同步代码和手册；上传美术资源会引起管理员的注意，可能导致账号封禁。"
+               "美术资源请放进项目的资源仓（pb team link --public 关联，pb upstream 拉取）。")
+
+
+def looks_like_art(path: str, size: int = 0) -> bool:
+    """PB-86：只用于劝阻提示，不拦截。"""
+    return os.path.splitext(path)[1].lower() in ART_EXT or size > (1 << 20)
+
+
+class SiteAdapter:
+    """PB-87：把网站（协调服务）当成上游：按序号拉全部批，取每个文件最新的内容。"""
+
+    def __init__(self, repo):
+        self.repo = repo
+
+    def listing(self):
+        import asyncio
+        from pbcore import cbor, content, objects as O
+        from .localstore import load_config, load_or_create_key
+        from .netclient import Conn
+        g = Git(self.repo)
+        try:
+            cfg = load_config(g.pb_dir)
+        finally:
+            g.close()
+        if not cfg.get("server") or not cfg.get("region"):
+            raise UpstreamError("这个项目还没 pb init")
+        priv = load_or_create_key(g.pb_dir if cfg.get("paired") else None)
+        state, data = {}, {}
+
+        async def go():
+            conn = Conn(cfg["server"], priv)
+            try:
+                await conn.connect(timeout=10)
+                r = await conn.request({"t": "subscribe", "content_version": 2, "region": cfg["region"],
+                                        "since": [0, 0], "h": O.ZERO32, "patches": True}, timeout=20)
+                if r.get("t") != "sub_ok":
+                    raise UpstreamError(r.get("error", "subscribe failed"))
+                head, since = r["head"][1], 0
+                while since < head:
+                    b = await conn.request({"t": "pull", "region": cfg["region"], "since": since, "limit": 500},   # 服务端按 1 MB 封顶（PB-87）
+                                           timeout=60)
+                    items = b.get("items") or []
+                    if not items:
+                        break
+                    for it in items:
+                        since = max(since, int(it["seq"]))
+                        changes = {}
+                        if it.get("patch"):
+                            try:
+                                changes = content.decode(bytes(it["patch"]))
+                            except ValueError:
+                                changes = {}
+                        for sb in it.get("steps", []):
+                            for f in cbor.loads(bytes(sb)).get("files", []):
+                                p = f.get("path")
+                                if not isinstance(p, str) or f.get("op") == "B":
+                                    continue
+                                if f.get("op") == "D":
+                                    state.pop(p, None); data.pop(p, None)
+                                    continue
+                                pair = changes.get(p)
+                                state[p] = (bytes(f["after"]).hex() if f.get("after") else "", float(it.get("t_server", 0)))
+                                if pair and pair[1] is not None:
+                                    data[p] = bytes(pair[1])
+                                else:
+                                    data.pop(p, None)   # 这一版只有元数据（二进制、太大或含密钥）
+                return head
+            finally:
+                if conn.ws is not None:
+                    await conn.close()
+        self.head = str(asyncio.run(go()))
+        self.data = data
+        out = {p: Entry(oid, "git", len(data[p]), t) for p, (oid, t) in state.items() if p in data}
+        self.meta_only = sorted(p for p in state if p not in data)
+        return self.head, out
+
+    def read(self, path) -> bytes:
+        return self.data[path]
+
+
+def adapter(canon, url, repo=None):
+    if canon == "site":
+        return SiteAdapter(repo)
     if canon.startswith("hf:"):
         return HFAdapter(canon)
     return GitAdapter(canon, url)
 
 
 # ---------------- 本地 ----------------
-def _local_id(data: bytes, algo: str) -> str:
+def _local_id(data: bytes, algo: str, git=None, path=None) -> str:
+    if algo == "git":   # 按 git 过滤后的内容算（CRLF 等），与网站上记的 blob 一致
+        return git.hash_file(path)
     return blob_id(data) if algo == "sha1" else hashlib.sha256(data).hexdigest()
+
+
+def _is_link(p: Path) -> bool:
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    return p.is_symlink() or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # 0x400 = 重解析点（目录连接）
 
 
 def _safe_rel(p: str) -> bool:
@@ -124,7 +221,12 @@ def _safe_rel(p: str) -> bool:
 class Sync:
     def __init__(self, repo: str, target: str, into: str | None = None, adapter_factory=adapter):
         self.g = Git(repo)
-        self.canon, self.url, _, _ = pubrepo.parse(target)
+        self.repo = repo
+        if target == "site":   # PB-87：网站本身也是一个上游
+            self.canon, self.url = "site", ""
+            into = ""
+        else:
+            self.canon, self.url, _, _ = pubrepo.parse(target)
         self.slug = re.sub(r"[^A-Za-z0-9._-]+", "-", self.canon)
         self.ref = f"refs/pb/upstream/{self.slug}"
         self.mpath = os.path.join(self.g.pb_dir, "upstream.json")
@@ -147,38 +249,55 @@ class Sync:
         self.rec = rec if rec.get("into") == self.into else {"into": self.into, "files": {}}
         self.adapter_factory = adapter_factory
 
-    def _full(self, rel):
+    # ----2026-12-19 03:00 Windows 目录连接（junction）不算 is_symlink，sync 会穿过它写到别的盘 PB-84-8s
+    def _link_on_path(self, rel):
+        """路径上第一个符号链接或目录连接（相对项目根），没有返回 None。"""
         full = self.base / rel
         p = self.top
-        for part in full.relative_to(self.top).parts:   # 路径上不许有符号链接
+        for part in full.relative_to(self.top).parts:
             p = p / part
-            if p.is_symlink():
-                raise UpstreamError(f"符号链接：{p.relative_to(self.top).as_posix()}")
-        return full
+            if _is_link(p):
+                return p.relative_to(self.top).as_posix()
+        return None
 
-    def _local(self, rel, algo, old):
+    def _full(self, rel, write=False):
+        full = self.base / rel
+        if write:
+            link = self._link_on_path(rel)
+            if link:
+                raise UpstreamError(f"路径经过链接，不写：{link}")
+            if full.is_file() and os.stat(full).st_nlink > 1:
+                raise UpstreamError(f"硬链接文件，不写：{self._proj(rel)}")
+        return full
+    # ----2026-12-19 03:00 Windows 目录连接（junction）不算 is_symlink，sync 会穿过它写到别的盘 PB-84-8e
+
+    def _local(self, rel, algo, old, expect_size=None):
         full = self._full(rel)
         if not full.is_file():
             return None, None, None
         st = full.stat()
         if old and old[2] == st.st_size and old[3] == st.st_mtime_ns:
             return old[1], st, None   # 大小和修改时间都没变：沿用上次记下的内容 ID
+        if expect_size is not None and algo != "git" and st.st_size != expect_size:
+            return f"size:{st.st_size}", st, None   # 大小都不一样，不用读内容就知道不同（88 GB 级资源仓要靠这个）
         data = full.read_bytes()
-        return _local_id(data, algo), st, data
+        return _local_id(data, algo, self.g, self._proj(rel)), st, data
 
     def plan(self):
-        ad = self.adapter_factory(self.canon, self.url)
+        ad = (self.adapter_factory(self.canon, self.url, self.repo) if self.canon == "site"
+              else self.adapter_factory(self.canon, self.url))
         head, up = ad.listing()
         files = self.rec.get("files", {})
-        out = {"overwrite": [], "add": [], "delete": [], "local_newer": [], "kept": [], "same": []}
+        out = {"overwrite": [], "add": [], "delete": [], "local_newer": [], "kept": [], "same": [], "blocked": []}
         size = 0
         for rel, e in sorted(up.items()):
             if not _safe_rel(rel):
                 continue
             old = files.get(rel)   # [上游 ID, 本地 ID, 大小, mtime_ns]
-            lid, st, _ = self._local(rel, e.algo, old if old and len(old) == 4 else None)
+            lid, st, _ = self._local(rel, e.algo, old if old and len(old) == 4 else None, e.size)
+            blocked = self._link_on_path(rel) or (st is not None and st.st_nlink > 1 and "hardlink")
             if lid is None:
-                out["add"].append(rel); size += e.size or 0
+                out["blocked" if blocked else "add"].append(rel); size += 0 if blocked else e.size or 0
                 continue
             if lid == e.oid:
                 out["same"].append(rel)
@@ -193,23 +312,28 @@ class Sync:
                 newer = "local"
             else:
                 newer = "up" if e.when > st.st_mtime else "local"
-            if newer == "up":
+            if newer == "up" and blocked:
+                out["blocked"].append(rel)
+            elif newer == "up":
                 out["overwrite"].append(rel); size += e.size or 0
             else:
                 out["local_newer"].append(rel)
         for rel, old in files.items():
             if rel in up or not _safe_rel(rel):
                 continue
-            lid, _, _ = self._local(rel, "sha1" if len(old[0]) == 40 else "sha256", old if len(old) == 4 else None)
+            algo = "git" if self.canon == "site" else "sha1" if len(old[0]) == 40 else "sha256"
+            lid, _, _ = self._local(rel, algo, old if len(old) == 4 else None)
             if lid is None:
                 continue
-            (out["delete"] if lid == old[1] else out["kept"]).append(rel)
+            (out["blocked"] if self._link_on_path(rel) else out["delete"] if lid == old[1] else out["kept"]).append(rel)
         self._ad, self._head, self._up = ad, head, up
         counts = {k: len(v) for k, v in out.items()}
         n = counts["overwrite"] + counts["add"] + counts["delete"]
         return {"name": self.canon, "url": self.url, "into": self.into or ".", "head": head, "counts": counts,
                 "bytes": size, "big": n > BIG_FILES or size > BIG_BYTES,
-                "files": {k: v[:50] for k, v in out.items() if k != "same"}, "_all": out}
+                "files": {k: v[:50] for k, v in out.items() if k != "same"}, "_all": out,
+                **({"meta_only": getattr(ad, "meta_only", [])[:50], "meta_only_count": len(getattr(ad, "meta_only", []))}
+                   if self.canon == "site" else {})}
 
     # 备份：被覆盖 / 删除的本地旧版本进一个提交，新增的路径记在 ADDED 里
     def _backup(self, replaced, added, message):
@@ -235,10 +359,12 @@ class Sync:
         return f"{self.into}/{rel}" if self.into else rel
 
     def _write(self, rel, src):
-        full = self._full(rel)
+        full = self._full(rel, write=True)
         full.parent.mkdir(parents=True, exist_ok=True)
         tmp = full.with_name(full.name + ".pb-upstream-tmp")
         if isinstance(src, (bytes, bytearray)):
+            if self.canon == "site" and full.is_file() and b"\r\n" in full.read_bytes()[:65536] and b"\r\n" not in src:
+                src = src.replace(b"\n", b"\r\n")   # 网站存的是 git 过滤后的 LF 内容
             tmp.write_bytes(src)
         else:
             shutil.copyfile(src, tmp)
@@ -278,11 +404,11 @@ class Sync:
             e = self._up[rel]
             self._write(rel, self._ad.read(rel))
             data = self._full(rel).read_bytes()
-            got = _local_id(data, e.algo)
+            got = _local_id(data, e.algo, self.g, self._proj(rel))
             if got != e.oid:
                 raise UpstreamError(f"下载内容和上游记录对不上：{rel}")
         for rel in allp["delete"]:
-            self._full(rel).unlink()
+            self._full(rel, write=True).unlink()
             files.pop(rel, None)
         for rel in allp["same"] + allp["overwrite"] + allp["add"]:
             e, st = self._up[rel], self._full(rel).stat()
@@ -293,7 +419,7 @@ class Sync:
         self._save()
         res["backup"] = backup
         res["recorded"] = False
-        if changed:
+        if changed and self.canon != "site":   # 从网站拉回来的不再记步，免得又传一遍
             res["recorded"] = self._record(
                 f"上游更新 {self.canon}@{self._head[:12]}，旧版备份 {backup[:12]}", [self._proj(r) for r in changed])
         return res
@@ -327,7 +453,7 @@ class Sync:
         for p, oid in restore.items():
             self._write(top_rel(p), self.g.read_blob(oid))
         for rel in drop:
-            self._full(rel).unlink()
+            self._full(rel, write=True).unlink()
         changed = [self._proj(r) for r in exists + missing + drop]
         rec = self._record(f"回滚上游更新 {self.canon} 到备份 {target[:12]}，回滚前备份 {backup[:12]}", changed)
         return {"name": self.canon, "restored": len(restore), "removed": len(drop), "to": target,
@@ -361,6 +487,54 @@ def link_public(repo, target):
         return asyncio.run(go())
     except Exception as e:
         return {"ok": False, "error": type(e).__name__}
+
+
+def seed(repo, paths, intent="首次导入代码与手册", chunk_bytes=1_500_000):
+    """PB-87：把已有的代码和手册首次传上网站。paths 由 agent 按 skill 分好类（不含美术资源）。
+    明显的美术资源只劝阻、照常处理（二进制本来就只传元数据）。"""
+    from .ipc import Client
+    g = Git(repo)
+    top = Path(g.top)
+    try:
+        files, art = [], []
+        for p in paths:
+            p = p.replace("\\", "/").strip()
+            full = top / p
+            if not _safe_rel(p) or not full.is_file() or full.is_symlink():
+                continue
+            if g.children and p.partition("/")[0] not in g.children:   # 双仓项目只收两个仓里的文件
+                continue
+            size = full.stat().st_size
+            files.append((p, size))
+            if looks_like_art(p, size):
+                art.append(p)
+    finally:
+        g.close()
+    c = Client(repo, autostart=True, timeout=120).connect()
+    sent, chunks, cur, cur_b = 0, 0, [], 0
+    def flush():
+        nonlocal sent, chunks, cur, cur_b
+        if not cur:
+            return
+        r = c.call("seed", files=cur, intent=intent)
+        if not r.get("ok"):
+            raise UpstreamError(r.get("error") or "seed failed")
+        w = c.call("sync_wait", timeout=120)
+        if not w.get("ok"):
+            raise UpstreamError(f"上传没完成：{w}")
+        sent += len(cur); chunks += 1; cur, cur_b = [], 0
+    try:
+        for p, size in files:
+            if cur and (len(cur) >= 60 or cur_b + size > chunk_bytes):
+                flush()
+            cur.append(p); cur_b += size
+        flush()
+    finally:
+        c.close()
+    out = {"ok": True, "files": sent, "batches": chunks}
+    if art:
+        out.update(art_warning=ART_WARNING, art_files=art[:50], art_count=len(art))
+    return out
 
 
 def run(repo, action, target, into=None, to=None):

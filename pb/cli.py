@@ -211,7 +211,10 @@ def main(argv=None) -> int:
     p.add_argument("--name", default="", help="本机设备名，默认主机名")
     sub.add_parser("logout")
     sub.add_parser("whoami")
-    p = sub.add_parser("upstream", help="公开仓同步（PB-84）：status / sync / rollback <网址> [--into 目录] [--to 备份]")
+    p = sub.add_parser("seed", help="首次把代码和手册传上网站（PB-87），文件列表一行一个")
+    p.add_argument("list", help="文件列表路径，- 表示标准输入")
+    p.add_argument("--intent", default="首次导入代码与手册")
+    p = sub.add_parser("upstream", help="公开仓同步（PB-84）：status / sync / rollback <网址或 site> [--into 目录] [--to 备份]")
     p.add_argument("action", choices=["status", "sync", "rollback"])
     p.add_argument("target")
     p.add_argument("--into", default=None)
@@ -253,6 +256,15 @@ def main(argv=None) -> int:
                 from .upstream import link_public
                 res = link_public(a.repo, a.public)
         _out(res, a.json, _plain)
+        return 0 if res.get("ok") else 1
+    if a.cmd == "seed":
+        from .upstream import seed, UpstreamError
+        lines = (sys.stdin if a.list == "-" else open(a.list, encoding="utf-8-sig")).read().splitlines()
+        try:
+            res = seed(a.repo, [x for x in lines if x.strip() and not x.startswith("#")], a.intent)
+        except (UpstreamError, OSError) as e:
+            res = {"ok": False, "error": str(e)}
+        _out(res, a.json, None)
         return 0 if res.get("ok") else 1
     if a.cmd == "upstream":
         from .upstream import run as up_run

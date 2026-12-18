@@ -70,13 +70,14 @@ TOOLS = [
          "action": {"type": "string", "enum": ["list", "create", "join", "invite", "leave", "link"]},
          "arg": {"type": "string"}, "kind": {"type": "string", "enum": ["repo", "org", "any", "pub"], "description": "link 用；any（默认）= 装在哪里就关联哪里；pub = 公开仓"},
          "name": {"type": "string", "description": "owner/仓库、组织名，或 kind=pub 时的公开仓网址"}}, "required": ["action"]}},
-    {"name": "upstream", "description": "公开仓与本地目录同步（PB-84）：status 只预览；sync 新覆盖旧，被覆盖或删除的本地旧版先存成备份提交、再记一步；rollback 回到某个备份。"
+    {"name": "upstream", "description": "公开仓与本地目录同步（PB-84）：seed 把已有的代码和手册首次传上网站（PB-87）；name=site 时从网站读回；status 只预览；sync 新覆盖旧，被覆盖或删除的本地旧版先存成备份提交、再记一步；rollback 回到某个备份。"
                                        "本地较新的文件不动，只列出来。预览里 big=true（超过 200 个文件或 1 GB）时先给操作员看、征得同意再 sync。",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["status", "sync", "rollback"]},
-         "name": {"type": "string", "description": "公开仓网址或 hf:/gh:/gl: 简写"},
+         "action": {"type": "string", "enum": ["status", "sync", "rollback", "seed"]},
+         "name": {"type": "string", "description": "公开仓网址或 hf:/gh:/gl: 简写；site 表示网站本身（从网站读回代码和手册）"},
+         "files": {"type": "array", "items": {"type": "string"}, "description": "seed 用：要首次传上网站的代码和手册文件（不含美术资源）"},
          "into": {"type": "string", "description": "项目里的目标目录，第一次必填，之后沿用"},
-         "to": {"type": "string", "description": "rollback 用：备份提交，省略为最近一次"}}, "required": ["action", "name"]}},
+         "to": {"type": "string", "description": "rollback 用：备份提交，省略为最近一次"}}, "required": ["action"]}},
 ]
 
 # 工具名只用字母、数字和下划线（PBA-8-4，2026-12-18 14:30 定）：OpenAI 的工具名不允许点号，Cursor 会过滤掉带点号的工具。
@@ -100,7 +101,14 @@ def handle(req: dict, client: Client, lane: str):
         if p.get("name") == "upstream":   # PB-84：本机直接做，不经守护进程
             from .upstream import run as up_run
             g = dict(p.get("arguments") or {})
-            res = up_run(client.repo, g.get("action") or "", g.get("name") or "", g.get("into"), g.get("to"))
+            if g.get("action") == "seed":
+                from .upstream import seed
+                try:
+                    res = seed(client.repo, list(g.get("files") or []))
+                except Exception as e:
+                    res = {"ok": False, "error": str(e) or type(e).__name__}
+            else:
+                res = up_run(client.repo, g.get("action") or "", g.get("name") or "", g.get("into"), g.get("to"))
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": not res.get("ok")}
         if p.get("name") in ("web_login", "team_manage"):   # PB-69：直接调官网，不经守护进程
             from . import web
