@@ -98,6 +98,16 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - 官网账号与团队（PB-69）：`web_login`（对应 `pb login <邮箱>` / `pb whoami` / `pb logout`）登录 quibit.work，Cookie 30 天有效，成功后自动登记本机。`start` 返回的发信说明必须原样转告操作员，由操作员本人发信；不要替人发邮件，也不要索要邮箱密码。
 - `team_manage`（对应 `pb team list|create|join|invite|leave|link`）：建队、凭邀请码入队、生成邀请码、退出团队、把团队关联到 GitHub（默认 `kind=any`：操作员在 GitHub 上装在哪里就关联哪里；也可指定 `kind=repo` 加 `owner/仓库` 或 `kind=org`）。退出前先向操作员确认；关联目前只记为「待 GitHub 验证」，返回的安装链接交给操作员打开。
 
+### 代码和美术资源分开（PB-86）
+
+本站只同步代码。每次声明、提交前，先把要报的文件分成两类：
+
+- **代码（经本站同步）**：源码、脚本、构建与配置文件、着色器源码、数据表（csv / json / yaml 等人会手改的）、提示词、设计手册和 goal / bug hotspot / handoff。
+- **美术资源（不经本站同步）**：图片与贴图（png、jpg、psd、tga、dds、ktx、exr…）、模型与动画（fbx、obj、blend、glb、gltf 的二进制、abc…）、音频、视频、字体、引擎或游戏的资源包与归档（zip、7z、pak、vromfs、blk 二进制…），以及其他单个超过 1 MB 的二进制文件。
+- 拿不准时按顺序判断：人能读懂、会手改的算代码；工具生成、只能用工具打开的算资源；还是拿不准就问操作员，不要猜。
+
+美术资源不要放进 `intent_declare` / `step_commit` 的 `files`。它们放在项目的资源仓（用下面的「关联公开仓」登记，`pb upstream` 拉取），或者按项目自己的规定存放。如果 `status` 的未声明改动里出现了美术资源，告诉操作员，建议放进资源仓或加进 `.gitignore`；不要自己改用户的 git 配置。
+
 ### 关联公开仓（上游 / 资源仓，PB-83）
 
 - 项目依赖别人的公开仓库（Hugging Face 数据集、模型、Space，GitHub 或 GitLab 公开仓）时，用 `pb team link <团队ID> --public <网址>`（MCP：`team_manage` 的 `action=link, kind=pub, name=<网址>`）登记。也接受 `hf:datasets/owner/name`、`gh:owner/repo`、`gl:group/project` 简写。只读引用，不需要是自己的仓库，立即生效。
