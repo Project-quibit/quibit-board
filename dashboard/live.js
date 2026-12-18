@@ -148,7 +148,7 @@
     const keep = [...cnt].sort((x, y) => y[1] - x[1]);           // PBE-29（2026-12-19 03:20 改）：有引用就连，不限条数
     return keep.map(([k, n]) => { const [a, b] = k.split('\n');
       const doc = groups.get(a).kind === 'doc' || groups.get(b).kind === 'doc';
-      return { a, b, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
+      return { a, b, n, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
   }
   // PBE-30：一份手册文件一列，列里是条目；没有标题的手册文件并成「其他文档」
   function docsOf(s) {

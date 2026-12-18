@@ -421,8 +421,11 @@ function drawBoard0() {
   if (mode === 'git') { $('ranges').replaceChildren(); drawGit(); return; }
   if (mode === 'manual') { drawManual(); renderRanges(); return; }
   MODS = CODE_MODS; EDGES = CODE_EDGES; byId = Object.fromEntries(MODS.map(m => [m.id, m]));
+  // PBE-40：线宽按引用数（对数刻度，0.8–6 px）；没有引用数的线保持原宽
+  const nOf = (e) => e.n || parseInt(e.label) || 0, nMax = Math.max(1, ...EDGES.map(nOf));
   EDGES.forEach(e => {
     const g = mk('g', { class: `edge ${e.kind}${e.hot ? ' hot' : ''}` }, $('edges'));
+    if (nOf(e)) g.style.setProperty('--ew', (0.8 + 5.2 * Math.log1p(nOf(e)) / Math.log1p(nMax)).toFixed(2) + 'px');
     const p = mk('path', {}, g), tx = mk('text', { 'text-anchor': 'middle' }, g);
     tx.textContent = e.label + (e.hot ? `　${e.hot.map(k => M[k].name).join(' + ')} 同时在调` : '');
     edgeEls.push({ e, p, tx });
