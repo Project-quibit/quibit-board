@@ -327,7 +327,7 @@ function viewMod(m) {
   return byId[m.mod];
 }
 function boxFor(ids) {
-  const ms = ids.map(id => byId[id]).filter(Boolean);
+  const ms = ids.map(id => byId[id]).filter(Boolean).map(boxOf);      // PBE-43：矩阵 / 弦图里按视图中的位置
   if (!ms.length) return { x0: 0, y0: 0, x1: 10, y1: 10 };
   return { x0: Math.min(...ms.map(m => m.x)) - 18, y0: Math.min(...ms.map(m => m.y)) - 30, x1: Math.max(...ms.map(m => m.x + (m.w || W))) + 18, y1: Math.max(...ms.map(m => m.y + (m.h || H))) + 18 };
 }
@@ -443,9 +443,11 @@ function focusTask(t) {
 function renderRanges() {
   const g = $('ranges'); g.replaceChildren();
   if (mode === 'git') return;
+  if (altOn()) { if (codeView === 'chord') drawBoard(); return; }   // PBE-43：弦图自己画工作区虚线框
   TASKS.forEach(t => {
     if (!t.range || t.unlisted) return;
-    const bs = boxesFor(t.range), col = t.state === 'claimed' && M[t.claimer] ? hue(M[t.claimer]) : '#6b7580';
+    const bs = boxesFor(t.range); if (!bs.length) return;               // 范围在当前模式里没有对应块
+    const col = t.state === 'claimed' && M[t.claimer] ? hue(M[t.claimer]) : '#6b7580';
     const gg = mk('g', { class: 'range' }, g);
     gg.dataset.task = t.id;
     gg.addEventListener('dblclick', e => {
@@ -461,13 +463,97 @@ function renderRanges() {
 }
 function drawBoard() {
   const keep = focusId; drawBoard0();                                   // PBE-37：重画后保留高亮
-  const m = keep && byId[keep]; if (m && m.el) { m.pinned = true; m.el.classList.add('sel'); focusMod(m); } else focusMod(null);
+  const m = keep && byId[keep]; if (m && altOn()) { m.pinned = true; focusAlt(m.id); } else if (m && m.el) { m.pinned = true; m.el.classList.add('sel'); focusMod(m); } else focusMod(null);
 }
+// ----2026-12-19 11:05 依赖矩阵和弦图画在大屏画布上，不用独立窗口 PBE-41 PBE-43s
+let codeView = 'graph';                                               // 代码模块模式下的视图：连线图 / 依赖矩阵 / 环形弦图
+const altOn = () => mode === 'code' && codeView !== 'graph';
+const boxOf = (m) => (altOn() && m.alt) || m;                         // 形象、视野、空白区都按当前视图里模块的位置
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svgAdd(parent, tag, at, txt) { const e = document.createElementNS(SVGNS, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; parent.appendChild(e); return e; }
+function altPick(m) { if (!m) return; showPanel(m, true); focusAlt(m.id); }
+function focusAlt(id) { focusId = id; const g = $('mods'); g.classList.toggle('hov', !!id);
+  g.querySelectorAll('[data-a]').forEach(p => p.classList.toggle('on', p.dataset.a === id || p.dataset.b === id)); }
+const altName = (m, k) => { const t = String(m.name || m.id); return t.length > k ? '…' + t.slice(-(k - 1)) : t; };
+function drawAlt() {
+  const g = $('mods'), ms = CODE_MODS.filter(m => m.kind !== 'entry').sort((a, b) => String(a.root).localeCompare(String(b.root)));
+  ms.forEach(m => { m.alt = null; m.el = null; }); g.setAttribute('class', 'alt ' + codeView);
+  const E = CODE_EDGES.filter(e => e.n && byId[e.a] && byId[e.b]);
+  svgAdd(g, 'text', { x: 0, y: -26, class: 'altt' }, codeView === 'chord'
+    ? `环形弦图 · ${lineMode === 'runtime' ? '运行时调用' : '静态引用'}：弧长 = 连接总量，弦宽 = 两个模块之间的量`
+    : `依赖矩阵 · ${lineMode === 'runtime' ? '运行时调用' : '静态引用'}：行引用列，颜色越深越多`);
+  if (codeView === 'matrix') {
+    const S = 16, lab = 210, cell = {}; let max = 1;
+    E.forEach(e => [[e.a, e.b, e.ab], [e.b, e.a, e.ba]].forEach(([a, b, n]) => { if (n) { cell[a + '\n' + b] = n; max = Math.max(max, n); } }));
+    ms.forEach((m, i) => { svgAdd(g, 'text', { x: lab - 6, y: lab + i * S + 12, 'text-anchor': 'end', class: 'lab' }, altName(m, 26));
+      svgAdd(g, 'text', { x: 0, y: 0, class: 'lab', transform: `translate(${lab + i * S + 11} ${lab - 6}) rotate(-60)` }, altName(m, 26));
+      m.alt = { x: lab - 200, y: lab + i * S - 2, w: 196, h: S + 4 }; });
+    ms.forEach((a, i) => ms.forEach((b, j) => {
+      const v = cell[a.id + '\n' + b.id];
+      const r = svgAdd(g, 'rect', { x: lab + j * S, y: lab + i * S, width: S - 1, height: S - 1, rx: 2, class: v ? 'c' : '',
+        fill: v ? `hsl(${a.hue} 65% ${70 - 45 * Math.log1p(v) / Math.log1p(max)}%)` : (i === j ? '#2a2630' : '#17131c') });
+      if (v) { r.dataset.a = a.id; r.dataset.b = b.id; svgAdd(r, 'title', {}, `${a.name} 引用 ${b.name}：${v}${lineMode === 'runtime' ? ' 次调用' : ' 处'}`); r.onclick = (ev) => { ev.stopPropagation(); altPick(a); }; }
+    }));
+    window.ALT_BOX = { x0: -10, y0: -50, x1: lab + ms.length * S + 10, y1: lab + ms.length * S + 10 };
+    return;
+  }
+  const tot = {}; E.forEach(e => { tot[e.a] = (tot[e.a] || 0) + e.n; tot[e.b] = (tot[e.b] || 0) + e.n; });
+  let ring = ms.filter(m => tot[m.id]); const lone = ms.filter(m => !tot[m.id]);   // 没有连接的不上圆环，码在旁边（PBE-36）
+  // PBE-43-2：画了工作区（任务范围）后，同一工作区的扇区排到一起；一个模块在几个工作区里时归第一个
+  const areas = TASKS.filter(t => t.range && !t.unlisted).map(t => ({ t, ids: new Set(viewIds(t.range)) })).filter(a => a.ids.size);
+  const grp = (m) => { const k = areas.findIndex(a => a.ids.has(m.id)); return k < 0 ? areas.length : k; };
+  ring = ring.map((m, i) => [grp(m), i, m]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  const R = Math.max(260, ring.length * 14), cx = R + 260, cy = R + 200;
+  const pad = ring.length > 1 ? 0.012 : 0, sum = ring.reduce((a, m) => a + tot[m.id], 0) || 1, span = 2 * Math.PI - pad * ring.length;
+  const arc = {}; let a0 = -Math.PI / 2;
+  ring.forEach(m => { const w = span * tot[m.id] / sum; arc[m.id] = { a0, a1: a0 + w, cur: a0 }; a0 += w + pad; });
+  const pt = (a, r) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r], f = (q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1);
+  const pos = new Map(ring.map((m, i) => [m.id, i])), seg = {};
+  ring.forEach(m => { const mine = E.filter(e => e.a === m.id || e.b === m.id).sort((p, q) => {
+      const o = (e) => ((pos.get(e.a === m.id ? e.b : e.a) - pos.get(m.id)) + ring.length) % ring.length; return o(q) - o(p); });
+    mine.forEach(e => { const A = arc[m.id], w = (A.a1 - A.a0) * e.n / tot[m.id]; (seg[m.id] = seg[m.id] || new Map()).set(e, [A.cur, A.cur + w]); A.cur += w; }); });
+  const gR = svgAdd(g, 'g', { class: 'ribbons' }), gA = svgAdd(g, 'g', { class: 'arcs' });
+  E.forEach(e => {
+    const [s0, s1] = seg[e.a].get(e), [t0, t1] = seg[e.b].get(e), src = byId[e.src || e.a];
+    const d = `M${f(pt(s0, R))}A${R} ${R} 0 ${s1 - s0 > Math.PI ? 1 : 0} 1 ${f(pt(s1, R))}Q${cx} ${cy} ${f(pt(t0, R))}A${R} ${R} 0 ${t1 - t0 > Math.PI ? 1 : 0} 1 ${f(pt(t1, R))}Q${cx} ${cy} ${f(pt(s0, R))}Z`;
+    const p = svgAdd(gR, 'path', { d, class: 'rb', fill: `hsl(${src ? src.hue : 200} 62% 62%)` }); p.dataset.a = e.a; p.dataset.b = e.b;
+    svgAdd(p, 'title', {}, `${byId[e.a].name} → ${byId[e.b].name}：${e.ab || 0}\n${byId[e.b].name} → ${byId[e.a].name}：${e.ba || 0}${e.runtime ? '\n' + e.label : ''}`);
+  });
+  ring.forEach(m => {
+    const { a0: s0, a1: s1 } = arc[m.id], r1 = R + 4, r2 = R + 18, big = s1 - s0 > Math.PI ? 1 : 0;
+    const ga = svgAdd(gA, 'g', { class: 'ar', 'data-id': m.id });
+    svgAdd(ga, 'path', { d: `M${f(pt(s0, r1))}A${r1} ${r1} 0 ${big} 1 ${f(pt(s1, r1))}L${f(pt(s1, r2))}A${r2} ${r2} 0 ${big} 0 ${f(pt(s0, r2))}Z`, fill: `hsl(${m.hue} 62% 58%)` });
+    const mid = (s0 + s1) / 2, lp = pt(mid, r2 + 8), deg = mid * 180 / Math.PI, flip = Math.cos(mid) < 0;
+    svgAdd(ga, 'text', { x: lp[0], y: lp[1], 'text-anchor': flip ? 'end' : 'start', 'dominant-baseline': 'middle', class: 'lab', transform: `rotate(${flip ? deg + 180 : deg} ${lp[0]} ${lp[1]})` }, altName(m, 22));
+    svgAdd(ga, 'title', {}, `${m.name}：${tot[m.id]}`);
+    const c = pt(mid, R + 70); m.alt = { x: c[0] - 40, y: c[1] - 20, w: 80, h: 40 };          // 形象停在弧外侧
+    ga.onmouseenter = () => { if (!focusId) focusAlt(m.id); }; ga.onmouseleave = () => { if (!byId[focusId] || !byId[focusId].pinned) focusAlt(null); };
+    ga.onclick = (ev) => { ev.stopPropagation(); altPick(m); };
+  });
+  areas.forEach((a, k) => {                                          // 每个工作区按连续的几段扇区画虚线框
+    const col = a.t.state === 'claimed' && M[a.t.claimer] ? hue(M[a.t.claimer]) : '#9aa4ae', runs = [];
+    ring.forEach((m, i) => { if (!a.ids.has(m.id)) return; const L = runs[runs.length - 1];
+      if (L && L.i === i - 1) { L.a1 = arc[m.id].a1; L.i = i; } else runs.push({ a0: arc[m.id].a0, a1: arc[m.id].a1, i }); });
+    const r0 = R - 14 - k * 7, r1 = R + 26 + k * 7, gw = svgAdd(g, 'g', { class: 'wsf', 'data-task': a.t.id });
+    runs.forEach((u, n) => { const s0 = u.a0 - 0.006, s1 = u.a1 + 0.006, big = s1 - s0 > Math.PI ? 1 : 0;
+      svgAdd(gw, 'path', { d: `M${f(pt(s0, r0))}A${r0} ${r0} 0 ${big} 1 ${f(pt(s1, r0))}L${f(pt(s1, r1))}A${r1} ${r1} 0 ${big} 0 ${f(pt(s0, r1))}Z`, stroke: col });
+      if (!n) { const mid = (s0 + s1) / 2, lp = pt(mid, r0 - 12); svgAdd(gw, 'text', { x: lp[0], y: lp[1], fill: col, 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, `${a.t.id} ${a.t.title}`); } });
+  });
+  const x0 = cx + R + 220, rows = Math.max(6, Math.floor((2 * R + 200) / 30));
+  if (lone.length) svgAdd(g, 'text', { x: x0, y: 14, class: 'lab' }, `没有连接的模块（${lone.length}）`);
+  lone.forEach((m, k) => { const gx = x0 + Math.floor(k / rows) * 200, gy = 26 + (k % rows) * 30, gl = svgAdd(g, 'g', { class: 'lone' });
+    svgAdd(gl, 'rect', { x: gx, y: gy, width: 188, height: 24, rx: 5, fill: '#17131c', stroke: `hsl(${m.hue} 40% 40%)` });
+    svgAdd(gl, 'text', { x: gx + 8, y: gy + 16, class: 'lab' }, altName(m, 24)); m.alt = { x: gx, y: gy, w: 188, h: 24 };
+    gl.onclick = (ev) => { ev.stopPropagation(); altPick(m); }; });
+  window.ALT_BOX = { x0: 0, y0: -50, x1: lone.length ? x0 + Math.ceil(lone.length / rows) * 200 : cx + R + 260, y1: cy + R + 200 };
+}
+// ----2026-12-19 11:05 依赖矩阵和弦图画在大屏画布上，不用独立窗口 PBE-41 PBE-43e
 function drawBoard0() {
-  $('edges').replaceChildren(); $('mods').replaceChildren(); edgeEls.length = 0;
+  $('edges').replaceChildren(); $('mods').replaceChildren(); $('mods').removeAttribute('class'); edgeEls.length = 0;
   if (mode === 'git') { $('ranges').replaceChildren(); drawGit(); return; }
   if (mode === 'manual') { drawManual(); renderRanges(); return; }
   MODS = CODE_MODS; EDGES = CODE_EDGES; byId = Object.fromEntries(MODS.map(m => [m.id, m]));
+  if (altOn()) { $('ranges').replaceChildren(); drawAlt(); return; }   // PBE-43：矩阵 / 弦图不画范围
   // PBE-40：线宽按引用数（对数刻度，0.8–18 px）；没有引用数的线保持原宽
   const nOf = (e) => e.n || parseInt(e.label) || 0, nMax = Math.max(1, ...EDGES.map(nOf));
   // PBE-41：少的先画、多的后画；按名次分强 / 中 / 弱三层；线用来源模块的颜色、画成锥形
@@ -553,10 +639,11 @@ function focusMod(m) {
   MODS.forEach(x => x.el && x.el.classList.remove('lit'));
   edgeEls.forEach(({ e, p }) => { const on = !!m && (e.a === m.id || e.b === m.id); p.parentNode && p.parentNode.classList.toggle('lit', on);
     if (on) [e.a, e.b].forEach(id => { const o = byId[id]; if (o && o.el) o.el.classList.add('lit'); }); });
+  if (altOn()) focusAlt(m ? m.id : null);                             // PBE-43：矩阵 / 弦图里只亮它的弦或行列
 }
 function showPanel(m, pin) {
   MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); });
-  if (pin) { m.pinned = true; m.el.classList.add('sel'); focusMod(m); }
+  if (pin) { m.pinned = true; if (m.el) m.el.classList.add('sel'); focusMod(m); }
   const p = $('panel'); p.replaceChildren();
   const h = document.createElement('h3'); h.textContent = m.name; p.appendChild(h);
   const areas = areasFor(m);
@@ -705,8 +792,9 @@ function fitView() {
     vx = (r.width-gutter-b.width*vs)/2 - b.x*vs;
     vy = 128 - b.y*vs; applyView(); return;
   }
-  const x0 = Math.min(...xs.map(m => m.x)), y0 = Math.min(...xs.map(m => m.y)) - (mode === 'manual' ? 110 : 30);
-  const x1 = Math.max(...xs.map(m => m.x + (m.w || W))), y1 = Math.max(...xs.map(m => m.y + (m.h || H)));
+  let x0 = Math.min(...xs.map(m => m.x)), y0 = Math.min(...xs.map(m => m.y)) - (mode === 'manual' ? 110 : 30);
+  let x1 = Math.max(...xs.map(m => m.x + (m.w || W))), y1 = Math.max(...xs.map(m => m.y + (m.h || H)));
+  if (altOn() && window.ALT_BOX) ({ x0, y0, x1, y1 } = window.ALT_BOX);   // PBE-43
   const top = 112, bottom = 54;
   vs = Math.max(.05, Math.min(1, (r.width - 40) / (x1 - x0), (r.height - top - bottom) / (y1 - y0)));
   vx = 20 - x0 * vs + Math.max(0, (r.width - 40 - (x1 - x0) * vs) / 2); vy = top - y0 * vs; applyView();
@@ -809,7 +897,7 @@ window.addEventListener('mouseup', (e) => { if (adrag) return dragAvatarEnd(e); 
 // ---------- 任务栏 ----------
 const nm = (k) => (M[k] ? M[k].name : (k || '—'));
 function renderTasks() {
-  const box = $('tasks');
+  const box = $('tasks'); if (!box) return;
   TASKS.filter(t => !t.unlisted).forEach(t => {
     if (!t.el) { t.el = div('task'); t.el.onclick = e => { if (e.detail < 2) t.el.classList.toggle('open'); };
       t.el.ondblclick = () => toggleMyTask(t); }
@@ -893,7 +981,7 @@ function freeGoal(m, t) {
   }
   if (m.state === 'orbit') {
     const mod = viewMod(m); if (!mod) { m.state = 'wander'; return [m.ax, m.ay, 40]; }
-    const mw = mod.w || W, mh = mod.h || H, [cx, cy] = w2c(mod.x + mw / 2, mod.y + mh / 2), a = t * 0.22 + m.ph;
+    const B = boxOf(mod), mw = B.w || W, mh = B.h || H, [cx, cy] = w2c(B.x + mw / 2, B.y + mh / 2), a = t * 0.22 + m.ph;
     return [cx + Math.cos(a) * (mw / 2 * vs + 26), cy + Math.sin(a) * (mh / 2 * vs + 24), 120];
   }
   if (inBoxState(m)) {
@@ -917,7 +1005,8 @@ function freeGoal(m, t) {
 }
 function edgeSpot(r) {
   const band = 90, top = r.top + 64, bot = r.bottom - 40, L = r.left + 14, R = r.right - 14;
-  const boxes = MODS.filter(x => x.kind !== 'entry' && x.x != null).map(x => { const [a, b] = w2c(x.x, x.y), [c, d] = w2c(x.x + (x.w || W), x.y + (x.h || H)); return [a - 24, b - 24, c + 24, d + 24]; });
+  const boxes = MODS.filter(x => x.kind !== 'entry' && x.x != null).map(boxOf).map(x => { const [a, b] = w2c(x.x, x.y), [c, d] = w2c(x.x + (x.w || W), x.y + (x.h || H)); return [a - 24, b - 24, c + 24, d + 24]; });
+  if (altOn() && window.ALT_BOX) { const A = window.ALT_BOX, [a, b] = w2c(A.x0, A.y0), [c, d] = w2c(A.x1, A.y1); boxes.push([a, b, c, d]); }
   const rest = document.querySelector('.rest, #rest, .lounge'); if (rest) { const q = rest.getBoundingClientRect(); boxes.push([q.left - 10, q.top - 10, q.right + 10, q.bottom + 10]); }
   const free = (x, y) => !boxes.some(([a, b, c, d]) => x > a && x < c && y > b && y < d);
   let best = null;
@@ -1130,99 +1219,38 @@ $('btnWake').onclick = () => {
   const m = Object.values(M).find(x => x.state === 'rest'); if (!m) return say('休息区没有人');
   comeOnline(m); say(`${m.name}：上线，开始游荡`);
 };
-// PBE-41：顶栏「显示全部连线」「依赖矩阵」（只在实时代码模块模式、有引用数时出现）
-const allBtn = document.createElement('button'), mxBtn = document.createElement('button');
-allBtn.id = 'btnAllEdges'; allBtn.textContent = '显示全部连线'; mxBtn.id = 'btnMatrix'; mxBtn.textContent = '依赖矩阵';
-const lineBtn = document.createElement('button'), chordBtn = document.createElement('button');
-lineBtn.id = 'btnLines'; lineBtn.textContent = '线：静态引用'; chordBtn.id = 'btnChord'; chordBtn.textContent = '环形弦图';
-lineBtn.onclick = () => { useLines(lineMode === 'static' ? 'runtime' : 'static'); lineBtn.textContent = lineMode === 'runtime' ? '线：运行时' : '线：静态引用';
-  say(lineMode === 'runtime' ? '运行时：线宽 = 调用次数，越亮 = 最近越活跃' : '静态引用：线宽 = 代码里的引用数'); drawBoard(); edgeBtns(); };
-chordBtn.onclick = () => openChord();
-allBtn.onclick = () => { const on = document.body.classList.toggle('alledges'); allBtn.textContent = on ? '只突出主要连线' : '显示全部连线'; };
-mxBtn.onclick = () => openMatrix();
-function edgeBtns() { const on = mode === 'code' && CODE_EDGES.some(e => e.n); allBtn.style.display = mxBtn.style.display = chordBtn.style.display = on ? '' : 'none';
-  lineBtn.style.display = mode === 'code' && PROBE_EDGES.length ? '' : 'none'; }
-// ----2026-12-19 10:50 新增环形弦图布局 PBE-43s
-function openChord() {
-  document.getElementById('chord')?.remove(); document.getElementById('mx')?.remove();
-  const E = CODE_EDGES.filter(e => e.n && byId[e.a] && byId[e.b]), tot = {};
-  E.forEach(e => { tot[e.a] = (tot[e.a] || 0) + e.n; tot[e.b] = (tot[e.b] || 0) + e.n; });
-  const all = CODE_MODS.filter(m => m.kind !== 'entry').sort((a, b) => String(a.root).localeCompare(String(b.root)));
-  const ring = all.filter(m => tot[m.id]), lone = all.filter(m => !tot[m.id]);   // 没有连接的不上圆环，码在旁边
-  const box = document.createElement('div'); box.id = 'chord';
-  const h = document.createElement('h4'); h.textContent = `环形弦图 · ${lineMode === 'runtime' ? '运行时调用' : '静态引用'}：弧长 = 连接总量，弦宽 = 两个模块之间的量`;
-  const x = document.createElement('button'); x.className = 'x'; x.textContent = '关闭'; x.onclick = () => box.remove(); h.appendChild(x); box.appendChild(h);
-  const vw = innerWidth - 60, vh = innerHeight - 150, cols = lone.length ? Math.ceil(lone.length / Math.max(1, Math.floor((vh - 40) / 30))) : 0;
-  const side = cols * 190, Rr = Math.max(120, Math.min((vw - side) / 2 - 150, vh / 2 - 120)), cx = Rr + 150, cy = vh / 2;
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); svg.setAttribute('width', vw); svg.setAttribute('height', vh);
-  const add = (tag, at, txt, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; (parent || svg).appendChild(e); return e; };
-  const pad = ring.length > 1 ? 0.012 : 0, sum = ring.reduce((s, m) => s + tot[m.id], 0) || 1, span = 2 * Math.PI - pad * ring.length;
-  const arc = {}; let a0 = -Math.PI / 2;
-  ring.forEach(m => { const w = span * tot[m.id] / sum; arc[m.id] = { a0, a1: a0 + w, cur: a0 }; a0 += w + pad; });
-  const pt = (a, r) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r], f = (p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1);
-  // 每个模块的弧上按圆环顺序分给各条弦，弦宽两端相同（= 两个模块之间的总量），颜色 = 来源模块
-  const pos = new Map(ring.map((m, i) => [m.id, i])), seg = {};
-  ring.forEach(m => { const mine = E.filter(e => e.a === m.id || e.b === m.id).sort((p, q) => {
-      const o = (e) => ((pos.get(e.a === m.id ? e.b : e.a) - pos.get(m.id)) + ring.length) % ring.length; return o(q) - o(p); });
-    mine.forEach(e => { const A = arc[m.id], w = (A.a1 - A.a0) * e.n / tot[m.id]; (seg[m.id] = seg[m.id] || new Map()).set(e, [A.cur, A.cur + w]); A.cur += w; }); });
-  const gR = add('g', { class: 'ribbons' }), gA = add('g', { class: 'arcs' });
-  E.forEach(e => {
-    const [s0, s1] = seg[e.a].get(e), [t0, t1] = seg[e.b].get(e), s = byId[e.src || e.a];
-    const d = `M${f(pt(s0, Rr))}A${Rr} ${Rr} 0 ${s1 - s0 > Math.PI ? 1 : 0} 1 ${f(pt(s1, Rr))}Q${cx} ${cy} ${f(pt(t0, Rr))}A${Rr} ${Rr} 0 ${t1 - t0 > Math.PI ? 1 : 0} 1 ${f(pt(t1, Rr))}Q${cx} ${cy} ${f(pt(s0, Rr))}Z`;
-    const p = add('path', { d, class: 'rb', fill: `hsl(${s ? s.hue : 200} 62% 62%)`, 'data-a': e.a, 'data-b': e.b }, null, gR);
-    add('title', {}, `${byId[e.a].name} → ${byId[e.b].name}：${e.ab || 0}\n${byId[e.b].name} → ${byId[e.a].name}：${e.ba || 0}${e.runtime ? '\n' + e.label : ''}`, p);
-  });
-  const pick = (m) => { box.remove(); if (m && m.el) showPanel(m, true); };
-  const nm = (m) => { const t = String(m.name || m.id); return t.length > 22 ? '…' + t.slice(-21) : t; };
-  ring.forEach(m => {
-    const { a0: s, a1: t } = arc[m.id], r1 = Rr + 4, r2 = Rr + 18, big = t - s > Math.PI ? 1 : 0;
-    const g = add('g', { class: 'ar', 'data-id': m.id }, null, gA);
-    add('path', { d: `M${f(pt(s, r1))}A${r1} ${r1} 0 ${big} 1 ${f(pt(t, r1))}L${f(pt(t, r2))}A${r2} ${r2} 0 ${big} 0 ${f(pt(s, r2))}Z`, fill: `hsl(${m.hue} 62% 58%)` }, null, g);
-    const mid = (s + t) / 2, lp = pt(mid, r2 + 8), deg = mid * 180 / Math.PI, flip = Math.cos(mid) < 0;
-    add('text', { x: lp[0], y: lp[1], 'text-anchor': flip ? 'end' : 'start', 'dominant-baseline': 'middle', transform: `rotate(${flip ? deg + 180 : deg} ${lp[0]} ${lp[1]})` }, nm(m), g);
-    add('title', {}, `${m.name}：${tot[m.id]}`, g);
-    g.onmouseenter = () => { svg.classList.add('hov'); gR.querySelectorAll('path').forEach(p => p.classList.toggle('on', p.dataset.a === m.id || p.dataset.b === m.id)); };
-    g.onmouseleave = () => svg.classList.remove('hov');
-    g.onclick = () => pick(m);
-  });
-  if (lone.length) {                                                // PBE-36 同样：没连线的整齐码在旁边
-    const rows = Math.max(1, Math.floor((vh - 40) / 30)), x0 = cx + Rr + 170;
-    add('text', { x: x0, y: 14, class: 'lh' }, `没有连接的模块（${lone.length}）`);
-    lone.forEach((m, k) => { const gx = x0 + Math.floor(k / rows) * 190, gy = 26 + (k % rows) * 30, g = add('g', { class: 'lone' });
-      add('rect', { x: gx, y: gy, width: 180, height: 24, rx: 5, fill: '#17131c', stroke: `hsl(${m.hue} 40% 40%)` }, null, g);
-      add('text', { x: gx + 8, y: gy + 16 }, nm(m), g); g.onclick = () => pick(m); });
-  }
-  box.appendChild(svg); document.body.appendChild(box);
+// ----2026-12-19 11:05 顶栏按钮按关系分组 PBE-45s
+// 模式按钮后面跟着只属于当前模式的控件：git 树 →「转到最新」；代码模块 →「视图」分段 +「显示全部连线」（只在连线图）+「线」分段（有运行时数据）
+const mkBtn = (id, t) => { const b = document.createElement('button'); b.id = id; b.textContent = t; return b; };
+const mkSeg = (label, btns) => { const g = document.createElement('span'); g.className = 'seg'; const l = document.createElement('i'); l.textContent = label; g.append(l, ...btns); return g; };
+const latestBtn = mkBtn('btnLatest', '转到最新'); latestBtn.style.display = 'none'; latestBtn.onclick = gotoLatest;
+const graphBtn = mkBtn('btnGraph', '连线图'), mxBtn = mkBtn('btnMatrix', '依赖矩阵'), chordBtn = mkBtn('btnChord', '环形弦图');
+const allBtn = mkBtn('btnAllEdges', '显示全部连线'), staticBtn = mkBtn('btnLineStatic', '静态引用'), lineBtn = mkBtn('btnLines', '运行时');
+const viewSeg = mkSeg('视图', [graphBtn, mxBtn, chordBtn]), lineSeg = mkSeg('线', [staticBtn, lineBtn]);
+const modeGrp = document.createElement('span'); modeGrp.className = 'modegrp';
+const modeBtn = $('btnMode'); modeBtn.replaceWith(modeGrp); modeGrp.append(modeBtn, latestBtn, viewSeg, allBtn, lineSeg);
+function setView(v) { codeView = v; $('panel').classList.remove('on'); focusId = null; drawBoard(); fitView(); edgeBtns();
+  Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; }); }
+graphBtn.onclick = () => setView('graph'); mxBtn.onclick = () => setView(codeView === 'matrix' ? 'graph' : 'matrix'); chordBtn.onclick = () => setView(codeView === 'chord' ? 'graph' : 'chord');
+const setLines = (m) => { useLines(m); say(lineMode === 'runtime' ? '运行时：线宽 = 调用次数，越亮 = 最近越活跃' : '静态引用：线宽 = 代码里的引用数'); drawBoard(); edgeBtns(); };
+staticBtn.onclick = () => setLines('static'); lineBtn.onclick = () => setLines('runtime');
+allBtn.onclick = () => { const on = document.body.classList.toggle('alledges'); allBtn.classList.toggle('on', on); };
+function edgeBtns() {
+  const code = mode === 'code', has = code && STATIC_EDGES.concat(PROBE_EDGES).some(e => e.n);
+  latestBtn.style.display = mode === 'git' ? '' : 'none';
+  viewSeg.style.display = has ? '' : 'none'; allBtn.style.display = has && codeView === 'graph' ? '' : 'none';
+  lineSeg.style.display = code && PROBE_EDGES.length ? '' : 'none';
+  [[graphBtn, 'graph'], [mxBtn, 'matrix'], [chordBtn, 'chord']].forEach(([b, v]) => b.classList.toggle('on', codeView === v));
+  staticBtn.classList.toggle('on', lineMode === 'static'); lineBtn.classList.toggle('on', lineMode === 'runtime');
 }
-// ----2026-12-19 10:50 新增环形弦图布局 PBE-43e
-function openMatrix() {
-  document.getElementById('mx')?.remove();
-  const ms = CODE_MODS.filter(m => m.kind !== 'entry').sort((a, b) => String(a.root).localeCompare(String(b.root))), ix = new Map(ms.map((m, i) => [m.id, i]));
-  const cell = {}; let max = 1;
-  CODE_EDGES.filter(e => e.n).forEach(e => { [[e.a, e.b, e.ab], [e.b, e.a, e.ba]].forEach(([s, t, n]) => { if (n) { cell[s + '\n' + t] = n; max = Math.max(max, n); } }); });
-  const box = document.createElement('div'); box.id = 'mx';
-  const h = document.createElement('h4'); h.textContent = '依赖矩阵：行引用列，颜色越深引用越多'; const x = document.createElement('button'); x.className = 'x'; x.textContent = '关闭'; x.onclick = () => box.remove(); h.appendChild(x); box.appendChild(h);
-  const S = 16, lab = 200, n = ms.length, NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('width', lab + n * S + 8); svg.setAttribute('height', lab + n * S + 8);
-  const add = (tag, at, txt) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
-  const nm = (m) => { const t = String(m.name || m.id); return t.length > 26 ? '…' + t.slice(-25) : t; };
-  ms.forEach((m, i) => { add('text', { x: lab - 6, y: lab + i * S + 12, 'text-anchor': 'end' }, nm(m)); add('text', { x: 0, y: 0, transform: `translate(${lab + i * S + 11} ${lab - 6}) rotate(-60)` }, nm(m)); });
-  ms.forEach((a, i) => ms.forEach((b, j) => {
-    const v = cell[a.id + '\n' + b.id], r = add('rect', { x: lab + j * S, y: lab + i * S, width: S - 1, height: S - 1, rx: 2, class: v ? 'c' : '',
-      fill: v ? `hsl(${a.hue} 65% ${70 - 45 * Math.log1p(v) / Math.log1p(max)}%)` : (i === j ? '#2a2630' : '#17131c') });
-    if (v) { add('title', {}, `${a.name} 引用 ${b.name}：${v} 处`); r.appendChild(svg.lastChild);
-      r.onclick = () => { box.remove(); const m = byId[a.id]; if (m && m.el) { showPanel(m, true); } }; }
-  }));
-  box.appendChild(svg); document.body.appendChild(box);
-}
-const latestBtn = document.createElement('button'); latestBtn.id = 'btnLatest'; latestBtn.textContent = '转到最新'; latestBtn.style.display = 'none';
-latestBtn.onclick = gotoLatest; $('btnMode').after(latestBtn); latestBtn.after(lineBtn); lineBtn.after(allBtn); allBtn.after(mxBtn); mxBtn.after(chordBtn); edgeBtns();
+edgeBtns();
+// ----2026-12-19 11:05 顶栏按钮按关系分组 PBE-45e
 $('btnMode').onclick = () => {
   mode = LIVE && !DOC_COLS.length && mode!=='manual' ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
   $('btnMode').textContent = { code: '代码模块模式', manual: LIVE?'手册文件模式':'手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
-  $('panel').classList.remove('on'); focusId = null; drawBoard(); renderTasks(); fitView();
-  latestBtn.style.display = mode === 'git' ? '' : 'none'; edgeBtns(); document.getElementById('mx')?.remove(); document.getElementById('chord')?.remove();
+  $('panel').classList.remove('on'); focusId = null; codeView = 'graph'; drawBoard(); renderTasks(); fitView();
+  edgeBtns();
   Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; });
   prevView = [vx, vy, vs];
   say({ code: '代码模块模式：手册不在这里显示，默认是所有范围的共同部分', manual: '手册条目模式：横排列出手册，点条目展开', git: 'git 树模式：点提交看 diff；这个模式不画范围' }[mode]);
