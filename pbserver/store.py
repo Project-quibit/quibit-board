@@ -16,7 +16,7 @@ import time
 from . import member, pools
 
 from pbcore import cbor, globs, privacy
-from pbcore import linemap
+from pbcore import linemap, refs as refidx, content
 from pbcore.objects import ZERO32, CheckedBundle, conflict_id, file_cell, file_items, log_hash, touched_cells
 
 # 目录库：只放跨团队必须共享的东西——设备、成员关系、团队与区域的索引（PB-47-1）
@@ -135,6 +135,10 @@ CREATE TABLE IF NOT EXISTS versions (
   region_id TEXT, no INTEGER, seq INTEGER, label TEXT, created_by TEXT, map_snapshot BLOB,
   PRIMARY KEY (region_id, no)
 );
+CREATE TABLE IF NOT EXISTS file_index (
+  region_id TEXT, path TEXT, heads TEXT, refs TEXT, xref TEXT, PRIMARY KEY (region_id, path)
+);
+CREATE TABLE IF NOT EXISTS index_state (region_id TEXT PRIMARY KEY, seq INTEGER);
 CREATE TABLE IF NOT EXISTS git_links (
   region_id TEXT, machine_id TEXT, commit_id TEXT, author_name TEXT, t INTEGER,
   mseq_from INTEGER, mseq_to INTEGER, files INTEGER, "add" INTEGER, del INTEGER
@@ -231,6 +235,10 @@ class Store:
         for c in ("descr", "range", "poster"):        # PB-65：任务说明、范围、发布者
             if c not in cols:
                 t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c} TEXT")
+        cols = {r[1] for r in t.execute("PRAGMA table_info(git_links)")}
+        for c in ("repo", "parents", "subject"):      # PBS-33：往期历史
+            if c not in cols:
+                t.execute(f"ALTER TABLE git_links ADD COLUMN {c} TEXT")
         self._teams[org] = t
         return t
 
@@ -578,10 +586,12 @@ class Store:
                                    "ORDER BY created_at DESC LIMIT 50", (region,))]
         paths = [r["path"] for r in t.execute("SELECT path FROM cells WHERE region_id=? AND kind='file' ORDER BY path LIMIT 10000", (region,))]
         commits = [dict(id=r["commit_id"], machine=r["machine_id"], author=r["author_name"], t=r["t"], files=r["files"],
+                        repo=r["repo"] or "", parents=json.loads(r["parents"] or "[]"), subject=r["subject"] or "",
                         **{"add": r["add"], "del": r["del"]})
-                   for r in t.execute('SELECT commit_id, machine_id, author_name, t, files, "add", del FROM git_links '
-                                      "WHERE region_id=? ORDER BY t DESC LIMIT 50", (region,))]
+                   for r in t.execute('SELECT commit_id, machine_id, author_name, t, files, "add", del, repo, parents, subject FROM git_links '
+                                      "WHERE region_id=? ORDER BY t DESC LIMIT 300", (region,))]
         reg = t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone()
+        view = self._index_view(t, region, paths, reg["head_seq"] if reg else 0)   # PBS-32
         gift = self.db.execute("SELECT account,amount,at FROM journal WHERE org=? AND kind='contribute' ORDER BY rowid DESC LIMIT 1",(org,)).fetchone()
         # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80s
         smoke = {}
@@ -590,7 +600,7 @@ class Store:
                            for raw in (latest,previous) if raw]
         # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80e
         return {"smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
-                "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits}
+                "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits, **view}
 
     def enroll_web(self, pubkey: bytes, account: str, name: str) -> str:
         if len(pubkey) != 32:
@@ -806,6 +816,7 @@ class Store:
              cb.meta.get("t_client", 0) if isinstance(cb.meta.get("t_client"), int) else 0,
              cb.meta_bytes, steps_b, cb.patch, cb.sig, notes_b))
         db.execute("UPDATE regions SET head_seq=?, head_hash=? WHERE id=?", (seq, h, region))
+        self._index_patch(db, region, cb.patch, seq)   # PBS-32
         db.execute(
             "INSERT INTO machine_chain(region_id, machine_id, last_mseq, last_hash, frozen) VALUES (?,?,?,?,0) "
             "ON CONFLICT(region_id, machine_id) DO UPDATE SET last_mseq=excluded.last_mseq, last_hash=excluded.last_hash",
@@ -1370,10 +1381,90 @@ class Store:
                 "areas": self.areas_list(rid)})
         return out
 
+    # ---------------------------------------------------------------- 文件索引（PBS-32）
+    def _index_patch(self, db, region: str, patch, seq: int) -> None:
+        st = db.execute("SELECT seq FROM index_state WHERE region_id=?", (region,)).fetchone()
+        if st is None and seq > 1:
+            return                          # 还没补建过：留给 _index_backfill，按序号从头建
+        if patch:
+            try:
+                files = content.decode(bytes(patch))
+            except Exception:
+                files = {}
+            for path, pair in files.items():
+                new = pair[1] if isinstance(pair, (list, tuple)) and len(pair) > 1 else None
+                if new is None:
+                    db.execute("DELETE FROM file_index WHERE region_id=? AND path=?", (region, path))
+                    continue
+                ix = refidx.index_file(path, bytes(new))
+                if ix is None:
+                    continue
+                db.execute("INSERT OR REPLACE INTO file_index VALUES (?,?,?,?,?)", (region, path, json.dumps(ix["heads"], ensure_ascii=False),
+                           json.dumps(ix["refs"], ensure_ascii=False), json.dumps(ix["xref"])))
+        db.execute("INSERT OR REPLACE INTO index_state VALUES (?,?)", (region, seq))
+
+    def _index_backfill(self, t, region: str) -> None:
+        st = t.execute("SELECT seq FROM index_state WHERE region_id=?", (region,)).fetchone()
+        head = (t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone() or [0])[0]
+        if st is not None or not head:
+            return
+        t.execute("INSERT OR REPLACE INTO index_state VALUES (?,?)", (region, 0))
+        for r in t.execute("SELECT seq, patch FROM bundles_hot WHERE region_id=? ORDER BY seq", (region,)).fetchall():
+            self._index_patch(t, region, r["patch"], r["seq"])
+        t.commit()
+
+    _ref_cache: dict = {}
+
+    def _index_view(self, t, region: str, paths: list, head: int) -> dict:
+        key = (region, head, len(paths))
+        hit = Store._ref_cache.get(region)
+        if hit and hit[0] == key:
+            return hit[1]
+        self._index_backfill(t, region)
+        heads, xref, raw = {}, {}, {}
+        for r in t.execute("SELECT path, heads, refs, xref FROM file_index WHERE region_id=?", (region,)):
+            if r["heads"] and r["heads"] != "[]":
+                heads[r["path"]] = json.loads(r["heads"])
+            if r["xref"] and r["xref"] != "[]":
+                xref[r["path"]] = json.loads(r["xref"])
+            if r["refs"] and r["refs"] != "[]":
+                raw[r["path"]] = json.loads(r["refs"])
+        view = {"refs": refidx.resolve_all(paths, raw), "heads": heads, "xref": xref}
+        Store._ref_cache[region] = (key, view)
+        return view
+
+    def git_history(self, region: str, machine: str, m: dict) -> int:
+        """PBS-33：往期提交按（区域、仓库、提交号）去重写入。"""
+        t = self._t(region)
+        repo = str(m.get("repo") or "")[:40]
+        n = 0
+        for c in (m.get("commits") or [])[:100]:
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("commit", ""))[:64]
+            if not cid or t.execute("SELECT 1 FROM git_links WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=?",
+                                    (region, cid, repo)).fetchone():
+                continue
+            parents = [str(x)[:64] for x in (c.get("parents") or [])[:4]]
+            t.execute('INSERT INTO git_links(region_id, machine_id, commit_id, author_name, t, mseq_from, mseq_to, files, "add", del, repo, parents, subject) '
+                      "VALUES (?,?,?,?,?,0,0,?,?,?,?,?,?)",
+                      (region, machine, cid, privacy.scrub_text(str(c.get("author", "")), 100), int(c.get("time", 0) or 0),
+                       int(c.get("files", 0) or 0), int(c.get("add", 0) or 0), int(c.get("del", 0) or 0), repo,
+                       json.dumps(parents), privacy.scrub_text(str(c.get("subject", "")), 120)))
+            n += 1
+        t.commit()
+        return n
+
     def git_link(self, region: str, machine: str, link: dict) -> None:
         # ----2026-12-18 11:18 提交时间从 time 字段读取（t 是消息类型键） PBV-14s
-        self._t(region).execute("INSERT INTO git_links VALUES (?,?,?,?,?,?,?,?,?,?)", (
-            region, machine, str(link.get("commit", ""))[:64], str(link.get("author", ""))[:100],
+        t = self._t(region)
+        repo, cid = str(link.get("repo") or "")[:40], str(link.get("commit", ""))[:64]
+        if t.execute("SELECT 1 FROM git_links WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=?", (region, cid, repo)).fetchone():
+            return                                  # PBS-33：历史里已经有了
+        t.execute('INSERT INTO git_links(region_id, machine_id, commit_id, author_name, t, mseq_from, mseq_to, files, "add", del, repo, parents, subject) '
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            region, machine, cid, str(link.get("author", ""))[:100],
             int(link.get("time", 0)), int(link.get("mseq_from", 0)), int(link.get("mseq_to", 0)),
-            int(link.get("files", 0)), int(link.get("add", 0)), int(link.get("del", 0))))
+            int(link.get("files", 0)), int(link.get("add", 0)), int(link.get("del", 0)), repo,
+            json.dumps([str(x)[:64] for x in (link.get("parents") or [])[:4]]), privacy.scrub_text(str(link.get("subject", "")), 120)))
         # ----2026-12-18 11:18 提交时间从 time 字段读取（t 是消息类型键） PBV-14e

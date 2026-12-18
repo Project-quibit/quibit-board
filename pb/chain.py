@@ -222,7 +222,7 @@ class Chain:
             rng = f"{lo}..{hi}" if hi >= lo else "-"
             self.git.notes_add(c, f"pb {self.region} {self.machine} mseq {rng}")
             info = self.git.commit_info(c)
-            info["author"] = privacy.scrub_text(info["author"], 100)
+            info["author"] = privacy.scrub_text(info["author"], 100); info["subject"] = privacy.scrub_text(info.get("subject", ""), 120)
             info.update(mseq_from=lo if hi >= lo else 0, mseq_to=hi if hi >= lo else 0)
             links.append(info)
             lo = hi + 1

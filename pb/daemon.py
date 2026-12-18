@@ -302,6 +302,7 @@ class Daemon:
             asyncio.create_task(self.acquire_server(list(want.values()), 5.0))
         if not self.state["area"].get("synced"):
             asyncio.create_task(self.push_area())
+        asyncio.create_task(self.send_history())   # PBD-30
         links, self.state["pending_links"] = self.state["pending_links"], []
         for ln in links:
             await self.send({"t": "git.link", "region": self.region, **ln})
@@ -725,6 +726,26 @@ class Daemon:
             patches[path] = [old_b,new_b]
         return stepcap.pack_patch(patches)
 
+    async def send_history(self):
+        """PBD-30：每个仓库第一次看到某个 HEAD 时上报往期历史，发完记下，不重发。"""
+        sent = self.state.setdefault("history_sent", {})
+        repos = list(self.git.children.items()) if self.git.children else [("", self.git)]
+        for name, g in repos:
+            head = await self.in_git(g.head)
+            if not head or sent.get(name) == head:
+                continue
+            hist = await self.in_git(g.history, 300)
+            ok = True
+            for i in range(0, len(hist), 100):
+                part = [dict(c, author=privacy.scrub_text(c["author"], 100), subject=privacy.scrub_text(c["subject"], 120))
+                        for c in hist[i:i + 100]]
+                if not await self.send({"t": "git.history", "region": self.region, "repo": name, "commits": part}):
+                    ok = False
+                    break
+            if ok:
+                sent[name] = head
+                self.save_state()
+
     async def link_head(self):
         if self.git.children:
             heads=self.state.setdefault("repo_heads",{})
@@ -733,7 +754,8 @@ class Daemon:
                 if current and heads.get(name)!=current:
                     for cid in await self.in_git(child.new_commits,heads.get(name),current):
                         info=await self.in_git(child.commit_info,cid)
-                        info.update(author=privacy.scrub_text(info["author"],100),mseq_from=0,mseq_to=0)
+                        info.update(author=privacy.scrub_text(info["author"],100),mseq_from=0,mseq_to=0,repo=name,
+                                    subject=privacy.scrub_text(info.get("subject",""),120))
                         if not await self.send({"t":"git.link","region":self.region,**info}):
                             self.state["pending_links"].append(info)
                     heads[name]=current

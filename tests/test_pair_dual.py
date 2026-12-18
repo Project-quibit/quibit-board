@@ -113,6 +113,11 @@ def test_dual_repo_project(tmp_path):
             seeded = {f["path"]: f["op"] for row in rows for s_ in row["steps"] for f in O.cbor.loads(bytes(s_)).get("files", [])
                       if "首次导入" in O.cbor.loads(bytes(s_)).get("intent", "")}
             assert seeded == {"code/a.txt": "A", "docs/src/m.py": "A", "code/logo.png": "A"}, seeded
+            # PBD-30：两个仓库的往期历史都上报了，带父提交和说明
+            st = Store(srv.db, proto.server_config(TEST_CFG))
+            snap = st.board_snapshot(region, set()); st.close()
+            repos = {c["repo"] for c in snap["commits"] if c.get("subject")}
+            assert {"code", "docs"} <= repos, snap["commits"]
             plan = Sync(str(proj), "site").plan()
             assert plan["counts"]["overwrite"] == 0 and plan["counts"]["add"] == 0, plan
             assert {"code/a.txt", "docs/src/m.py", "code/src/m.py", "docs/a.txt"} <= set(plan["_all"]["same"]), plan["_all"]

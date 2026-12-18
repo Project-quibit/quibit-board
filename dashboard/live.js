@@ -126,7 +126,7 @@
   });
   if (!groups.size) { groups.set('root', { id: 'root', name: '根目录（还没有改动）', kind: 'code', root: '', prefixes: [''], files: [], work: [], smoke: { state: 'none', runs: [] } }); owners = [['', 'root']]; }
   (s.members || []).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push(['x' + m.id, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
-  window.PB_MODULES = { mods: [...groups.values()], edges: [] };
+  window.PB_MODULES = { mods: [...groups.values()], edges: edgesOf(s), docs: docsOf(s) };
     for(const [module,runs] of Object.entries(s.smoke||{})){
       const g=groups.get(module==='.'?modOf('x'):modOf(module+'/x'));
       if(!g||!runs.length)continue;
@@ -134,19 +134,65 @@
         runs:runs.map(x=>({...x,who:module,when:new Date(x.time*1000).toLocaleString(),cmd:''}))};
     }
   }
+  // ----2026-12-19 02:20 实时大屏没有连线、手册只到文件 PBE-29s
+  // PBE-29：文件之间的引用（快照 refs，PBS-32）汇总成模块之间的连线，一屏最多 60 条
+  function edgesOf(s) {
+    const P = s.paths || [], cnt = new Map();
+    (s.refs || []).forEach(([i, j]) => {
+      const pa = P[i], pb = P[j]; if (pa == null || pb == null || !inScope(pa) || !inScope(pb)) return;
+      const a = modOf(pa), b = modOf(pb); if (a === b || !groups.has(a) || !groups.has(b)) return;
+      const k = a < b ? a + '\n' + b : b + '\n' + a; cnt.set(k, (cnt.get(k) || 0) + 1);
+    });
+    return [...cnt].sort((x, y) => y[1] - x[1]).slice(0, 60).map(([k, n]) => { const [a, b] = k.split('\n');
+      const doc = groups.get(a).kind === 'doc' || groups.get(b).kind === 'doc';
+      return { a, b, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
+  }
+  // PBE-30：一份手册文件一列，列里是条目；没有标题的手册文件并成「其他文档」
+  function docsOf(s) {
+    const heads = s.heads || {}, cols = [];
+    Object.entries(heads).filter(([p]) => inScope(p) && (isDoc(p) || /(^|\/)(readme|goal|bug hotspot|handoff)[^/]*\.md$/i.test(p)))
+      .sort((x, y) => y[1].length - x[1].length).slice(0, 40)
+      .forEach(([p, hs]) => cols.push({ id: 'doc-' + encodeURIComponent(p), name: p.split('/').slice(-2).join('/').replace(/\.md$/i, ''), path: p,
+        items: hs.map(([eid, title]) => ({ eid, title, body: p })) }));
+    const rest = (s.paths || []).filter(p => inScope(p) && isDoc(p) && !heads[p]);
+    if (rest.length && cols.length < 41) cols.push({ id: 'doc-other', name: '其他文档', path: '', items: rest.slice(0, 200).map((p, i) => ({ eid: String(i + 1), title: p.split('/').pop(), body: p })) });
+    // 手册之间：条目编号前缀属于哪一列（这一列多数条目用这个前缀），xref 引用到它就连线
+    const owner = {};
+    cols.forEach(c => { const n = {}; c.items.forEach(e => { const m = /^([A-Z][A-Z0-9]*)-/.exec(e.eid); if (m) n[m[1]] = (n[m[1]] || 0) + 1; });
+      const best = Object.entries(n).sort((x, y) => y[1] - x[1])[0]; if (best && best[1] >= 2 && !owner[best[0]]) owner[best[0]] = c.id; });
+    const cnt = new Map();
+    cols.forEach(c => ((s.xref || {})[c.path] || []).forEach(pre => { const o = owner[pre]; if (!o || o === c.id) return;
+      const k = [c.id, o].sort().join('\n'); cnt.set(k, (cnt.get(k) || 0) + 1); }));
+    const edges = [...cnt].map(([k]) => { const [a, b] = k.split('\n'); return { a, b, label: '条目引用', kind: 'doc' }; });
+    return { cols, edges };
+  }
+  // ----2026-12-19 02:20 实时大屏没有连线、手册只到文件 PBE-29e
   regroup(snap0);
   const machines=t=>(t.members||[]).map(x=>typeof x==='string'?x:x.machine).filter(Boolean);
   // ----2026-12-19 00:01 重新生成快照中的模块和冒烟状态 BH-80e
   window.PB_MANUALS = {};
 
-  // ---------- git 树：只有挂接过的提交 ----------
+  // ---------- git 树：往期历史 + 挂接的提交（PBE-31） ----------
+  // ----2026-12-19 02:20 git 树只有接入后的提交，而且按时间连成一条线 PBE-31s
   function repoOf(s) {
-    const cs = [...new Map((s.commits || []).map(c=>[c.id,c])).values()].reverse();
-    const commits = cs.map((c, i) => ({ h: c.id, parent: i ? cs[i - 1].id : null, msg: `${c.files} 个文件 +${c.add} −${c.del}`,
-      author: 'x' + c.machine, when: new Date(c.t * 1000).toLocaleString(), files: {} }));
-    if (!commits.length) commits.push({ h: '0000000', parent: null, msg: '还没有挂接的提交', author: '', when: '', files: {} });
-    return { branches: { main: commits[commits.length - 1].h }, commits };
+    const cs = [...new Map((s.commits || []).map(c => [(c.repo || '') + ':' + c.id, c])).values()].sort((a, b) => a.t - b.t);
+    const key = (c, h) => h + (c.repo ? '@' + c.repo : ''), have = new Set(cs.map(c => key(c, c.id)));
+    const anyParents = cs.some(c => (c.parents || []).length);
+    const commits = cs.map((c, i) => {
+      const ps = (c.parents || []).filter(p => have.has(key(c, p)));
+      let parent = ps.length ? key(c, ps[0]) : null;
+      if (!anyParents && i) parent = key(cs[i - 1], cs[i - 1].id);            // 旧数据没有父提交：按时间连
+      return { h: key(c, c.id), parent, merge: ps[1] ? key(c, ps[1]) : null,
+        msg: (c.subject || `${c.files} 个文件`) + ` · +${c.add} −${c.del}`,
+        author: c.author || 'x' + c.machine, when: new Date(c.t * 1000).toLocaleString(), files: {} };
+    });
+    if (!commits.length) return { branches: { main: '0000000' }, commits: [{ h: '0000000', parent: null, msg: '还没有挂接的提交', author: '', when: '', files: {} }] };
+    const repos = [...new Set(cs.map(c => c.repo || ''))].sort((a, b) => cs.filter(c => (c.repo || '') === b).length - cs.filter(c => (c.repo || '') === a).length);
+    const branches = {};
+    repos.forEach((r, i) => { const last = [...cs].reverse().find(c => (c.repo || '') === r); branches[i ? r || 'other' : 'main'] = key(last, last.id); });
+    return { branches, commits };
   }
+  // ----2026-12-19 02:20 git 树只有接入后的提交，而且按时间连成一条线 PBE-31e
   window.PB_REPO = repoOf(snap0);
   window.PB_LIVE = { org: ORG, team: TEAM };
 
@@ -283,10 +329,10 @@
   let graphKey='',gitKey='';
   function apply(s) {
     // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80s
-    const next=JSON.stringify([s.paths,s.smoke,s.tasks,s.members.map(m=>[m.id,m.files,m.leases,m.area,m.intent])]);
+    const next=JSON.stringify([scopes,s.paths,(s.refs||[]).length,Object.keys(s.heads||{}).length,s.smoke,s.tasks,s.members.map(m=>[m.id,m.files,m.leases,m.area,m.intent])]);
     const git=JSON.stringify([s.commits,s.tasks,s.members.map(m=>[m.id,m.online,want(m,s).state])]);
     const graphChanged=graphKey!==next,gitChanged=gitKey!==git;
-    if(graphChanged){regroup(s);H.updateLiveModules(window.PB_MODULES.mods);}
+    if(graphChanged){regroup(s);H.updateLiveModules(window.PB_MODULES.mods, window.PB_MODULES.edges, window.PB_MODULES.docs);}
     if(gitChanged)window.PB_REPO=repoOf(s);
     // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80e
     let badge = document.getElementById('poolNotice');
@@ -323,19 +369,44 @@
       document.body.appendChild(bar); }
     bar.style.display = scopeStack.length ? 'flex' : 'none'; bar.replaceChildren(); if (!scopeStack.length) return;
     const back = document.createElement('button'); back.textContent = '← 上一级'; back.style.cssText = 'font:inherit;background:#b8ebfa;border:0;border-radius:6px;padding:2px 10px';
-    back.onclick = () => setScope(scopeStack.pop(), false);
+    back.onclick = () => { if (!zooming) goBack(scopeStack.pop()); };
     const all = document.createElement('button'); all.textContent = '整个项目'; all.style.cssText = back.style.cssText;
     all.onclick = () => { scopeStack = []; setScope([''], false); };
     const t = document.createElement('span'); t.textContent = '模块内：' + scopes.map(r => r.replace(/\/$/, '')).join(' + ');
     bar.append(back, all, t);
   }
+  // ----2026-12-19 02:20 双击时模块方框放大铺满大屏再画模块内部，返回时缩回 PBE-28s
+  const modEl = (id) => document.querySelector(`#mods g.mod[data-id="${CSS.escape(id)}"]`);
+  const stage = () => (document.getElementById('cv') || document.body).getBoundingClientRect();
+  let zooming = false;
+  function zoomFx(from, to, hue, mid) {
+    zooming = true;
+    const box = document.createElement('div');
+    const place = (r) => Object.assign(box.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    box.style.cssText = `position:fixed;z-index:70;pointer-events:none;border:2px solid hsl(${hue} 70% 68%);border-radius:14px;` +
+      `background:hsla(${hue},40%,20%,.55);transition:left .35s ease,top .35s ease,width .35s ease,height .35s ease,opacity .25s ease`;
+    place(from); document.body.appendChild(box); box.getBoundingClientRect();
+    place(to);
+    setTimeout(() => { mid(); zooming = false; box.style.opacity = '0'; setTimeout(() => box.remove(), 260); }, 360);
+  }
+  function goBack(to) {
+    const from = scopes;
+    setScope(to, false);
+    const g = [...groups.values()].find(x => x.prefixes.join('|') === from.join('|')), el = g && modEl(g.id);
+    if (el && H.mode !== 'git') zoomFx(stage(), el.getBoundingClientRect(), CODE_HUE(g.id), () => {});
+  }
+  const CODE_HUE = (id) => { const el = modEl(id); return el ? (el.style.getPropertyValue('--mh') || 205) : 205; };
   window.PBOpenModule = (id) => {
+    if (zooming) return;
     const g = groups.get(id); if (!g) return;
     const inside = collectPaths(lastSnap).map(clean).filter(p => g.prefixes.some(r => p.startsWith(r)) && modOf(p) === id);
     if (!inside.some(p => p.slice(g.root.length).includes('/'))) { H.say('这个模块里没有子目录了'); return; }
-    setScope(g.prefixes.length === 1 && id.endsWith('~') ? g.prefixes : g.prefixes, true);
+    const el = modEl(id);
+    if (!el) { setScope(g.prefixes, true); return; }
+    zoomFx(el.getBoundingClientRect(), stage(), CODE_HUE(id), () => setScope(g.prefixes, true));
   };
-  addEventListener('keydown', e => { if (e.key === 'Escape' && scopeStack.length) setScope(scopeStack.pop(), false); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && scopeStack.length && !zooming) goBack(scopeStack.pop()); });
+  // ----2026-12-19 02:20 双击时模块方框放大铺满大屏再画模块内部，返回时缩回 PBE-28e
   // ----2026-12-19 04:40 双击模块打开模块内大屏 PBE-27e
   let stopped = false, denied = 0;
   async function poll() {

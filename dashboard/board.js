@@ -354,7 +354,7 @@ function drawBoard() {
   });
   MODS.forEach(m => {
     const g = mk('g', { class: `mod ${m.kind}`, transform: `translate(${m.x} ${m.y})` }, $('mods'));
-    m.el = g; g.style.setProperty('--mh', m.hue);
+    m.el = g; g.dataset.id = m.id; g.style.setProperty('--mh', m.hue);
     mk('rect', { class: 'box', width: m.w, height: m.h, rx: 12 }, g);
     if (m.kind !== 'code') mk('path', { class: 'xcross', d: `M10 10L${m.w - 10} ${m.h - 10}M${m.w - 10} 10L10 ${m.h - 10}` }, g);   // 非代码：带交叉的框
     mk('path', { class: 'bar', d: `M14 1.2H${m.w - 14}` }, g);
@@ -476,7 +476,8 @@ function drawGit() {
   Object.entries(R.branches).forEach(([b, head], bi) => {
     if (b === 'main') return;
     const line = []; for (let h = head; h && !pos[h]; h = byH[h].parent) line.unshift(h);
-    line.forEach(h => { const pp = pos[byH[h].parent]; pos[h] = [pp[0] + 120, 90 - (bi - 1) * 60]; });
+    // PBE-31：双仓项目的第二条主干从左边起画，不一定挂在 main 上
+    let ox = -20; line.forEach(h => { const pp = pos[byH[h].parent], y = 90 - (bi - 1) * 60; pos[h] = pp ? [pp[0] + 120, y] : [ox += 110, y]; });
   });
   R.commits.forEach(c => { if (pos[c.h]) nodes.push({ id: 'c:' + c.h, kind: 'git', commit: c, x: pos[c.h][0] - 12, y: pos[c.h][1] - 12, w: 24, h: 24, parent: c.parent && 'c:' + c.parent, merge: c.merge && pos[c.merge] && 'c:' + c.merge }); });
   const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0];
@@ -988,7 +989,7 @@ if (!LIVE) {
 
 // ---------- 初始化 ----------
 // ----2026-12-19 00:01 后续快照也更新模块、手册和 Git 树 BH-80s
-function updateLiveModules(mods) {
+function updateLiveModules(mods, edges, docs) {
   CODE_MODS.length=0;
   for(const key of Object.keys(CODE_BY)) delete CODE_BY[key];
   mods.forEach((m,i)=>{
@@ -996,19 +997,21 @@ function updateLiveModules(mods) {
     prepareCodeModule(node,i);
     CODE_MODS.push(node); CODE_BY[m.id]=node;
   });
+  CODE_EDGES.length=0; (edges||[]).forEach(e=>{ if(CODE_BY[e.a]&&CODE_BY[e.b]) CODE_EDGES.push(e); });   // PBE-29
   autoLayout(CODE_MODS,CODE_EDGES);
   const old={...ENTRY};
-  DOC_COLS.length=0;
+  DOC_COLS.length=0; MAN_EDGES.length=0;
   for(const map of [ENTRY,CODE2DOC])for(const key of Object.keys(map))delete map[key];
-  for(const m of mods.filter(x=>x.kind==='doc')){
-    const col={id:'doc-'+m.id,name:m.name,kind:'col',hue:195,i:DOC_COLS.length};
-    CODE2DOC[m.id]=col.id;
-    col.items=m.files.map((title,i)=>{
-      const id=col.id+':'+title;
-      return ENTRY[id]={id,eid:String(i+1),col:col.id,title,body:m.root+title,open:old[id]?.open||false,kind:'entry'};
-    });
+  // PBE-30：一份手册一列、列里是条目；手册模块对应到它下面的第一份手册
+  ((docs&&docs.cols)||[]).forEach(c=>{
+    const col={id:c.id,name:c.name,kind:'col',hue:Math.round((195+DOC_COLS.length*137.508)%360),i:DOC_COLS.length};
+    col.items=c.items.map((e,i)=>{ const id=col.id+':'+e.eid+':'+i;
+      return ENTRY[id]={id,eid:e.eid,col:col.id,title:e.title,body:e.body,open:old[id]?.open||false,kind:'entry'}; });
     DOC_COLS.push(col);
-  }
+    const mod=mods.find(m=>m.kind==='doc'&&c.path&&(m.prefixes||[m.root]).some(r=>c.path.startsWith(r)));
+    if(mod&&!CODE2DOC[mod.id])CODE2DOC[mod.id]=col.id;
+  });
+  ((docs&&docs.edges)||[]).forEach(e=>MAN_EDGES.push(e));
 }
 // ----2026-12-19 00:01 后续快照也更新模块、手册和 Git 树 BH-80e
 if (LIVE) window.PBLiveHooks = { updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges, drawBoard, ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };

@@ -640,6 +640,13 @@ async def h_conflict(s: Session, m: dict):
         c for c in rows if s.machine in (c["machine_early"],c["assignee"])]})
 
 
+async def h_git_history(s: Session, m: dict):   # PBS-33
+    region = _region_ok(s, m)
+    n = await s.hub.db(s.hub.store.git_history, region, s.machine, m) if region else 0
+    if "id" in m:
+        s.send({"t": "res", "id": m["id"], "ok": bool(region), "n": n})
+
+
 async def h_git_link(s: Session, m: dict):
     region = _region_ok(s, m)
     if region:
@@ -726,7 +733,7 @@ HANDLERS = {
     "ping": h_ping, "subscribe": h_subscribe, "bundle.put": h_put, "pull": h_pull,
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
-    "conflict.list": h_conflict, "git.link": h_git_link, "area.set": h_area, "team.link_pub": h_link_pub,
+    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "team.link_pub": h_link_pub,
 }
 
 

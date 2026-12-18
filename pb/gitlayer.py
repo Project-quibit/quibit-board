@@ -456,8 +456,8 @@ class Git:
         return out.decode("utf-8").strip() if rc == 0 else None
 
     def commit_info(self, cid: str) -> dict:
-        meta = self.run("show", "-s", "--format=%an%x00%at", cid).decode("utf-8", "replace").strip()
-        name, _, t = meta.partition("\0")
+        meta = self.run("show", "-s", "--format=%an%x00%at%x00%P%x00%s", cid).decode("utf-8", "replace").strip()
+        name, t, parents, subject = (meta.split("\0") + ["", "", "", ""])[:4]
         ns = self.run("diff-tree", "-r", "-z", "--numstat", "--root", "--no-commit-id", cid)
         files = add = dele = 0
         for rec in ns.split(b"\0"):
@@ -468,8 +468,36 @@ class Git:
                     add += int(parts[0])
                     dele += int(parts[1])
         # ----2026-12-18 11:18 提交时间字段改名 time，避免展开进 git.link 消息时覆盖类型键 t PBV-14s
-        return {"commit": cid, "author": name, "time": int(t or 0), "files": files, "add": add, "del": dele}
+        return {"commit": cid, "author": name, "time": int(t or 0), "files": files, "add": add, "del": dele,
+                "parents": parents.split(), "subject": subject}
         # ----2026-12-18 11:18 提交时间字段改名 time，避免展开进 git.link 消息时覆盖类型键 t PBV-14e
+
+    def history(self, limit: int = 300) -> list:
+        """PBD-30：HEAD 往回最近 limit 个提交，带父提交、作者名、时间、说明首行和改动统计。"""
+        try:
+            out = self.run("log", "--topo-order", f"-n{int(limit)}", "--shortstat",
+                           "--format=%x1e%H%x00%P%x00%an%x00%at%x00%s", "HEAD")
+        except Exception:
+            return []
+        res = []
+        for rec in out.decode("utf-8", "replace").split("\x1e"):
+            rec = rec.strip("\n")
+            if not rec:
+                continue
+            head, _, stat = rec.partition("\n")
+            f = head.split("\0")
+            if len(f) < 5:
+                continue
+            files = add = dele = 0
+            m = re.search(r"(\d+) files? changed", stat)
+            files = int(m.group(1)) if m else 0
+            m = re.search(r"(\d+) insertions?", stat)
+            add = int(m.group(1)) if m else 0
+            m = re.search(r"(\d+) deletions?", stat)
+            dele = int(m.group(1)) if m else 0
+            res.append({"commit": f[0], "parents": f[1].split() if f[1] else [], "author": f[2], "time": int(f[3] or 0),
+                        "subject": f[4], "files": files, "add": add, "del": dele})
+        return res
 
     def new_commits(self, since, head: str, limit: int = 50) -> list:
         if since and since != head and self.rev(since) and self.is_ancestor(since, head):
