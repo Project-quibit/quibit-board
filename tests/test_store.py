@@ -286,3 +286,29 @@ def test_backup_fsck_delete_export_case_and_rename(tmp_path):
     assert st.account_delete("acc") == 1
     assert st.device(a.mid)["name"] == "已注销成员" and st.device(a.mid)["revoked_at"]
     assert st.bundle_count("r1") == 3          # 批保留
+
+
+def test_web_team_invite_enroll(tmp_path):   # WEB-45
+    import pytest
+    from pbcore import proto
+    from pbserver.store import Store, StoreError
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    t = st.team_create("a@x.com", "队伍一")
+    assert st.can_access("a@x.com", t["region"]) and not st.can_access("b@x.com", t["region"])
+    with pytest.raises(StoreError):
+        st.invite_create(t["org"], "b@x.com")
+    inv = st.invite_create(t["org"], "a@x.com")
+    assert len(inv["code"]) == 10 and not set(inv["code"]) & set("0O1I")
+    assert st.invite_redeem("b@x.com", "WRONGCODE1") is None
+    info = st.invite_redeem("b@x.com", inv["code"].lower())
+    assert info["members"] == 2 and st.can_access("b@x.com", t["region"])
+    assert [x["name"] for x in st.teams_of("b@x.com")] == ["队伍一"]
+    mid = st.enroll_web(bytes(range(32)), "b@x.com", "笔记本")
+    with pytest.raises(StoreError):
+        st.enroll_web(bytes(range(32)), "a@x.com", "抢")
+    assert st.device(mid)["account_id"] == "b@x.com"
+    for i in range(4):
+        st.team_create("a@x.com", f"t{i}")
+    with pytest.raises(StoreError):
+        st.team_create("a@x.com", "too many")
+    st.close()

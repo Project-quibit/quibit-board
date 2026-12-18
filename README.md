@@ -12,6 +12,21 @@
 离线体验可用浏览器直接打开 [dashboard/index.html](dashboard/index.html)。点击模式按钮切换代码模块、手册条目和 Git 树。
 示例来自 EasyVtuberStudio。成员、任务、测试结果和网页编辑均为本地模拟，未接入下方的协调服务，不向示例仓库提交改动。
 
+## 连接 quibit.work 公测
+
+1. 在 [quibit.work](https://quibit.work) 用邮箱登录，打开右上角账户面板，在「逑比德协作板」里点「＋」新建团队，或输入邀请码加入。
+2. 下载 [Releases](https://github.com/liketocood345/quibit-board/releases) 里的客户端压缩包，解压后安装依赖：
+
+       python -m pip install -r requirements.txt
+
+3. 在你的项目目录运行面板上给出的命令（区域 ID 以面板为准）：
+
+       python -m pb init --server wss://quibit.work/pbg --region <区域> --name my-laptop
+
+4. 把输出的公钥粘到面板「接入本机」里登记，然后照常使用 `python -m pb status`、`declare`、`commit` 等命令，或用 `python -m pb mcp` 接入 agent 工具。
+
+团队的实时大屏尚未接入，公测期间先用 Live Demo 体验大屏交互。
+
 ## 本地试用同步层
 
 需要 Python 3.10 和 Git。下列命令在本仓库根目录运行，建议使用独立的 Python 虚拟环境。

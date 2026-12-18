@@ -40,6 +40,8 @@ def run(args) -> int:
             with open(args.out, "w", encoding="utf-8") as f:
                 json.dump(st.team_export(args.org), f, ensure_ascii=False)
             print(args.out)
+        elif args.cmd == "web":                        # WEB-45：只供主页进程在本机调用，输出 JSON
+            return _web(st, args)
         elif args.cmd == "show":
             reg = st.region(args.region)
             if not reg:
@@ -52,6 +54,29 @@ def run(args) -> int:
         return 0
     finally:
         st.close()
+
+
+def _web(st, args) -> int:
+    from .store import StoreError
+    try:
+        if args.op == "team-create":
+            out = st.team_create(args.account, args.arg)
+        elif args.op == "invite":
+            out = st.invite_create(args.arg, args.account)
+        elif args.op == "join":
+            out = st.invite_redeem(args.account, args.arg)
+            if out is None:
+                out = {"error": "invalid"}
+        elif args.op == "teams":
+            out = {"teams": st.teams_of(args.account)}
+        elif args.op == "enroll":
+            out = {"machine": st.enroll_web(bytes.fromhex(args.arg), args.account, args.name)}
+        else:
+            out = {"error": "op"}
+    except (StoreError, ValueError) as e:
+        out = {"error": str(e)}
+    print(json.dumps(out, ensure_ascii=False))
+    return 0 if "error" not in out else 1
 
 
 def add_parser(sub):
@@ -80,6 +105,11 @@ def add_parser(sub):
     ex = s2.add_parser("export")
     ex.add_argument("org")
     ex.add_argument("out")
+    wb = s2.add_parser("web")
+    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll"])
+    wb.add_argument("--account", required=True)
+    wb.add_argument("--arg", default="")
+    wb.add_argument("--name", default="")
     w = s2.add_parser("show")
     w.add_argument("region")
     p.set_defaults(func=run)

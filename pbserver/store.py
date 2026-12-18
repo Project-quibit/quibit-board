@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS region_index (
 CREATE TABLE IF NOT EXISTS audit (
   t REAL, kind TEXT, region_id TEXT, machine_id TEXT, detail TEXT
 );
+CREATE TABLE IF NOT EXISTS team_meta (
+  org_id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invites (
+  code_hash TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
+  expires_at REAL NOT NULL, uses_left INTEGER NOT NULL
+);
 """
 
 # 团队库：每个团队一个 SQLite 文件，放在随机命名的目录里；团队之间不共享任何表（PB-47-1、PB-47-3）
@@ -143,6 +150,7 @@ def _open(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=5000")   # WEB-45：主页进程经管理命令并发写目录库
     db.execute("PRAGMA synchronous=FULL")  # PBG-10-3：落盘后才 ack
     return db
 
@@ -292,6 +300,80 @@ class Store:
 
     def member_add(self, org: str, account: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO org_members VALUES (?,?)", (org, account))
+
+    # ------------------------------------------------------------ 网站建队与邀请码（WEB-45，PB-19-2）
+
+    INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 去掉 0/O/1/I
+    TEAM_MAX, DEVICE_MAX = 5, 10
+
+    @staticmethod
+    def _code_hash(code: str) -> str:
+        import hashlib
+        return hashlib.sha256(code.strip().upper().encode()).hexdigest()
+
+    def team_create(self, account: str, name: str) -> dict:
+        name = (name or "").strip()
+        if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name):
+            raise StoreError("bad team name")
+        n = self.db.execute("SELECT COUNT(*) FROM team_meta WHERE owner=?", (account,)).fetchone()[0]
+        if n >= self.TEAM_MAX:
+            raise StoreError("team limit")
+        org = "t" + os.urandom(6).hex()
+        region = org + "-main"
+        self.region_create(region, org, "free")
+        self.db.execute("INSERT INTO team_meta VALUES (?,?,?,?)", (org, name, account, time.time()))
+        self.member_add(org, account)
+        self.audit("team.create", region=region, detail=account)
+        return {"org": org, "region": region, "name": name}
+
+    def is_member(self, org: str, account: str) -> bool:
+        return self.db.execute("SELECT 1 FROM org_members WHERE org_id=? AND account_id=?", (org, account)).fetchone() is not None
+
+    def invite_create(self, org: str, account: str, days: float = 7, uses: int = 10) -> dict:
+        if not self.is_member(org, account):
+            raise StoreError("not a member")
+        code = "".join(self.INVITE_ALPHABET[b % len(self.INVITE_ALPHABET)] for b in os.urandom(10))
+        exp = time.time() + days * 86400
+        self.db.execute("INSERT INTO invites VALUES (?,?,?,?,?)", (self._code_hash(code), org, account, exp, uses))
+        return {"code": code, "expires_at": exp, "uses": uses}
+
+    def invite_redeem(self, account: str, code: str) -> dict | None:
+        now = time.time()
+        self.db.execute("DELETE FROM invites WHERE expires_at<=? OR uses_left<=0", (now,))
+        row = self.db.execute("SELECT org_id FROM invites WHERE code_hash=?", (self._code_hash(code or ""),)).fetchone()
+        if not row:
+            return None
+        org = row["org_id"]
+        if not self.is_member(org, account):
+            self.db.execute("UPDATE invites SET uses_left=uses_left-1 WHERE code_hash=?", (self._code_hash(code),))
+            self.member_add(org, account)
+            self.audit("team.join", detail=account)
+        return self.team_info(org)
+
+    def team_info(self, org: str) -> dict:
+        m = self.db.execute("SELECT name FROM team_meta WHERE org_id=?", (org,)).fetchone()
+        n = self.db.execute("SELECT COUNT(*) FROM org_members WHERE org_id=?", (org,)).fetchone()[0]
+        regs = [r["id"] for r in self.db.execute("SELECT id FROM region_index WHERE org_id=? ORDER BY id", (org,))]
+        return {"org": org, "name": m["name"] if m else org, "members": n, "regions": regs}
+
+    def teams_of(self, account: str) -> list:
+        orgs = [r["org_id"] for r in self.db.execute("SELECT org_id FROM org_members WHERE account_id=? ORDER BY org_id", (account,))]
+        return [self.team_info(o) for o in orgs]
+
+    def enroll_web(self, pubkey: bytes, account: str, name: str) -> str:
+        if len(pubkey) != 32:
+            raise StoreError("bad pubkey")
+        name = (name or "").strip()
+        if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name):
+            raise StoreError("bad device name")
+        from pbcore.objects import machine_id_from_pub
+        row = self.device(machine_id_from_pub(pubkey))
+        if row and row["account_id"] != account:
+            raise StoreError("device belongs to another account")
+        n = self.db.execute("SELECT COUNT(*) FROM devices WHERE account_id=? AND revoked_at IS NULL", (account,)).fetchone()[0]
+        if not row and n >= self.DEVICE_MAX:
+            raise StoreError("device limit")
+        return self.enroll(pubkey, account, name)
 
     def device(self, machine: str):
         return self.db.execute("SELECT * FROM devices WHERE machine_id=?", (machine,)).fetchone()
