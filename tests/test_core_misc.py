@@ -99,3 +99,20 @@ def test_skill_mentions_every_mcp_tool():
         assert t["name"] in text, t["name"]
     for k in ("goal.md", "bug hotspot.md", "handoff.md", "TD-月,日,时,分,n,编号", "XX-n"):
         assert k in text
+
+
+def test_cli_covers_every_mcp_tool():
+    """PB-65：CLI 和 MCP 一一对应，MCP 的每个工具都有同一个守护进程操作的 CLI 命令。"""
+    from pb import mcp, cli
+    import argparse, contextlib, io
+    cmds = {"declare", "commit", "pull", "area", "smoke", "smoke_list", "task", "negotiate", "status"}
+    assert set(mcp.OPS.values()) <= cmds
+    for argv in (["smoke", "--list", "ui"], ["task", "list"], ["task", "range", "t1", "ui", "src/**"],
+                 ["negotiate", "yield", "ab"], ["commit", "x", "--revert", "ff"]):
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                cli.main(["--repo", "/nonexistent-pb", *argv])
+            except SystemExit as e:          # 解析失败会是 2；连不上守护进程是别的错误
+                assert e.code != 2, argv
+            except Exception:
+                pass

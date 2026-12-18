@@ -125,6 +125,13 @@ def r_log(res):
         print(f"窗口内待发 {res['pending_steps']} 步")
 
 
+def _plain(res):
+    """PB-65 新命令的默认输出：agent_message 原样给 agent，其余按 JSON 打印。"""
+    if res.get("agent_message"):
+        print(res["agent_message"])
+    print(json.dumps({k: v for k, v in res.items() if k != "agent_message"}, ensure_ascii=False, indent=1))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="pb", description="逑比德协作板客户端")
     ap.add_argument("--repo", default=".")
@@ -145,6 +152,24 @@ def main(argv=None) -> int:
     p.add_argument("files", nargs="*")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--ref", action="append", default=[])
+    p.add_argument("--revert", action="append", default=[], help="撤销哪一步（步 ID），可重复")
+    p = sub.add_parser("smoke", help="上报冒烟测试：pb smoke <脚本> pass|fail|run；查看：pb smoke --list <代码块>")
+    p.add_argument("script", nargs="?")
+    p.add_argument("result", nargs="?", choices=["pass", "fail", "run"])
+    p.add_argument("--module", default="")
+    p.add_argument("--cmd", default="")
+    p.add_argument("--ms", type=int, default=0)
+    p.add_argument("--list", metavar="代码块")
+    p = sub.add_parser("task", help="任务：publish / list / get / claim / confirm / release / range")
+    p.add_argument("action", choices=["publish", "list", "get", "claim", "confirm", "release", "range"])
+    p.add_argument("task", nargs="?", default="")
+    p.add_argument("range", nargs="*", help="range 动作的新范围；publish 时也可给")
+    p.add_argument("--title", default="")
+    p.add_argument("--desc", default="")
+    p = sub.add_parser("negotiate", help="冲突协商：pb negotiate <propose|yield|accept|merged> <冲突编号> [说明]")
+    p.add_argument("action", choices=["propose", "yield", "accept", "merged"])
+    p.add_argument("cid")
+    p.add_argument("note", nargs="?", default="")
     sub.add_parser("status")
     p = sub.add_parser("area", help="工作区：不带参数查看；带范围就是声明工作区变化（整组替换），例如 pb area 'src/**' lib/a.py")
     p.add_argument("globs", nargs="*")
@@ -174,8 +199,24 @@ def main(argv=None) -> int:
                          mode="shared" if a.shared else "exclusive")
             return _out(res, a.json, r_declare)
         if a.cmd == "commit":
-            res = c.call("commit", lane=a.lane, intent=a.intent, files=a.files, refs=a.ref, done=not a.keep)
+            res = c.call("commit", lane=a.lane, intent=a.intent, files=a.files, refs=a.ref, done=not a.keep,
+                         reverts=a.revert)
             return _out(res, a.json, r_commit)
+        if a.cmd == "smoke":
+            if a.list:
+                return _out(c.call("smoke_list", lane=a.lane, module=a.list), a.json, _plain)
+            if not (a.script and a.result):
+                print("用法：pb smoke <脚本> pass|fail|run  或  pb smoke --list <代码块>")
+                return 2
+            return _out(c.call("smoke", lane=a.lane, script=a.script, result=a.result, module=a.module,
+                               cmd=a.cmd, ms=a.ms), a.json, _plain)
+        if a.cmd == "task":
+            kw = dict(lane=a.lane, action=a.action, task=a.task, title=a.title, desc=a.desc)
+            if a.range:
+                kw["range"] = a.range
+            return _out(c.call("task", **kw), a.json, _plain)
+        if a.cmd == "negotiate":
+            return _out(c.call("negotiate", lane=a.lane, action=a.action, cid=a.cid, note=a.note), a.json, _plain)
         if a.cmd == "area":
             return _out(c.call("area", lane=a.lane, globs=a.globs or None), a.json, r_area)
         if a.cmd == "status":

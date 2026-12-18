@@ -192,6 +192,10 @@ class Store:
         t.executescript(SCHEMA)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
             t.execute("ALTER TABLE conflicts ADD COLUMN discussion TEXT")
+        cols = {r[1] for r in t.execute("PRAGMA table_info(board_tasks)")}
+        for c in ("descr", "range", "poster"):        # PB-65：任务说明、范围、发布者
+            if c not in cols:
+                t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c} TEXT")
         self._teams[org] = t
         return t
 
@@ -845,17 +849,36 @@ class Store:
             db.execute("INSERT OR REPLACE INTO smoke_cache VALUES (?,?,?,?)",
                        (region,module,json.dumps(row),prev[0] if prev else None))
             return {"ok":True,"module":module,"runs":[row]+([json.loads(prev[0])] if prev else [])}
+        if req["t"] == "task.update" and action == "list":     # PB-65：看全部任务
+            rows = db.execute("SELECT task, title, members, descr, range, poster FROM board_tasks WHERE region=? "
+                              "ORDER BY rowid DESC LIMIT 200", (region,)).fetchall()
+            return {"ok": True, "tasks": [dict(task=x[0], title=x[1], members=json.loads(x[2]), desc=x[3] or "",
+                                               range=json.loads(x[4] or "[]"), poster=x[5]) for x in rows]}
         if req["t"] == "task.update":
             task = field("task")
+            rng = req.get("range")
+            if rng is not None:
+                if not (isinstance(rng, list) and len(rng) <= 32 and all(isinstance(x, str) and 0 < len(x) <= 200 for x in rng)):
+                    return {"ok": False, "error": "invalid_range"}
+                rng = [privacy.scrub_text(x, 200).strip() for x in rng]
             if not task or task != req["task"] or "\n" in task:
                 return {"ok":False,"error":"invalid_task"}
             key = (region,task)
             r = db.execute("SELECT title, members FROM board_tasks WHERE region=? AND task=?",key).fetchone()
             if action == "publish" and not r and field("title"):
-                db.execute("INSERT INTO board_tasks VALUES (?,?,?,?)", (*key,field("title"),"[]"))
+                db.execute("INSERT INTO board_tasks (region, task, title, members, descr, range, poster) VALUES (?,?,?,?,?,?,?)",
+                           (*key, field("title"), "[]", field("desc", 500), json.dumps(rng or []), machine))
                 return {"ok":True,"task":task}
             if not r:
                 return {"ok":False,"error":"unknown_task"}
+            if action == "range":                              # PB-64、PB-65：只有发布者和任务成员能改范围
+                if rng is None:
+                    return {"ok": False, "error": "invalid_range"}
+                pr = db.execute("SELECT poster, members FROM board_tasks WHERE region=? AND task=?", key).fetchone()
+                if machine != pr[0] and machine not in {x["machine"] for x in json.loads(pr[1])}:
+                    return {"ok": False, "error": "not_participant"}
+                db.execute("UPDATE board_tasks SET range=? WHERE region=? AND task=?", (json.dumps(rng), *key))
+                return {"ok": True, "task": task, "range": rng}
             members = json.loads(r[1])
             me = next((x for x in members if x["machine"] == machine),None)
             msg = ""

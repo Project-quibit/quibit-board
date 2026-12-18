@@ -564,10 +564,13 @@ $('cv').addEventListener('touchmove', (e) => {
 let pan = null;
 $('cv').addEventListener('wheel', (e) => { e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), r = cvr(), px = e.clientX - r.left, py = e.clientY - r.top; vx = px - (px - vx) * k; vy = py - (py - vy) * k; vs *= k; applyView(); }, { passive: false });
 // PB-52-2：中键按住拖动视角；左键在空白处拖出矩形 = 画任务范围（框住的模块）
-let sel = null;
+let sel = null, rdrag = null;
 $('cv').addEventListener('mousedown', (e) => {
   if (e.button === 1) { e.preventDefault(); pan = [e.clientX - vx, e.clientY - vy]; return; }
   if (e.button !== 0 || e.target.closest('.mod')) return;
+  // PB-64：按住任务框拖动整个范围
+  const lab = e.target.closest('.range text'), tk = lab ? TASKS.find(x => x.id === lab.parentNode.dataset.task) : taskBoxAt(e.clientX, e.clientY);
+  if (tk) { const gg = [...$('ranges').children].find(g => g.dataset.task === tk.id); rdrag = { t: tk, gg, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 }; return; }
   sel = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
 });
 $('cv').addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
@@ -601,12 +604,32 @@ window.addEventListener('mousemove', (e) => {
     mdrag.m.el.setAttribute('transform', `translate(${mdrag.m.x} ${mdrag.m.y})`);
     layoutEdges(); renderRanges();
   } else if (pan) { vx = e.clientX - pan[0]; vy = e.clientY - pan[1]; applyView(); }
+  else if (rdrag) {
+    rdrag.dx = e.clientX - rdrag.x0; rdrag.dy = e.clientY - rdrag.y0;
+    if (rdrag.gg && mode === 'code') rdrag.gg.setAttribute('transform', `translate(${rdrag.dx / vs} ${rdrag.dy / vs})`);
+  }
   else if (sel) {
     sel.x1 = e.clientX; sel.y1 = e.clientY; const b = selRect();
     const el = $('fxSel'); el.setAttribute('display', ''); el.setAttribute('x', b.x); el.setAttribute('y', b.y); el.setAttribute('width', b.w); el.setAttribute('height', b.h);
   }
 });
-window.addEventListener('mouseup', (e) => { if (adrag) return dragAvatarEnd(e); if (sel) endSel(); if (mdrag) dragMoved = mdrag.moved; mdrag = null; pan = null; });
+function endRangeDrag() {
+  const { t, gg, x0, y0, dx, dy } = rdrag; rdrag = null;
+  if (Math.hypot(dx, dy) < 5) { if (gg) gg.removeAttribute('transform'); return focusTask(t); }
+  if (mode !== 'code') { renderRanges(); return say('任务范围在「代码模块」模式下拖动（手册和 git 模式只看）'); }
+  const bs = boxesC(t.range)[0];
+  const b = { x: bs.x0 + dx + 18 * vs, y: bs.y0 + dy + 30 * vs, w: bs.x1 - bs.x0 - 36 * vs, h: bs.y1 - bs.y0 - 48 * vs };   // 去掉 boxFor 的留边，只算框里面
+  const ids = [...new Set(selMods(b).map(m => m.id))];
+  if (!ids.length) { renderRanges(); return say('松手处框不住任何模块，范围还原'); }
+  const old = t.range.join(',');
+  t.range = ids; t.src = 'manual';
+  renderRanges(); renderTasks();
+  if (old === ids.join(',')) return;
+  const names = ids.map(i => byId[i] ? byId[i].name : i).join('、');
+  toast(`${t.id} 的范围改为：${names}`);
+  if (t.claimer && M[t.claimer] && t.claimer !== 'me') toAgent(M[t.claimer], `pb! range ${t.id} ${ids.join(',')}`);
+}
+window.addEventListener('mouseup', (e) => { if (adrag) return dragAvatarEnd(e); if (rdrag) return endRangeDrag(); if (sel) endSel(); if (mdrag) dragMoved = mdrag.moved; mdrag = null; pan = null; });
 
 // ---------- 任务栏 ----------
 function renderTasks() {

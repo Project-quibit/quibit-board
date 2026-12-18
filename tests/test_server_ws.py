@@ -172,6 +172,18 @@ def test_protocol_end_to_end(env):
         assert (await task(b,"release"))["owner"]==a.dev.mid
         await task(b,"claim")
         assert (await task(a,"release"))["owner"]==b.dev.mid
+        # PB-65：发布带说明和范围、列出、改范围（只有发布者和成员）
+        r2 = await a.c.request(dict(t="task.update",region="r1",task="t2",title="改范围",action="publish",
+                                    desc="说明",range=["ui","src/**"]))
+        assert r2["ok"]
+        ls = await b.c.request(dict(t="task.update",region="r1",action="list"))
+        t2 = next(x for x in ls["tasks"] if x["task"]=="t2")
+        assert t2["range"]==["ui","src/**"] and t2["desc"]=="说明" and t2["poster"]==a.dev.mid
+        bad = await b.c.request(dict(t="task.update",region="r1",task="t2",action="range",range=["api"]))
+        assert bad["error"]=="not_participant"
+        ok = await a.c.request(dict(t="task.update",region="r1",task="t2",action="range",range=["api"]))
+        assert ok["range"]==["api"]
+        assert not (await a.c.request(dict(t="task.update",region="r1",task="t2",action="range",range="api")))["ok"]
         for i,module in enumerate(["ui","api","ui","ui","api"]):
             res=await a.c.request(dict(t="smoke.report",region="r1",module=module,result="pass",ms=i,script="check.py"))
             assert res["ok"] and len(res["runs"])<=2

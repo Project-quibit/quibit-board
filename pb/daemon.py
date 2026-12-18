@@ -853,8 +853,14 @@ class Daemon:
     async def op_smoke(self, lane, script="", result="pass", cmd="", ms=0, module="", **_):
         return await self.collab_request("smoke.report",dict(module=module,script=script,result=result,ms=ms,cmd=cmd))
 
-    async def op_task(self, lane, action, task, title="", **_):
-        return await self.collab_request("task.update",dict(action=action,task=task,title=title))
+    async def op_task(self, lane, action, task="", title="", desc="", range=None, **_):
+        req = dict(action=action, task=task, title=title, desc=desc)
+        if range is not None:
+            req["range"] = list(range)
+        return await self.collab_request("task.update", req)
+
+    async def op_smoke_list(self, lane, module="", **_):     # PB-65：每个代码块最新两条冒烟记录
+        return await self.collab_request("smoke.list", dict(module=module))
 
     async def op_negotiate(self, lane, cid, action, note="", **_):
         return await self.collab_request("conflict.negotiate",dict(cid=cid,action=action,note=note))
@@ -1084,7 +1090,8 @@ class Daemon:
 
     OPS = {"area": op_area, "declare": op_declare, "commit": op_commit, "release": op_release, "status": op_status,
            "pull": op_pull, "log": op_log, "sync_wait": op_sync_wait, "ping": op_ping, "shutdown": op_shutdown,
-           "smoke": op_smoke, "task": op_task, "negotiate": op_negotiate}
+           "smoke": op_smoke, "task": op_task, "negotiate": op_negotiate,
+           "smoke_list": op_smoke_list}
 
     async def ipc_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:

@@ -43,9 +43,16 @@ TOOLS = [
          "result": {"type": "string", "enum": ["pass", "fail", "run"]},
          "cmd": {"type": "string", "description": "实际运行的命令（不要带密钥）"},
          "ms": {"type": "integer", "description": "耗时毫秒"}}, "required": ["script", "result"]}},
-    {"name":"task_update","description":"发布、查询、领取或加入、确认、退出任务。领取后立刻向操作员确认再执行。",
-     "inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["publish","get","claim","confirm","release"]},
-     "task":{"type":"string"},"title":{"type":"string"}},"required":["action","task"]}},
+    {"name": "smoke_list", "description": "查看某个代码块最近两次冒烟测试（PB-59）。",
+     "inputSchema": {"type": "object", "properties": {"module": {"type": "string"}}, "required": ["module"]}},
+    {"name":"task_update","description":"发布、列出、查询、领取或加入、确认、退出任务，或改任务范围。领取后立刻向操作员确认再执行。"
+                                      "list 不需要 task；range 只有发布者和任务成员能改。",
+     "inputSchema":{"type":"object","properties":{
+         "action":{"type":"string","enum":["publish","list","get","claim","confirm","release","range"]},
+         "task":{"type":"string"},"title":{"type":"string"},
+         "desc":{"type":"string","description":"任务说明（publish 用）"},
+         "range":{"type":"array","items":{"type":"string"},"description":"任务范围：模块名或路径 glob（publish、range 用）"}},
+         "required":["action"]}},
     {"name":"conflict_negotiate","description":"按冲突编号协商。propose 提议，yield 主动让出，accept 接受对方让出，merged 双方合并完成。",
      "inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["propose","yield","accept","merged"]},
      "cid":{"type":"string"},"note":{"type":"string"}},"required":["action","cid"]}},
@@ -56,7 +63,7 @@ TOOLS = [
 # 工具名只用字母、数字和下划线（PBA-8-4，2026-12-18 14:30 定）：OpenAI 的工具名不允许点号，Cursor 会过滤掉带点号的工具。
 # PB-4 里带点号的名字只作协议方法名；旧的点号名仍然接受，但不再出现在 tools/list 里。
 OPS = {"intent_declare": "declare", "step_commit": "commit", "sync_pull": "pull", "area_declare": "area",
-       "smoke_report": "smoke", "task_update":"task", "conflict_negotiate":"negotiate", "status": "status"}
+       "smoke_report": "smoke", "smoke_list": "smoke_list", "task_update":"task", "conflict_negotiate":"negotiate", "status": "status"}
 OPS.update({k.replace("_", ".", 1): v for k, v in OPS.items() if "_" in k})
 
 
