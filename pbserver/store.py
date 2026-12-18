@@ -401,7 +401,7 @@ class Store:
         n = self.db.execute("SELECT COUNT(*) FROM org_members WHERE org_id=?", (org,)).fetchone()[0]
         regs = [r["id"] for r in self.db.execute("SELECT id FROM region_index WHERE org_id=? ORDER BY id", (org,))]
         links = [dict(kind=r["kind"], name=r["name"], state=r["state"]) for r in
-                 self.db.execute("SELECT kind, name, state FROM team_links WHERE org_id=? ORDER BY rowid", (org,))]
+                 self.db.execute("SELECT kind, name, state FROM team_links WHERE org_id=? AND kind!='any' ORDER BY rowid", (org,))]
         return {"org": org, "name": m["name"] if m else org, "members": n, "regions": regs, "links": links}
 
     LINK_RE = {"repo": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}", "org": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"}
@@ -411,7 +411,9 @@ class Store:
         import hashlib, re as _re
         if not self.is_member(org, account):
             raise StoreError("not a member")
-        if kind not in self.LINK_RE or not _re.fullmatch(self.LINK_RE[kind], name or "") or name.endswith(".git"):
+        if kind == "any":   # WEB-50-1：一键关联，装完再看装在哪里
+            name = "*"
+        elif kind not in self.LINK_RE or not _re.fullmatch(self.LINK_RE[kind], name or "") or name.endswith(".git"):
             raise StoreError("bad link")
         n = self.db.execute("SELECT COUNT(*) FROM team_links WHERE org_id=?", (org,)).fetchone()[0]
         old = self.db.execute("SELECT state FROM team_links WHERE org_id=? AND kind=? AND lower(name)=lower(?)", (org, kind, name)).fetchone()
@@ -442,6 +444,23 @@ class Store:
         if not self.is_member(r["org_id"], account):
             raise StoreError("not a member")
         return {"org": r["org_id"], "kind": r["kind"], "name": r["name"]}
+
+    def link_bind_many(self, org: str, targets: list, installation_id: int, login: str, account: str) -> dict:
+        """WEB-50-1：一键关联核对后，把安装覆盖的组织或仓库逐条记为已关联，去掉占位的 any 行。"""
+        b = self.db.execute("SELECT org_id FROM team_link_install WHERE installation_id=?", (int(installation_id),)).fetchone()
+        if b and b["org_id"] != org:
+            raise StoreError("installation in use")
+        kind0, name0 = targets[0]
+        if not b:
+            self.db.execute("INSERT INTO team_link_install VALUES (?,?,?,?,?,?,?)",
+                            (int(installation_id), org, kind0, name0, login, account, time.time()))
+        for kind, name in targets:
+            self.db.execute("INSERT INTO team_links VALUES (?,?,?,?,?,?,?) ON CONFLICT(org_id, kind, name) DO UPDATE SET state='linked'",
+                            (org, kind, name, "linked", "used:" + os.urandom(8).hex(), account, time.time()))
+        self.db.execute("DELETE FROM team_links WHERE org_id=? AND kind='any'", (org,))
+        self.audit("team.link.bind", detail=f"{account} {len(targets)} targets inst={int(installation_id)}")
+        names = ", ".join(n for _, n in targets[:3]) + (f" 等 {len(targets)} 项" if len(targets) > 3 else "")
+        return {"org": org, "kind": kind0, "name": names, "state": "linked", "team": self.team_info(org)["name"]}
 
     def link_bind(self, org: str, kind: str, name: str, installation_id: int, login: str, account: str) -> dict:
         """核对通过后绑定；一个安装只能绑定一个团队（PBS-14-3）。state 用过即作废。"""

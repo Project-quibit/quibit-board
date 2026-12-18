@@ -42,7 +42,7 @@
 
 5. 照常使用 `python -m pb status`、`declare`、`commit`，或用 `python -m pb mcp` 接入 agent 工具（MCP 工具 `web_login`、`team_manage` 对应上面的登录和团队命令）。
 
-其他团队命令：`pb team invite <团队 ID>` 生成邀请码；`pb team leave <团队 ID>` 退出团队，24 小时内可用原邀请码回来一次；`pb team link <团队 ID> --repo owner/仓库` 或 `--org 组织` 发起关联 GitHub，目前记为「待 GitHub 验证」。
+其他团队命令：`pb team invite <团队 ID>` 生成邀请码；`pb team leave <团队 ID>` 退出团队，24 小时内可用原邀请码回来一次；`pb team link <团队 ID>` 给出 GitHub 安装链接，装在哪里就关联哪里（也可加 `--repo owner/仓库` 或 `--org 组织` 指定）。
 
 在官网账户面板点团队名即可打开团队的实时大屏（第一版只读）。
 

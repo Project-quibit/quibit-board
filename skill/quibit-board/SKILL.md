@@ -96,4 +96,4 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - 用 list 看全部任务；用 range 改任务范围（模块名或路径 glob），只有发布者和任务成员能改。不要替别人指派任务，指派是操作员在大屏上做的事。
 - CLI 与 MCP 一一对应：`pb smoke`、`pb smoke --list`、`pb task …`、`pb negotiate …`、`pb commit --revert`。
 - 官网账号与团队（PB-69）：`web_login`（对应 `pb login <邮箱>` / `pb whoami` / `pb logout`）登录 quibit.work，Cookie 30 天有效，成功后自动登记本机。`start` 返回的发信说明必须原样转告操作员，由操作员本人发信；不要替人发邮件，也不要索要邮箱密码。
-- `team_manage`（对应 `pb team list|create|join|invite|leave|link`）：建队、凭邀请码入队、生成邀请码、退出团队、把团队关联到 GitHub 仓库（`kind=repo`，`owner/仓库`）或组织（`kind=org`）。退出前先向操作员确认；关联目前只记为「待 GitHub 验证」，返回的安装链接交给操作员打开。
+- `team_manage`（对应 `pb team list|create|join|invite|leave|link`）：建队、凭邀请码入队、生成邀请码、退出团队、把团队关联到 GitHub（默认 `kind=any`：操作员在 GitHub 上装在哪里就关联哪里；也可指定 `kind=repo` 加 `owner/仓库` 或 `kind=org`）。退出前先向操作员确认；关联目前只记为「待 GitHub 验证」，返回的安装链接交给操作员打开。

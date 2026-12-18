@@ -73,10 +73,16 @@ def _web(st, args) -> int:
                 raise StoreError("bad installation")
             ln = st.link_by_state(args.arg, args.account)
             try:
-                info = ghapp.verify(int(args.name), ln["kind"], ln["name"])
+                if ln["kind"] == "any":   # WEB-50-1
+                    info = ghapp.discover(int(args.name))
+                else:
+                    info = ghapp.verify(int(args.name), ln["kind"], ln["name"])
             except ghapp.GhError as e:
                 raise StoreError(str(e)) from None
-            out = st.link_bind(ln["org"], ln["kind"], ln["name"], int(args.name), info["account"], args.account)
+            if ln["kind"] == "any":
+                out = st.link_bind_many(ln["org"], info["targets"], int(args.name), info["account"], args.account)
+            else:
+                out = st.link_bind(ln["org"], ln["kind"], ln["name"], int(args.name), info["account"], args.account)
         elif args.op == "leave":                      # WEB-48：--arg 团队 ID
             out = st.team_leave(args.arg, args.account)
         elif args.op == "link":                       # PBS-26：--arg 团队 ID，--name repo:owner/name 或 org:name

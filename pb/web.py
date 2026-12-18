@@ -205,5 +205,6 @@ def team(action: str, arg: str = "", kind: str = "", name: str = "") -> dict:
     if action == "leave":   # WEB-48
         return _res(*post("team.leave", arg=arg), keep=("rejoin_until",))
     if action == "link":
-        return _res(*post("team.link", org=arg, kind=kind, name=name), keep=("kind", "name", "state", "install_url"))
+        kind = kind or "any"
+        return _res(*post("team.link", org=arg, kind=kind, name=name or "*"), keep=("kind", "name", "state", "install_url"))
     return {"ok": False, "error": "bad_action"}

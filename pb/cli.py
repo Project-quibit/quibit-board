@@ -214,10 +214,8 @@ def main(argv=None) -> int:
         elif a.cmd == "whoami":
             res = web.whoami()
         else:
-            if a.action == "link" and not (a.repo or a.org):
-                print("用法：pb team link <团队ID> --repo owner/仓库  或  --org 组织")
-                return 2
-            res = web.team(a.action, a.arg, "repo" if a.repo else "org" if a.org else "", a.repo or a.org)
+            kind = "repo" if a.repo else "org" if a.org else ("any" if a.action == "link" else "")   # WEB-50-1：不填就装哪关联哪
+            res = web.team(a.action, a.arg, kind, a.repo or a.org or ("*" if kind == "any" else ""))
         _out(res, a.json, _plain)
         return 0 if res.get("ok") else 1
     if a.cmd == "mcp":

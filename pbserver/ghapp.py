@@ -81,3 +81,26 @@ def verify(installation_id: int, kind: str, name: str, call=_call, cfg=config) -
     else:
         raise GhError("bad kind")
     return {"account": login, "type": typ}
+
+
+def discover(installation_id: int, call=_call, cfg=config, limit: int = 20) -> dict:
+    """WEB-50-1：不填名字时读这次安装装在哪里。组织 → 关联组织；个人账号 → 关联选中的仓库（最多 limit 个）。"""
+    app_id, pem = cfg()
+    jwt = app_jwt(app_id, pem)
+    st, inst = call("GET", f"/app/installations/{int(installation_id)}", jwt)
+    if st != 200:
+        raise GhError("installation not found")
+    acct = inst.get("account") or {}
+    login, typ = acct.get("login") or "", acct.get("type") or ""
+    if typ == "Organization":
+        return {"account": login, "type": typ, "targets": [("org", login)]}
+    st, tok = call("POST", f"/app/installations/{int(installation_id)}/access_tokens", jwt, {"permissions": {"metadata": "read"}})
+    if st != 201 or not tok.get("token"):
+        raise GhError("installation not found")
+    st, r = call("GET", f"/installation/repositories?per_page={int(limit)}", tok["token"])
+    if st != 200:
+        raise GhError("unreachable")
+    repos = [x.get("full_name") for x in (r.get("repositories") or []) if x.get("full_name")][:limit]
+    if not repos:
+        raise GhError("no repositories")
+    return {"account": login, "type": typ, "targets": [("repo", n) for n in repos]}

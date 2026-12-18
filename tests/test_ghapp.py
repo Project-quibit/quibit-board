@@ -79,3 +79,26 @@ def test_link_state_and_bind(tmp_path):
     with pytest.raises(StoreError):
         st.link_by_state("", "c@x.com")
     st.close()
+
+
+def test_discover_and_bind_many(tmp_path):   # WEB-50-1
+    cfg = lambda: ("1", PEM)
+    def call_user(method, path, token, body=None):
+        if path.endswith("/access_tokens"):
+            return 201, {"token": "t"}
+        if path.startswith("/installation/repositories"):
+            return 200, {"repositories": [{"full_name": "alice/a"}, {"full_name": "alice/b"}]}
+        return 200, {"account": {"login": "alice", "type": "User"}}
+    d = ghapp.discover(9, call=call_user, cfg=cfg)
+    assert d["targets"] == [("repo", "alice/a"), ("repo", "alice/b")]
+    call_org, _ = fake("Org1", "Organization")
+    assert ghapp.discover(9, call=call_org, cfg=cfg)["targets"] == [("org", "Org1")]
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    t = st.team_create("a@x.com", "A")["org"]
+    s1 = st.team_link(t, "a@x.com", "any", "")["link_state"]
+    assert st.team_info(t)["links"] == []                            # 占位行不显示
+    ln = st.link_by_state(s1, "a@x.com"); assert ln["kind"] == "any"
+    r = st.link_bind_many(t, d["targets"], 9, "alice", "a@x.com")
+    assert [(x["name"], x["state"]) for x in st.team_info(t)["links"]] == [("alice/a", "linked"), ("alice/b", "linked")]
+    assert r["name"] == "alice/a, alice/b"
+    st.close()

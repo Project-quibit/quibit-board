@@ -65,10 +65,10 @@ TOOLS = [
          "email": {"type": "string", "description": "start 用：操作员的邮箱"},
          "device_name": {"type": "string"}}, "required": ["action"]}},
     {"name": "team_manage", "description": "官网团队：list 列出；create 建队（arg=团队名）；join 用邀请码入队（arg=邀请码）；"
-                                         "invite 生成邀请码（arg=团队 ID）；leave 退出团队（arg=团队 ID，先向操作员确认；24 小时内可凭原邀请码回来一次）；link 把团队关联到 GitHub 仓库或组织（arg=团队 ID，kind=repo|org，name）。需要先 web_login。",
+                                         "invite 生成邀请码（arg=团队 ID）；leave 退出团队（arg=团队 ID，先向操作员确认；24 小时内可凭原邀请码回来一次）；link 把团队关联到 GitHub（arg=团队 ID；kind 省略或 any 时装在哪里就关联哪里，也可 kind=repo|org 加 name），返回的安装链接交给操作员打开。需要先 web_login。",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["list", "create", "join", "invite", "leave", "link"]},
-         "arg": {"type": "string"}, "kind": {"type": "string", "enum": ["repo", "org"]},
+         "arg": {"type": "string"}, "kind": {"type": "string", "enum": ["repo", "org", "any"], "description": "link 用；any（默认）= 装在哪里就关联哪里"},
          "name": {"type": "string", "description": "owner/仓库 或 组织名"}}, "required": ["action"]}},
 ]
 
