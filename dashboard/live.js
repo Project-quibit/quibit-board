@@ -12,10 +12,95 @@
   const csrf = (document.querySelector('meta[name=csrf]') || {}).content || '';
   const REST_AFTER = 1800;   // 30 分钟没行动进休息区（PB-33-4 由页面计算）
 
-  // ---------- 模块：按路径第一级目录分组 ----------
-  const top = (p) => { p = String(p || '').replace(/^\/+/, ''); const i = p.search(/[\/*?\[]/); return i > 0 && p[i] === '/' ? p.slice(0, i) : ''; };
-  const modId = (seg) => seg ? 'd-' + encodeURIComponent(seg) : 'root';
-  const modOf = (p) => modId(top(p));
+  // ---------- 模块：按目录树在 40 块的预算里往下拆，再合并同类（PBE-24、PBE-26） ----------
+  // ----2026-12-19 04:40 按目录大小拆出 186 块，太多；改成预算内拆分并合并同类目录 PBE-26s
+  const DOC_RE = /^(docs?|设计手册|design|manual|手册)$/i, BUDGET = 40, MIN_MOD = 5, SPLIT_CODE = 15, SPLIT_DOC = 6;
+  const clean = (p) => { p = String(p || '').replace(/^\/+/, ''); const w = p.search(/[*?\[]/); if (w >= 0) p = p.slice(0, p.lastIndexOf('/', w) + 1); return p; };
+  const top = (p) => { p = clean(p); const i = p.indexOf('/'); return i > 0 ? p.slice(0, i) : ''; };
+  const isDoc = (prefix) => prefix.split('/').some(seg => DOC_RE.test(seg));
+  let scopes = [''], scopeStack = [];                 // 当前大屏看的范围（模块内大屏 = 这个模块的几个根目录）
+  let owners = [];                                    // [根目录, 模块 id]，长的在前；文件归根目录最长的那个模块
+  const inScope = (p) => scopes.some(r => p.startsWith(r));
+  const rootOf = (p) => { p = clean(p); const o = owners.find(([r]) => p.startsWith(r)); return o ? o[0] : null; };
+  const modOf = (p) => { p = clean(p); const o = owners.find(([r]) => p.startsWith(r)); return o ? o[1] : 'outside'; };
+  const modId = (prefix) => prefix ? 'd-' + encodeURIComponent(prefix.replace(/\/$/, '')) : 'root';
+  // 同类目录：去掉版本号、数字和常见后缀后名字相同（tnp-2.61.0.11 / tnp-2.62.0.3，game-source / gui-source 不算）
+  const stem = (name) => name.toLowerCase().replace(/[-_. ]?v?\d+([._-]\d+)*[a-z]?$/, '').replace(/[-_.](source|src|lib|libs|old|new|bak|copy|test|tests)$/, '').replace(/s$/, '') || '#';   // 纯数字、纯版本号的目录名都算同类
+  function tree(paths) {
+    const mkNode = (prefix) => ({ prefix, files: 0, n: 0, kids: new Map() });
+    const roots = new Map(scopes.map(r => [r, mkNode(r)]));
+    paths.forEach(p => {
+      const sc = scopes.filter(r => p.startsWith(r)).sort((a, b) => b.length - a.length)[0]; if (sc == null) return;
+      let node = roots.get(sc); node.n++;
+      const segs = p.slice(sc.length).split('/');
+      segs.slice(0, -1).forEach(seg => { const k = node.prefix + seg + '/'; if (!node.kids.has(k)) node.kids.set(k, mkNode(k)); node = node.kids.get(k); node.n++; });
+      node.files++;
+    });
+    return [...roots.values()];
+  }
+  const collapse = (node) => { while (!node.files && node.kids.size === 1) node = [...node.kids.values()][0]; return node; };   // 单子目录直接穿过
+  // 两块并成「其他」
+  const mergeUnits = (a, b) => ({ nodes: [...a.nodes, ...b.nodes], n: a.n + b.n, parent: a.parent, other: (a.other || 1) + (b.other || 1) });
+  // 块数超过 room：留下最大的 room-1 块，其余并成一块「其他」
+  const squeeze = (units, room) => { if (units.length <= room) return units; units = [...units].sort((a, b) => b.n - a.n);
+    const keep = units.slice(0, Math.max(1, room - 1)); return [...keep, units.slice(keep.length).reduce(mergeUnits)]; };
+  // 拆开一个目录：够大的子目录各成一块，同类的合成一块，太小的留在本层；块数超过 room 时把最小的几块并成「其他」
+  function children(node, room, minMod) {
+    const big = [], small = [];
+    [...node.kids.values()].map(collapse).forEach(k => (k.n < minMod ? small : big).push(k));
+    const leftover = node.files + small.reduce((a, k) => a + k.n, 0);
+    const byStem = new Map();
+    big.forEach(k => { const key = stem(k.prefix.slice(node.prefix.length, -1)); if (!byStem.has(key)) byStem.set(key, []); byStem.get(key).push(k); });
+    let units = [...byStem.values()].map(nodes => ({ nodes, n: nodes.reduce((a, k) => a + k.n, 0), parent: node.prefix }));
+    const fit = leftover ? room - 1 : room;
+    if (units.length > 2 * fit && fit < 8) return [];   // 一半以上要并进「其他」：拆了反而看不清，整块保留
+    units = squeeze(units, fit);
+    if (leftover) units.push({ nodes: [node], n: leftover, self: true, parent: node.prefix });
+    return units;
+  }
+  function partition(paths) {
+    let units = [];
+    let total = 1;
+    tree(paths).forEach(r => { r = collapse(r); units.push(...(r.kids.size ? children(r, BUDGET, 1) : [{ nodes: [r], n: r.n, self: true, parent: r.prefix }])); });   // 第一级总是拆开
+    if (units.length === 1 && units[0].nodes.length > 1)   // 整屏只剩一块同类：拆回各个目录
+      units = squeeze(units[0].nodes.map(k => ({ nodes: [k], n: k.n, parent: units[0].parent })), BUDGET);
+    units = squeeze(units, BUDGET);
+    const weight = (u) => u.n * (isDoc(u.nodes[0].prefix) ? 20 : 1);   // 手册优先拆开，一章一块
+    total = units.reduce((a, u) => a + weight(u), 0) || 1;
+    for (;;) {                                        // 贪心：每次拆最大的那块，按它占全项目的比例分给它块数，直到用满 40 块
+      const free = BUDGET - units.length;
+      if (free < 1) break;
+      const cand = units.filter(u => u.nodes.length === 1 && !u.self && u.nodes[0].kids.size && u.n > (isDoc(u.nodes[0].prefix) ? SPLIT_DOC : SPLIT_CODE))
+        .sort((a, b) => weight(b) - weight(a));
+      let done = false;
+      for (const u of cand) {
+        const room = Math.min(free + 1, Math.max(2, Math.round(BUDGET * weight(u) / total)));
+        const ch = children(u.nodes[0], room, MIN_MOD);
+        if (ch.length < 2) { u.self = u.self || false; u.fixed = true; continue; }
+        units.splice(units.indexOf(u), 1, ...ch); done = true; break;
+      }
+      if (!done) break;
+    }
+    // 收尾：零散几个文件的块并进同一层最小的块（第一级不并）
+    const tiny = (u) => !u.keep && u.n < MIN_MOD && (paths.length >= 200 || !scopes.includes(u.parent));   // 小项目的第一级不并
+    for (let k = units.findIndex(tiny); k >= 0; k = units.findIndex(tiny)) {
+      const a = units[k], sib = units.filter(u => u !== a && u.parent === a.parent).sort((x, y) => x.n - y.n)[0];
+      if (!sib) { if (scopes.includes(a.parent)) { a.keep = true; continue; } a.parent = scopes.find(r => a.parent.startsWith(r)) ?? ''; continue; }
+      units = units.filter(u => u !== a && u !== sib); units.push(mergeUnits(a, sib));
+    }
+    return units;
+  }
+  const relName = (prefix) => { const sc = scopes.filter(r => prefix.startsWith(r)).sort((a, b) => b.length - a.length)[0] || ''; return prefix.slice(sc.length).replace(/\/$/, ''); };
+  const common = (ps) => ps.reduce((a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(0, a.lastIndexOf('/', i - 1) + 1); });
+  function unitInfo(u) {
+    const prefixes = u.nodes.map(k => k.prefix), first = relName(prefixes[0]);
+    const short = (x) => { const parts = x.split('/'); return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : x; };
+    let name = u.self ? (first ? short(first) + '（本层）' : (scopes[0] ? short(relName(scopes[0])) || '本层' : '根目录')) : short(first);
+    if (u.other) name = (relName(u.parent) ? short(relName(u.parent)) + ' · ' : '') + `其他 ${u.other} 块`;
+    else if (prefixes.length > 1) name = `${short(first)} 等 ${prefixes.length} 个同类`;
+    return { id: modId(prefixes[0]) + (prefixes.length > 1 ? '+' + prefixes.length : '') + (u.self ? '~' : ''), name, prefixes, root: prefixes.length > 1 ? common(prefixes) : prefixes[0], kind: isDoc(prefixes[0]) ? 'doc' : 'code' };
+  }
+  // ----2026-12-19 04:40 按目录大小拆出 186 块，太多；改成预算内拆分并合并同类目录 PBE-26e
   function collectPaths(s) {
     const out = new Set(s.paths || []);
     Object.keys(s.smoke||{}).forEach(k=>out.add(k==='.'?'./':k+'/'));
@@ -27,17 +112,23 @@
   // ----2026-12-19 00:01 重新生成快照中的模块和冒烟状态 BH-80s
   function regroup(s){
     groups.clear();
-  collectPaths(s).forEach(p => {
-    const seg = top(p), id = modId(seg);
-    if (!groups.has(id)) groups.set(id, { id, name: seg || '根目录', kind: /^(docs?|设计手册|design|manual)$/i.test(seg) ? 'doc' : 'code', root: seg ? seg + '/' : '', files: [], work: [], smoke: { state: 'none', runs: [] } });
-    const g = groups.get(id), rel = seg ? p.slice(seg.length + 1) : p;
-    if (rel && !/[*?\[]/.test(rel) && !g.files.includes(rel)) g.files.push(rel);
+  const paths = collectPaths(s).filter(p => inScope(clean(p)));
+  const units = partition(paths.map(clean).filter(p => p && !p.endsWith('/') && !/[*?\[]/.test(p)));
+  owners = [];
+  units.forEach(u => { const info = unitInfo(u);
+    groups.set(info.id, { ...info, files: [], work: [], smoke: { state: 'none', runs: [] } });
+    info.prefixes.forEach(r => owners.push([r, info.id])); });
+  owners.sort((a, b) => b[0].length - a[0].length);
+  paths.forEach(p => {
+    const g = groups.get(modOf(p)); if (!g) return;
+    const rel = clean(p).slice(g.root.length);
+    if (rel && !/[*?\[]/.test(p) && !rel.endsWith('/') && !g.files.includes(rel)) g.files.push(rel);
   });
-  if (!groups.size) groups.set('root', { id: 'root', name: '根目录（还没有改动）', kind: 'code', root: '', files: [], work: [], smoke: { state: 'none', runs: [] } });
+  if (!groups.size) { groups.set('root', { id: 'root', name: '根目录（还没有改动）', kind: 'code', root: '', prefixes: [''], files: [], work: [], smoke: { state: 'none', runs: [] } }); owners = [['', 'root']]; }
   (s.members || []).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push(['x' + m.id, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
   window.PB_MODULES = { mods: [...groups.values()], edges: [] };
     for(const [module,runs] of Object.entries(s.smoke||{})){
-      const g=groups.get(modId(module==='.'?'':module.split('/')[0]));
+      const g=groups.get(module==='.'?modOf('x'):modOf(module+'/x'));
       if(!g||!runs.length)continue;
       g.smoke={state:({run:'testing',pass:'built',fail:'failed'})[runs[0].result]||'none',
         runs:runs.map(x=>({...x,who:module,when:new Date(x.time*1000).toLocaleString(),cmd:''}))};
@@ -219,14 +310,46 @@
     const n = (s.members || []).filter(m => m.online).length;
     const st = document.getElementById('liveState'); if (st) st.textContent = `${n} 台在线 · ${new Date(s.t * 1000).toLocaleTimeString()} 更新`;
   }
-  let stopped = false;
+  // ----2026-12-19 04:40 双击模块打开模块内大屏 PBE-27s
+  let lastSnap = snap0;
+  function setScope(next, push) {
+    if (push) scopeStack.push(scopes); scopes = next;
+    graphKey = ''; apply(lastSnap); crumb();
+  }
+  function crumb() {
+    let bar = document.getElementById('scopeBar');
+    if (!bar) { bar = document.createElement('nav'); bar.id = 'scopeBar';
+      bar.style.cssText = 'position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:80;display:flex;gap:8px;align-items:center;color:#c9ecff;background:#15283d;padding:6px 12px;border-radius:8px';
+      document.body.appendChild(bar); }
+    bar.style.display = scopeStack.length ? 'flex' : 'none'; bar.replaceChildren(); if (!scopeStack.length) return;
+    const back = document.createElement('button'); back.textContent = '← 上一级'; back.style.cssText = 'font:inherit;background:#b8ebfa;border:0;border-radius:6px;padding:2px 10px';
+    back.onclick = () => setScope(scopeStack.pop(), false);
+    const all = document.createElement('button'); all.textContent = '整个项目'; all.style.cssText = back.style.cssText;
+    all.onclick = () => { scopeStack = []; setScope([''], false); };
+    const t = document.createElement('span'); t.textContent = '模块内：' + scopes.map(r => r.replace(/\/$/, '')).join(' + ');
+    bar.append(back, all, t);
+  }
+  window.PBOpenModule = (id) => {
+    const g = groups.get(id); if (!g) return;
+    const inside = collectPaths(lastSnap).map(clean).filter(p => g.prefixes.some(r => p.startsWith(r)) && modOf(p) === id);
+    if (!inside.some(p => p.slice(g.root.length).includes('/'))) { H.say('这个模块里没有子目录了'); return; }
+    setScope(g.prefixes.length === 1 && id.endsWith('~') ? g.prefixes : g.prefixes, true);
+  };
+  addEventListener('keydown', e => { if (e.key === 'Escape' && scopeStack.length) setScope(scopeStack.pop(), false); });
+  // ----2026-12-19 04:40 双击模块打开模块内大屏 PBE-27e
+  let stopped = false, denied = 0;
   async function poll() {
     if (stopped) return;
     try {
       const r = await fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'board.live', org: ORG }) });
-      if (r.status === 401 || r.status === 403 || r.status === 404) { stopped = true; H.say('登录已失效或不再是团队成员，请回官网重新登录'); return; }
-      if (r.ok) { const j = await r.json(); if (j.snap) apply(j.snap); }
+      // ----2026-12-19 04:10 偶发一次 403（读账户信息失败）就永久停止轮询，大屏不再更新 PBE-25s
+      if (r.status === 404) { stopped = true; H.say('不再是团队成员，请回官网'); return; }
+      if (r.status === 401 || r.status === 403) { if (++denied >= 30) { stopped = true; H.say('登录已失效，请回官网重新登录'); return; }
+        H.say('暂时读不到账户信息，稍后重试…'); setTimeout(poll, 10000); return; }
+      denied = 0;
+      // ----2026-12-19 04:10 偶发一次 403（读账户信息失败）就永久停止轮询，大屏不再更新 PBE-25e
+      if (r.ok) { const j = await r.json(); if (j.snap) { lastSnap = j.snap; apply(j.snap); } }
       else H.say('连接中断，正在重试…');
     } catch (e) { const st=document.getElementById('liveState'); if(st)st.textContent='更新中断 · 重试中'; H.say('连接中断，正在重试…'); }
     setTimeout(poll, 2000);

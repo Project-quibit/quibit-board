@@ -381,6 +381,7 @@ function drawBoard() {
     g.addEventListener('mousedown', (ev) => { ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });
     g.addEventListener('mouseenter', () => { if (!mdrag && !adrag) showPanel(m, false); });
     g.addEventListener('click', (ev) => { ev.stopPropagation(); if (dragMoved) { dragMoved = false; return; } showPanel(m, true); });
+    g.addEventListener('dblclick', (ev) => { ev.stopPropagation(); if (window.PBOpenModule) window.PBOpenModule(m.id); });   // PBE-27：双击打开模块内大屏
     g.addEventListener('mouseleave', () => { if (!m.pinned) $('panel').classList.remove('on'); });
   });
   layoutEdges(); renderRanges();

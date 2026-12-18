@@ -576,7 +576,7 @@ class Store:
                  "early": c["machine_early"], "assignee": c["assignee"], "state": c["state"]}
                 for c in t.execute("SELECT cell_id, machine_early, assignee, state FROM conflicts WHERE region_id=? AND state!='closed' "
                                    "ORDER BY created_at DESC LIMIT 50", (region,))]
-        paths = [r["path"] for r in t.execute("SELECT path FROM cells WHERE region_id=? AND kind='file' ORDER BY path LIMIT 3000", (region,))]
+        paths = [r["path"] for r in t.execute("SELECT path FROM cells WHERE region_id=? AND kind='file' ORDER BY path LIMIT 10000", (region,))]
         commits = [dict(id=r["commit_id"], machine=r["machine_id"], author=r["author_name"], t=r["t"], files=r["files"],
                         **{"add": r["add"], "del": r["del"]})
                    for r in t.execute('SELECT commit_id, machine_id, author_name, t, files, "add", del FROM git_links '
