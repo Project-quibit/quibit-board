@@ -146,8 +146,9 @@
     const breath = sleep ? 1 + Math.sin(t * 1.3 + hash(cfg.seed) % 7) * 0.025 : 1;   // 休息时慢呼吸
     const root0 = el('g', { transform: `translate(32 34) scale(${f(breath * 1000) / 1000}) translate(-32 -34)` }, svg);
     const gAcc = el('g', { class: 'acc' }, root0);
-    // 遮挡面：核心六边形的实心底，挡住画在它后面的部件（例如轨道环后半圈），形成前后关系
-    el('path', { d: 'M32 16.2 45.8 24.1V39.9L32 47.8 18.2 39.9V24.1Z', class: 'occ' }, root0);
+    // ----2026-12-18 17:43 形象核心透出画布 BH-11s
+    // 配件、外框与眼睛直接叠放，不添加底板。
+    // ----2026-12-18 17:43 形象核心透出画布 BH-11e
     const gF = el('g', { transform: `rotate(${((cfg.rot || 0) % 6) * 60} 32 32)` }, root0);   // 外框按 60° 一格旋转，眼睛保持竖直
     // 与站点标志（WEB-21）同款的待机动画：两半沿斜缝轻轻开合、上下浮动，眨眼时向眼睛收拢
     const ph0 = (hash(cfg.seed) % 1000) / 1000 * 6.28, per = 4.5 + (hash(cfg.seed) % 4);
@@ -200,7 +201,7 @@
     }
   }
   const CSS = `.pb-av{overflow:visible;display:block}.pb-av *{fill:none;stroke-linecap:round;stroke-linejoin:round}
-.pb-av .occ{fill:var(--pb-occ,#0d0b10);stroke:none}.pb-av .ct{stroke:#9aa4ae;stroke-width:2.2}.pb-av .cb{stroke:#e6eaee;stroke-width:2.2}
+.pb-av .ct{stroke:#9aa4ae;stroke-width:2.2}.pb-av .cb{stroke:#e6eaee;stroke-width:2.2}
 .pb-av .ce{stroke:#7fe0d0;stroke-width:2}.pb-av .cp{stroke:#7fe0d0;stroke-width:2.4}.pb-av.self .ce,.pb-av.self .cp{stroke:#f2c94c}
 .pb-av .o{stroke:hsl(var(--h) 70% 70%);stroke-width:1.15}.pb-av .o.d{stroke-width:.9}.pb-av .dash{stroke-dasharray:1.8 1.6}
 .pb-av .gl{fill:hsl(var(--h) 75% 78%);stroke:none;font-family:system-ui,"Microsoft YaHei",sans-serif;font-weight:600}`;

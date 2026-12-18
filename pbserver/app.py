@@ -202,6 +202,8 @@ class Hub:
                 "machine": s.machine, "name": s.name, "pk": s.pub, "b": cb.meta_bytes, "sig": cb.sig,
                 "steps": cb.steps, "notes": r["notes"], "t_server": now}
         self.fanout(region, push, s.machine, it["patch"])
+        for c in r["conflicts"]:
+            notify_pair(self, region, c)
         for cell, holder, lid in r["notes"].get("over_lease", []):
             self.to_machine(holder, {"t": "lease.violated", "region": region, "seq": r["seq"], "by": s.machine,
                                      "cells": [cell], "lease": lid})
@@ -380,6 +382,7 @@ async def h_subscribe(s: Session, m: dict):
     now = time.time()
     leases = await hub.db(hub.store.leases_list, region, now)
     conflicts = await hub.db(hub.store.conflicts_list, region, "open")
+    conflicts = [c for c in conflicts if s.machine in (c["machine_early"], c["assignee"])]
     areas = await hub.db(hub.store.areas_list, region)
     s.send({"t": "sub_ok", "id": rid, "region": region, "head": [hd["epoch"], hd["seq"]], "h": hd["h"],
             "reset": reset, "start": start, "slot": slot, "tier": tier, "params": params,
@@ -537,12 +540,9 @@ async def h_conflict(s: Session, m: dict):
     if not region:
         s.send({"t": "res", "id": rid, "ok": False, "error": "not_subscribed"})
         return
-    if m["t"] == "conflict.list":
-        s.send({"t": "res", "id": rid, "ok": True,
-                "conflicts": await hub.db(hub.store.conflicts_list, region, m.get("state"))})
-    else:
-        ok = await hub.db(hub.store.conflict_close, region, bytes(m.get("cid", b"")), s.machine)
-        s.send({"t": "res", "id": rid, "ok": ok})
+    rows = await hub.db(hub.store.conflicts_list,region,m.get("state"))
+    s.send({"t":"res", "id":rid, "ok":True, "conflicts":[
+        c for c in rows if s.machine in (c["machine_early"],c["assignee"])]})
 
 
 async def h_git_link(s: Session, m: dict):
@@ -584,11 +584,31 @@ async def h_area(s: Session, m: dict):
         hub.broadcast(region, {"t": "area", "region": region, **r["area"]}, skip_machine=s.machine)
 
 
+def notify_pair(hub, region, conflict):
+    for peer in list(hub.subs.get(region, ())):
+        if peer.machine in (conflict["machine_early"], conflict["assignee"]):
+            peer.send({"t":"conflict.event", "region":region, "conflict":conflict})
+
+
+async def h_collab(s, m):
+    region = _region_ok(s, m)
+    res = (await s.hub.db(s.hub.store.collab, region, s.machine, m)
+           if region else {"ok":False,"error":"not_subscribed"})
+    s.send({"t":"res","id":m.get("id"),**res})
+    if res.get("conflict"):
+        notify_pair(s.hub,region,res["conflict"])
+    if res.get("agent_message"):
+        for peer in list(s.hub.subs.get(region, ())):
+            if peer.machine == s.machine:
+                peer.send({"t":"task.notice","region":region,"text":res["agent_message"]})
+
+
 HANDLERS = {
+    "smoke.report":h_collab, "smoke.list":h_collab, "task.update":h_collab, "conflict.negotiate":h_collab,
     "ping": h_ping, "subscribe": h_subscribe, "bundle.put": h_put, "pull": h_pull,
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
-    "conflict.list": h_conflict, "conflict.close": h_conflict, "git.link": h_git_link, "area.set": h_area,
+    "conflict.list": h_conflict, "git.link": h_git_link, "area.set": h_area,
 }
 
 

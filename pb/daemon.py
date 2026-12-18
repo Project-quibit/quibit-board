@@ -260,6 +260,7 @@ class Daemon:
         now = time.time()
         self.remote_leases = {lv["id"]: dict(lv, seen=now) for lv in r.get("leases", [])
                               if lv["holder"] != self.machine}
+        self.conflicts.clear()
         for c in r.get("conflicts", []):
             self.add_conflict(c)
         for a in r.get("areas", []):
@@ -297,6 +298,10 @@ class Daemon:
             self.accept_push(m)
         elif t == "bundle.ack":
             self.on_ack(m)
+        elif t == "conflict.event" and m["region"] == self.region:
+            self.add_conflict(m["conflict"])
+        elif t == "task.notice" and m["region"] == self.region:
+            self.notice("task",m["text"])
         elif t == "area":
             self.areas[m.get("machine")] = {k: m.get(k) for k in ("machine", "globs", "last_change")}
         elif t == "bundle.nack":
@@ -382,8 +387,6 @@ class Daemon:
         self.place(rec, entry.bid)
         for c in m.get("conflicts", []):
             self.add_conflict(c)
-            self.notice("conflict", "后到的这一批与别的机器撞在同一个格子（预测冲突，git 合并时会撞）",
-                        path=c.get("path"), seq_early=c.get("seq_early"))
         self.acked_set.add(mseq)
         done = []
         while self.outbox and self.outbox[0].mseq in self.acked_set:
@@ -502,13 +505,6 @@ class Daemon:
             self.state["applied_seq"] = r["seq"]
             self.state["applied_h"] = bytes(r["h"]).hex()
             advanced = True
-            notes = r.get("notes") or {}
-            if not r["own"] and notes.get("concurrent"):
-                mine = {x["seq"] for x in self.rlog if x.get("own")}
-                for cell, s_early in notes["concurrent"]:
-                    if s_early in mine:
-                        self.notice("conflict", "别的机器后来改了本机先改过的格子（预测冲突）", seq=r["seq"],
-                                    cell=cell)
         if advanced:
             self.save_state()
         if self.reorder:
@@ -554,7 +550,15 @@ class Daemon:
 
     def add_conflict(self, c: dict):
         cid = bytes(c["id"]).hex() if isinstance(c.get("id"), (bytes, bytearray)) else str(c.get("id"))
-        self.conflicts[cid] = {k: (v.hex() if isinstance(v, (bytes, bytearray)) else v) for k, v in c.items()}
+        current = self.conflicts.get(cid,{})
+        if c.get("state") == "closed":
+            self.conflicts.pop(cid,None)
+            self.notice("resolved","双方已确认处理冲突",cid=cid)
+            return
+        if not current or current.get("discussion") != c.get("discussion"):
+            self.notice("conflict","先做 Git 三方合并预检；有冲突时与对方协商，让出重叠更新后再确认。",cid=cid,
+                        discussion=c.get("discussion",{}))
+        self.conflicts[cid] = {**current, **{k: (v.hex() if isinstance(v, (bytes, bytearray)) else v) for k, v in c.items()}}
 
     # ------------------------------------------------------------ 统合窗口（PBD-5）
 
@@ -838,26 +842,22 @@ class Daemon:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
                 **({"out_of_area": {"files": outside, "area": self.active_area()}} if outside else {})}
 
-    async def op_smoke(self, lane: str, script: str = "", result: str = "pass", cmd: str = "", ms: int = 0,
-                       intent: str = "", **_):
-        """PB-53：上报一次冒烟测试。记成一步 test：文件是测试脚本本身（不计行数），带结果和命令；
-        大屏按模块汇总，构建完成的模块能看到用过哪些脚本。"""
-        p = privacy.safe_rel_path(script)
-        if not p or result not in ("pass", "fail", "run"):
-            return {"ok": False, "error": "script must be a repo path and result pass / fail / run"}
-        n = self.lane_seq.get(lane, 0) + 1
-        self.lane_seq[lane] = n
-        f = {"path": stepcap.nfc(p), "op": "M", "add": 0, "del": 0, "mod": 0, "cells": [O.file_cell(stepcap.nfc(p))]}
+    async def collab_request(self, kind, args):
+        if not self.online:
+            return {"ok":False,"error":"offline","retry":True}
         try:
-            sb = O.encode_step(stepcap.make_step("test", intent or f"冒烟测试 {p}：{result}", [f], lane_seq=n,
-                                                 t=int(time.time() * 1000),
-                                                 test={"result": result, "cmd": cmd or p, "ms": int(ms or 0)}))
-        except O.ObjError as e:
-            return {"ok": False, "error": str(e)}
-        rec = {"sb": sb, "entries": [], "lane": lane}
-        self.pending.append(rec)
-        self.pending_file.append(rec)
-        return {"ok": True, "step": O.step_id(sb).hex(), "state": self.conn_state, "inbox": self.take_inbox(lane)}
+            return await self.conn.request({**args,"t":kind,"region":self.region},timeout=4)
+        except (OSError,TimeoutError,ConnectionError,asyncio.TimeoutError):
+            return {"ok":False,"error":"connection_lost","retry":True}
+
+    async def op_smoke(self, lane, script="", result="pass", cmd="", ms=0, module="", **_):
+        return await self.collab_request("smoke.report",dict(module=module,script=script,result=result,ms=ms,cmd=cmd))
+
+    async def op_task(self, lane, action, task, title="", **_):
+        return await self.collab_request("task.update",dict(action=action,task=task,title=title))
+
+    async def op_negotiate(self, lane, cid, action, note="", **_):
+        return await self.collab_request("conflict.negotiate",dict(cid=cid,action=action,note=note))
 
     def local_ignore_rules(self) -> dict:
         """PBG-33-8：机器级忽略规则只用来不上报本机文件；在 status 里列出来，提醒和团队的 .gitignore 不同。
@@ -1084,7 +1084,7 @@ class Daemon:
 
     OPS = {"area": op_area, "declare": op_declare, "commit": op_commit, "release": op_release, "status": op_status,
            "pull": op_pull, "log": op_log, "sync_wait": op_sync_wait, "ping": op_ping, "shutdown": op_shutdown,
-           "smoke": op_smoke}
+           "smoke": op_smoke, "task": op_task, "negotiate": op_negotiate}
 
     async def ipc_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:

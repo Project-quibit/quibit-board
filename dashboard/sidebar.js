@@ -188,7 +188,11 @@ $('expand').onclick = () => {
     const want = filesOpen && viewing && st[viewing] != null ? viewing : epath || Object.keys(st).find(x => st[x] != null);
     renderTree(); showPane('editor'); if (want && want !== epath) openEditor(want);
   }
-  else showPane('tasks');
+  else {
+    showPane('tasks');
+    if (matchMedia('(max-width:760px)').matches) setFold(true);
+    for (const stat of pendingStats.splice(0)) floatStat(stat, M[stat.author]?.g);
+  }
 };
 function renderTree() {
   const t = $('etree'); t.replaceChildren(node('div', 'ph', '文件'));
@@ -217,6 +221,35 @@ $('esave').onclick = () => {
   $('emsg').textContent = `已保存为一步：refs/pb/<区域>/web-我/wip，第 ${steps} 步，未提交`;
   if (window.onWebSteps) window.onWebSteps();
 };
+// PB-62：以提交前的版本为基准，跨文件合计，保存草稿不计数。
+const pendingStats = [];
+function floatStat(stat, parent) {
+  if (!parent) return;
+  const index = parent.querySelectorAll('.commitStat').length;
+  const line = mk('text', {class:'commitStat', 'text-anchor':'middle', y:-29-index*18}, parent);
+  mk('tspan', {fill:'#80ecad'}, line).textContent = '+' + stat.add;
+  mk('tspan', {fill:'#ff938c', dx:7}, line).textContent = '-' + stat.del;
+  const anim = line.animate([{opacity:1},{opacity:1,offset:.72},{opacity:0,transform:reduce?'none':'translateY(-32px)'}],
+                            {duration:2100,easing:'ease-out'});
+  anim.onfinish = () => line.remove();
+}
+function recordStats(commit, before) {
+  const stat = {author:commit.author,add:0,del:0};
+  for (const [path,after] of Object.entries(commit.files)) {
+    if (typeof after !== 'string' || before[path] === null) continue;
+    for (const [op] of diffLines(before[path] || '',after)) {
+      if (op === '+') stat.add++;
+      if (op === '-') stat.del++;
+    }
+  }
+  if (!document.body.classList.contains('ex')) return floatStat(stat,M[stat.author]?.g);
+  pendingStats.push(stat);
+  const host = $('commitAuthor');
+  host.replaceChildren(miniAv(stat.author));
+  const badge = mk('svg',{width:90,height:40,viewBox:'-45 -42 90 40'},host);
+  floatStat(stat,badge);
+  $('emsg').textContent += '  +' + stat.add + ' -' + stat.del;
+}
 $('ecommit').onclick = () => {
   const st = headState(), files = {};
   Object.entries(draft).forEach(([p, v]) => { if (v !== st[p]) files[p] = v; });
@@ -225,5 +258,6 @@ $('ecommit').onclick = () => {
   const c = { h, parent: R.branches.main, msg: '网页编辑：' + Object.keys(files).map(p => p.split('/').pop()).join('、'), author: 'me', when: '刚刚', files };
   R.commits.push(c); byH[h] = c; R.branches.main = h; draft = {}; steps = 0; renderTree();
   $('emsg').textContent = `已模拟提交 ${h}，作者「我」，可在「历史」查看 diff`;
+  recordStats(c, st);
   if (window.onWebSteps) window.onWebSteps();
 };

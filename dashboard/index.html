@@ -90,7 +90,9 @@ h2{font-size:13px;color:var(--fg3);font-weight:600;margin:0 0 10px;letter-spacin
 .rest h4{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--fg3);letter-spacing:.06em}
 .rest .row{display:flex;gap:10px;flex-wrap:wrap;min-height:20px}
 .rest .row:empty::after{content:'暂无';color:var(--fg3);font-size:12px}
-.rest .m{text-align:center;font-size:11px;color:var(--fg3);width:50px}
+/* ----2026-12-18 17:39 保留形象姓名所需的行高 BH-10s */
+.rest .m{width:50px;padding-bottom:17px}
+/* ----2026-12-18 17:39 保留形象姓名所需的行高 BH-10e */
 .rest .m .av{width:44px;height:44px;margin:0 auto}
 /* 侧边任务栏：顶天立地 */
 #taskbar{position:fixed;top:0;bottom:0;right:0;width:var(--barw);background:#0c0a0f;border-left:1px solid var(--line2);display:none;flex-direction:column;z-index:var(--z-bar)}
@@ -249,6 +251,16 @@ body:not(.bm) #toasts{display:none}
   .ectl{min-width:0;max-width:100%}
   .ectl .row{flex-wrap:wrap}
 }
+.rest h4 button{padding:1px 5px;margin-left:3px}
+#restOpen{display:none;position:absolute;top:12px;z-index:var(--z-board-ui);background:var(--bg2)}
+#board.docked .rest{display:none}
+#board.docked #restOpen{display:block}
+.range{cursor:pointer}
+.range rect{vector-effect:non-scaling-stroke}
+.task.focused{border-color:var(--accent)}
+#commitAuthor:not(:empty){display:grid;position:relative;place-items:center;width:80px;height:44px;padding-top:13px}
+#commitAuthor>svg{position:absolute;bottom:0;overflow:visible;pointer-events:none}
+.commitStat{font:700 14px ui-monospace,monospace;paint-order:stroke;stroke:#09080b;stroke-width:3px;pointer-events:none}
 </style>
 </head>
 <body class="bm">
@@ -266,9 +278,10 @@ body:not(.bm) #toasts{display:none}
 <canvas id="hive"></canvas>
 <section id="board" class="on">
   <svg class="canvas" id="cv"><g id="world"><g id="edges"></g><g id="ranges"></g><g id="mods"></g></g></svg>
-  <div class="rest"><h4>休息区 · 30 分钟无行动 · 拖出来 = 提醒上线 <b id="slots"></b></h4><div class="row" id="restRow"></div></div>
+  <div class="rest"><h4>休息区 · 30 分钟无行动 · 拖出来 = 提醒上线 <b id="slots"></b><button data-dock="left" title="向左收起休息区">«</button><button data-dock="right" title="向右收起休息区">»</button></h4><div class="row" id="restRow"></div></div>
+  <button id="restOpen" title="展开休息区">休息区</button>
   <div class="panel" id="panel"></div>
-  <div class="legend"><span><i></i><b id="lg1" style="font-weight:400">代码接口</b>（近的直虚线，远的绕曲线）</span><span><i class="a"></i>美术资源</span><span><i class="h"></i>两人同调一个接口（轻度重叠）</span><span><i class="r"></i>任务范围（拖模块，框跟着走）</span><span>滚轮缩放 · 中键拖动平移 · 左键拖空白画任务范围 · 左键拖形象：进框 = 指派/加入，空地 = 退出 · 屏外的人看边上的箭头，点箭头跳过去</span></div>
+  <div class="legend"><span>示例工作区　<b style="color:#65cbfc">A 交互</b>　<b style="color:#ce9bff">B 推理</b>　<b style="color:#ffc674">C 交付</b></span><span><i></i><b id="lg1" style="font-weight:400">代码接口</b>（近的直虚线，远的绕曲线）</span><span><i class="a"></i>美术资源</span><span><i class="h"></i>两人同调一个接口（轻度重叠）</span><span><i class="r"></i>任务范围（拖模块，框跟着走）</span><span>滚轮缩放 · 中键拖动平移 · 左键拖空白画任务范围 · 左键拖形象：进框 = 指派/加入，空地 = 退出 · 屏外的人看边上的箭头，点箭头跳过去</span></div>
 </section>
 
 <section id="me">
@@ -290,7 +303,7 @@ body:not(.bm) #toasts{display:none}
 
 <aside id="taskbar">
   <nav class="snav"><button data-p="tasks" class="on">任务</button><button data-p="manual">手册</button><button data-p="files">文件</button><button data-p="hist">历史</button><button data-p="friends">好友</button><button id="fold" title="收起侧栏">»</button><button id="expand" title="展开为轻量编辑器">⤢</button></nav>
-  <div class="pane on" id="p-tasks"><div class="hd"><small>点击卡片看详情 · 虚影 = 已被领取</small></div><div id="tasks"></div></div>
+  <div class="pane on" id="p-tasks"><div class="hd"><small>单击详情 · 双击领取、加入或退出</small></div><div id="tasks"></div></div>
   <div class="pane scroll" id="p-manual"></div>
   <div class="pane scroll" id="p-files"></div>
   <div class="pane scroll" id="p-hist"></div>
@@ -298,7 +311,7 @@ body:not(.bm) #toasts{display:none}
   <div class="pane" id="p-editor">
     <div class="etree" id="etree"></div>
     <div class="emain">
-      <div class="ebar"><span id="epath" class="mono"></span><button id="esave">保存（一步）</button><button id="ecommit">模拟提交</button><span id="emsg"></span></div>
+      <div class="ebar"><span id="epath" class="mono"></span><button id="esave">保存（一步）</button><button id="ecommit">模拟提交</button><span id="commitAuthor"></span><span id="emsg" aria-live="polite"></span></div>
       <div class="ewrap"><pre id="egut"></pre><textarea id="etext" autocomplete="off" spellcheck="false" wrap="off"></textarea></div>
     </div>
   </div>

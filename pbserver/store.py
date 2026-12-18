@@ -13,7 +13,7 @@ import os
 import sqlite3
 import time
 
-from pbcore import cbor, globs
+from pbcore import cbor, globs, privacy
 from pbcore import linemap
 from pbcore.objects import ZERO32, CheckedBundle, conflict_id, file_cell, file_items, log_hash, touched_cells
 
@@ -118,6 +118,12 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 CREATE TABLE IF NOT EXISTS audit (
   t REAL, kind TEXT, region_id TEXT, machine_id TEXT, detail TEXT
 );
+CREATE TABLE IF NOT EXISTS smoke_cache (
+  region TEXT, module TEXT, latest TEXT, previous TEXT, PRIMARY KEY(region,module)
+);
+CREATE TABLE IF NOT EXISTS board_tasks (
+  region TEXT, task TEXT, title TEXT, members TEXT, PRIMARY KEY(region,task)
+);
 CREATE TABLE IF NOT EXISTS areas (
   region_id TEXT, machine_id TEXT, globs TEXT NOT NULL, last_change REAL NOT NULL DEFAULT 0,
   t REAL NOT NULL, PRIMARY KEY (region_id, machine_id)
@@ -184,6 +190,8 @@ class Store:
             os.makedirs(d, exist_ok=True)
             t = _open(os.path.join(d, "team.db"))
         t.executescript(SCHEMA)
+        if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
+            t.execute("ALTER TABLE conflicts ADD COLUMN discussion TEXT")
         self._teams[org] = t
         return t
 
@@ -411,7 +419,7 @@ class Store:
                 concurrent.append([cell, r["seq"]])
                 cid = conflict_id(region, cell, r["seq"], seq)
                 db.execute(
-                    "INSERT OR IGNORE INTO conflicts VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO conflicts VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
                     (cid, region, cell, r["seq"], seq, r["machine_id"], machine, "open", None, now))
                 c = {"id": cid, "cell": cell, "path": path, "seq_early": r["seq"],
                      "seq_late": seq, "machine_early": r["machine_id"], "assignee": machine}
@@ -810,6 +818,85 @@ class Store:
 
     # ------------------------------------------------------------ 冲突单、git 挂接
 
+    def collab(self, region, machine, req):
+        """PB-59..61: serialized in the existing team DB worker."""
+        db = self._t(region)
+        action = req.get("action")
+        def field(key, limit=100):
+            v = req.get(key, "")
+            return privacy.scrub_text(v, limit).strip() if isinstance(v, str) else ""
+        if req["t"] == "smoke.list":
+            module = field("module")
+            record = db.execute("SELECT latest, previous FROM smoke_cache WHERE region=? AND module=?",
+                                (region,module)).fetchone()
+            return {"ok":True,"module":module,"runs":[json.loads(x) for x in record or () if x]}
+        if req["t"] == "smoke.report":
+            script = privacy.safe_rel_path(req.get("script"))
+            if not script or len(script) > 260 or script != field("script",260):
+                return {"ok":False,"error":"invalid_script"}
+            if req.get("module") and field("module") != req["module"]:
+                return {"ok":False,"error":"invalid_module"}
+            module = field("module") or ((script or "").rpartition("/")[0] or ".")
+            ms = req.get("ms", 0)
+            if not script or req.get("result") not in ("pass","fail","run") or type(ms) is not int or not 0 <= ms < 2**63:
+                return {"ok":False, "error":"invalid_report"}
+            row = dict(script=script, result=req["result"], cmd=field("cmd",300), ms=ms, machine=machine, time=time.time())
+            prev = db.execute("SELECT latest FROM smoke_cache WHERE region=? AND module=?", (region,module)).fetchone()
+            db.execute("INSERT OR REPLACE INTO smoke_cache VALUES (?,?,?,?)",
+                       (region,module,json.dumps(row),prev[0] if prev else None))
+            return {"ok":True,"module":module,"runs":[row]+([json.loads(prev[0])] if prev else [])}
+        if req["t"] == "task.update":
+            task = field("task")
+            if not task or task != req["task"] or "\n" in task:
+                return {"ok":False,"error":"invalid_task"}
+            key = (region,task)
+            r = db.execute("SELECT title, members FROM board_tasks WHERE region=? AND task=?",key).fetchone()
+            if action == "publish" and not r and field("title"):
+                db.execute("INSERT INTO board_tasks VALUES (?,?,?,?)", (*key,field("title"),"[]"))
+                return {"ok":True,"task":task}
+            if not r:
+                return {"ok":False,"error":"unknown_task"}
+            members = json.loads(r[1])
+            me = next((x for x in members if x["machine"] == machine),None)
+            msg = ""
+            if action == "claim":
+                if not me:
+                    msg = "加入了" if members else "领取了"
+                    me = {"machine":machine,"confirmed":False}
+                    members.append(me)
+                elif not me["confirmed"]:
+                    msg = "领取了" if members[0]==me else "加入了"
+            elif action == "release" and me:
+                members.remove(me)
+            elif action == "confirm" and me:
+                me["confirmed"]=True
+            elif action != "get":
+                return {"ok":False,"error":"invalid_action"}
+            if action != "get":
+                db.execute("UPDATE board_tasks SET members=? WHERE region=? AND task=?",(json.dumps(members),*key))
+            return dict(ok=True,task=task,title=r[0],members=members,owner=members[0]["machine"] if members else None,
+                        agent_message=f"本机{msg} {task}（{r[0]}）任务，请及时和操作员确认" if msg else "")
+        try:
+            cid = bytes.fromhex(req.get("cid",""))
+        except (ValueError,TypeError):
+            return {"ok":False,"error":"invalid_id"}
+        r=db.execute("SELECT * FROM conflicts WHERE region_id=? AND id=? AND state='open'",(region,cid)).fetchone()
+        if not r or machine not in (r["machine_early"],r["assignee"]):
+            return {"ok":False,"error":"not_participant"}
+        prior=json.loads(r["discussion"] or "{}")
+        if action not in ("propose","yield","accept","merged"):
+            return {"ok":False,"error":"invalid_action"}
+        other = prior.get("from") not in (None,machine)
+        if action == "accept" and not (other and prior["action"]=="yield"):
+            return {"ok":False,"error":"need_peer_yield"}
+        closed = action=="accept" or (action=="merged" and other and prior["action"]=="merged")
+        discussion={"action":action,"from":machine,"note":field("note",300)}
+        state="closed" if closed else "open"
+        db.execute("UPDATE conflicts SET discussion=?,state=? WHERE region_id=? AND id=?",
+                   (json.dumps(discussion),state,region,cid))
+        return {"ok":True,"conflict":{"id":cid.hex(),"machine_early":r["machine_early"],"assignee":r["assignee"],
+                                       "discussion":discussion,"state":state}}
+
     def conflicts_list(self, region: str, state=None) -> list:
         q = "SELECT * FROM conflicts WHERE region_id=?"
         args = [region]
@@ -817,7 +904,7 @@ class Store:
             q += " AND state=?"
             args.append(state)
         return [{"id": bytes(r["id"]), "cell": r["cell_id"], "seq_early": r["seq_early"], "seq_late": r["seq_late"],
-                 "machine_early": r["machine_early"], "assignee": r["assignee"], "state": r["state"]}
+                 "machine_early": r["machine_early"], "assignee": r["assignee"], "state": r["state"], "discussion": json.loads(r["discussion"] or "{}")}
                 for r in self._t(region).execute(q + " ORDER BY seq_late", args)]
 
     def conflict_close(self, region: str, cid: bytes, machine: str) -> bool:

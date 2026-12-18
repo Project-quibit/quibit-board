@@ -40,6 +40,20 @@ const W = 220, H = 96;
 // 示例项目 EasyVtuberStudio 的模块：完整文件清单取自仓库和 HF 桶（tools/gen_modules.py → modules-data.js）
 const CODE_MODS = window.PB_MODULES.mods.map(m => ({ ...m, files: [m.root, m.files] }));
 const CODE_EDGES = window.PB_MODULES.edges;
+// PB-58：仅用于演示的工作区，不代表仓库权限。
+const demoAreas = [
+  {key:'A', label:'交互', color:'#65cbfc', ids:['ui','mocap','art','launch']},
+  {key:'B', label:'推理', color:'#ce9bff', ids:['mocap','poser','train','up4','tha3']},
+  {key:'C', label:'交付', color:'#ffc674', ids:['launch','pkg','docs','hf','art']}
+];
+const areasFor = m => demoAreas.filter(a => a.ids.includes(m.id));
+for (const mod of CODE_MODS) {
+  const sm = mod.smoke;
+  if (sm && sm.runs.length > 2) {
+    sm.runs = sm.runs.slice(-2);
+    sm.state = sm.runs.some(r=>r.result==='run') ? 'testing' : sm.runs.some(r=>r.result==='fail') ? 'failed' : 'built';
+  }
+}
 const KIND_NAME = { code: '代码模块', art: '美术资源（非代码）', doc: '文档（非代码）', store: 'HF 桶（大文件后备，非代码）' };
 // PB-52-10：非代码文件按扩展名判断；非代码的模块和子模块画成带交叉的框
 const NONCODE = /\.(png|jpe?g|gif|svg|pdf|mp4|zip|pt|onnx|bin|exe|txt|md|json|ya?ml|csv|ttf|otf|ico|wav|mp3)$|(^|\/)LICENSE$/i;
@@ -270,6 +284,27 @@ function layoutEdges() {
 
 // ---------- 画协作板 ----------
 let mdrag = null, dragMoved = false;
+// ----2026-12-18 17:43 避免切换滞后、文字遮挡和选中错位 BH-11s
+function toggleMyTask(t) {
+  if (!t || (t.busy && !t.claimer) || t.unlisted) return;
+  if (M.me.task === t.id) {
+    leaveTask(M.me);
+  } else {
+    if (M.me.task || M.me.script.length) return;
+    if (usedSlots() >= SLOTS) return say('暂无空位');
+    if (!t.range && t.guess?.length) { t.range = t.guess; t.src = 'claimed'; }
+    joinTask(M.me,t);
+  }
+  M.me.arrive = true;
+  if (mode === 'git') { drawBoard(); fitView(); }
+}
+function focusTask(t) {
+  if (document.body.classList.contains('fold')) setFold(false);
+  window.showPane('tasks');
+  document.querySelectorAll('.task.focused').forEach(el => el.classList.remove('focused'));
+  t.el.classList.add('open','focused');
+  t.el.scrollIntoView({block:'nearest'});
+}
 function renderRanges() {
   const g = $('ranges'); g.replaceChildren();
   if (mode === 'git') return;
@@ -277,6 +312,10 @@ function renderRanges() {
     if (!t.range || t.unlisted) return;
     const bs = boxesFor(t.range), col = t.state === 'claimed' ? hue(M[t.claimer]) : '#6b7580';
     const gg = mk('g', { class: 'range' }, g);
+    gg.dataset.task = t.id;
+    gg.addEventListener('dblclick', e => {
+      toggleMyTask(e.target.closest('text') ? t : taskBoxAt(e.clientX,e.clientY));
+    });
     bs.forEach((b, k) => {
       if (mode === 'manual') { b = { x0: b.x0 + 8, y0: b.y0 + 2 + (TASKS.indexOf(t) % 3) * 6, x1: b.x1 - 8, y1: b.y1 - 10 - (TASKS.indexOf(t) % 3) * 6 }; }
       mk('rect', { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, rx: 16, stroke: col }, gg);
@@ -303,6 +342,11 @@ function drawBoard() {
     if (m.kind !== 'code') mk('path', { class: 'xcross', d: `M10 10L${m.w - 10} ${m.h - 10}M${m.w - 10} 10L10 ${m.h - 10}` }, g);   // 非代码：带交叉的框
     mk('path', { class: 'bar', d: `M14 1.2H${m.w - 14}` }, g);
     mk('text', { class: 't', x: 14, y: 28 }, g).textContent = m.name;
+    areasFor(m).forEach((a,i) => {
+      const y = 8+i*24;
+      mk('rect',{class:'areaFlag',x:-18,y,width:18,height:22,rx:4,fill:a.color},g);
+      mk('text',{x:-9,y:y+15,'text-anchor':'middle',fill:'#11131c','font-weight':700,'font-size':13},g).textContent = a.key;
+    });
     mk('text', { class: 'k', x: 14, y: 46 }, g).textContent = KIND_NAME[m.kind] + ' · ' + m.files[1].length + ' 个文件' + (m.subs ? ` · 自动分为 ${m.subs.length} 个子模块` : '');
     if (m.kind === 'code') {   // PB-52-14：冒烟测试状态，轻量客户端上报（smoke_report）
       const sm = m.smoke || { state: 'none', runs: [] }, nf = sm.runs.filter(x => x.result === 'fail').length, np = sm.runs.filter(x => x.result === 'pass').length;
@@ -359,6 +403,8 @@ function showPanel(m, pin) {
   if (pin) { m.pinned = true; m.el.classList.add('sel'); }
   const p = $('panel'); p.replaceChildren();
   const h = document.createElement('h3'); h.textContent = m.name; p.appendChild(h);
+  const areas = areasFor(m);
+  if (areas.length) p.appendChild(div('meta','工作区 · '+areas.map(a => a.key+' '+a.label).join(' / ')));
   p.appendChild(div('meta', KIND_NAME[m.kind] + ' · 悬浮查看，点击固定，可拖动'));
   const ul = document.createElement('ul'), li = document.createElement('li'); li.className = 'dir';
   const sp = document.createElement('span'); sp.textContent = m.files[0]; li.appendChild(sp);
@@ -393,6 +439,7 @@ function showPanel(m, pin) {
 $('cv').addEventListener('click', () => { MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); }); $('panel').classList.remove('on'); });
 
 // ---------- git 树模式（PB-35） ----------
+let gitBounds;
 function drawGit() {
   const R = window.PB_REPO, byH = Object.fromEntries(R.commits.map(c => [c.h, c])), pos = {}, nodes = [];
   const main = []; for (let h = R.branches.main; h; h = byH[h].parent) main.unshift(h);
@@ -417,7 +464,7 @@ function drawGit() {
   const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0];
   const working = Object.values(M).filter(m => (m.state === 'orbit' || m.state === 'box') && !m.offline);
   if (window.pbWebSteps && window.pbWebSteps() > 0 && !working.includes(M.me)) working.push(M.me);
-  working.forEach((m, i) => nodes.push({ id: 'wip-' + m.k, kind: 'wip', who: m.k, x: hx + 170 - 12, y: 330 + i * 52 - 12, w: 24, h: 24, parent: head }));
+  working.forEach((m, i) => nodes.push({ id: 'wip-' + m.k, kind: 'wip', who: m.k, x: hx + 170 - 12, y: 330 + i * 94 - 12, w: 24, h: 24, parent: head }));
   // PB-52-12：git 树里任务不画框：还没开始的是从主干头拉出的灰线，进行中的是领取人那条虚线分叉
   const tx0 = hx + 12;
   TASKS.filter(t => !t.unlisted).forEach((t, i) => {
@@ -458,6 +505,7 @@ function drawGit() {
     g.addEventListener('mouseenter', () => showGitPanel(n));
     g.addEventListener('mouseleave', () => $('panel').classList.remove('on'));
   });
+  gitBounds = $('world').getBBox();
 }
 function showGitPanel(n) {
   const p = $('panel'); p.replaceChildren();
@@ -479,6 +527,12 @@ window.onWebSteps = () => { if (mode === 'git') drawBoard(); };
 function fitView() {
   const r = cvr(), xs = MODS.filter(m => m.kind !== 'entry');
   if (!xs.length) return;
+  if (mode === 'git') {
+    const b = gitBounds, gutter = r.width < 650 ? 44 : 114;
+    vs = Math.max(.05,Math.min(1,(r.width-gutter-24)/b.width,(r.height-230)/b.height));
+    vx = (r.width-gutter-b.width*vs)/2 - b.x*vs;
+    vy = 128 - b.y*vs; applyView(); return;
+  }
   const x0 = Math.min(...xs.map(m => m.x)), y0 = Math.min(...xs.map(m => m.y)) - (mode === 'manual' ? 110 : 30);
   const x1 = Math.max(...xs.map(m => m.x + (m.w || W))), y1 = Math.max(...xs.map(m => m.y + (m.h || H)));
   const top = 112, bottom = 54;
@@ -523,8 +577,15 @@ function selMods(b = selRect()) {
   return MODS.filter(m => m.kind !== 'entry' && m.x < w1 && m.x + (m.w || W) > w0 && m.y < h1 && m.y + (m.h || H) > h0);
 }
 function endSel() {
-  const b = selRect(); $('fxSel').setAttribute('display', 'none'); sel = null;
-  if (b.w < 12 || b.h < 12) return;
+  const selPoint = [sel.x0,sel.y0], b = selRect(); $('fxSel').setAttribute('display', 'none'); sel = null;
+  if (Math.max(b.w,b.h) < 5) {
+    const el = document.elementFromPoint(selPoint[0], selPoint[1]);
+    const label = el && el.closest('.range text');
+    const t = label ? TASKS.find(x => x.id === label.parentNode.dataset.task) : taskBoxAt(...selPoint);
+    if (t) focusTask(t);
+    return;
+  }
+  if (Math.min(b.w,b.h) < Math.max(4,Math.min(12,12*vs))) return;
   if (mode !== 'code') return say('任务范围在「代码模块」模式下画（手册和 git 模式只看）');
   const ids = [...new Set(selMods(b).map(m => m.id))];
   if (!ids.length) return say('框里没有模块，没有建任务');
@@ -551,13 +612,15 @@ window.addEventListener('mouseup', (e) => { if (adrag) return dragAvatarEnd(e); 
 function renderTasks() {
   const box = $('tasks');
   TASKS.filter(t => !t.unlisted).forEach(t => {
-    if (!t.el) { t.el = div('task'); t.el.onclick = () => t.el.classList.toggle('open'); }
+    if (!t.el) { t.el = div('task'); t.el.onclick = e => { if (e.detail < 2) t.el.classList.toggle('open'); };
+      t.el.ondblclick = () => toggleMyTask(t); }
     const c = t.el, open = c.classList.contains('open');
     c.replaceChildren();
     c.appendChild(div('id', t.id + (t.state === 'claimed' ? ' · 虚影' : '')));
     c.appendChild(div('ti', t.title));
     const rs = t.range ? '范围：' + viewIds(t.range).map(nameOf).join('、') + '（' + SRC[t.src] + '）' : '范围：未画';
     c.appendChild(div('st', (t.state === 'pending' ? '待领取' : '已被 ' + M[t.claimer].name + ' 领取') + ' · ' + rs));
+    if (M.me.task === t.id) c.appendChild(div('st', t.claimer === 'me' ? '我已领取' : '我已加入'));
     c.appendChild(div('more', `描述：${t.desc}\n发布者：${M[t.poster].name}\n领取者：${t.claimer ? M[t.claimer].name : '—'}`));
     c.classList.toggle('ghost', t.state === 'claimed'); c.classList.toggle('open', open);
     box.appendChild(c);
@@ -585,7 +648,15 @@ Object.values(M).forEach(m => {
   m.tag = mk('text', { x: 0, y: 42, 'text-anchor': 'middle', class: 'avtag' }, m.g);
   m.line = mk('path', { class: 'tline', stroke: hue(m), display: 'none' }, $('fxLines'));
 });
-function ensureSlot(m) { if (m.slot) return; m.slot = div('m'); m.slotAv = div('av'); m.slot.appendChild(m.slotAv); m.slot.appendChild(div('', m.name)); $('restRow').appendChild(m.slot); }
+// ----2026-12-18 17:39 休息区只定位形象，姓名随形象绘制一次 BH-10s
+function ensureSlot(m) {
+  if (m.slot) return;
+  m.slot = div('m');
+  m.slotAv = div('av');
+  m.slot.appendChild(m.slotAv);
+  $('restRow').appendChild(m.slot);
+}
+// ----2026-12-18 17:39 休息区只定位形象，姓名随形象绘制一次 BH-10e
 function dropSlot(m) { if (m.slot) { m.slot.remove(); m.slot = null; } }
 Object.values(M).forEach(m => { if (m.state === 'rest') ensureSlot(m); });
 
@@ -596,10 +667,31 @@ function moveAnchor(m, tx, ty, dt, sp) {
   const step = Math.min(d, sp * dt, Math.max(d * Math.min(1, dt * 1.5), 15 * dt));
   m.ax += dx / d * step; m.ay += dy / d * step; return d - step;
 }
+let docked = false;
+function dockRest(side) {
+  docked = !!side;
+  $('board').classList.toggle('docked', docked);
+  $('restOpen').style.left = side === 'left' ? '0' : 'auto';
+  $('restOpen').style.right = side === 'right' ? '0' : 'auto';
+  $('restOpen').textContent = side === 'right' ? '« 休息区' : '休息区 »';
+  for (const m of Object.values(M)) if (m.state === 'rest') m.arrive = true;
+}
+document.querySelectorAll('[data-dock]').forEach(b => b.onclick = () => dockRest(b.dataset.dock));
+$('restOpen').onclick = () => dockRest(null);
 const inBoxState = (m) => m.state === 'box' || m.state === 'pendbox' || m.state === 'squeezed';
 function freeGoal(m, t) {
   if (m.state === 'rest') { const s = m.slotAv.getBoundingClientRect(); return [s.left + s.width / 2, s.top + s.height / 2, 150]; }
-  if (m.state === 'orbit' || (inBoxState(m) && mode === 'git')) {
+  if (mode === 'git' && !m.tow) {
+    const node = byId['wip-' + m.k];
+    if (node) {
+      const [x,y] = w2c(gitBounds.x+gitBounds.width,node.y+12);
+      return [x + (vs < .3 ? 18 : 36), y, 250];
+    }
+    const r = cvr();
+    const i = Object.values(M).filter(a => a.state !== 'rest' && !byId['wip-'+a.k]).indexOf(m);
+    return [r.left + 55 + (i*93) % Math.max(120,r.width-100) + Math.sin(t*.4+m.ph)*10, r.bottom-95, 150];
+  }
+  if (m.state === 'orbit') {
     const mod = viewMod(m); if (!mod) { m.state = 'wander'; return [m.ax, m.ay, 40]; }
     const mw = mod.w || W, mh = mod.h || H, [cx, cy] = w2c(mod.x + mw / 2, mod.y + mh / 2), a = t * 0.22 + m.ph;
     return [cx + Math.cos(a) * (mw / 2 * vs + 26), cy + Math.sin(a) * (mh / 2 * vs + 24), 120];
@@ -670,12 +762,22 @@ function runScript(m, t, dt) {
 let adrag = null;
 function avatarAt(x, y) {
   let best = null, bd = 1e9;
-  Object.values(M).forEach(m => { const d = Math.hypot(m.x - x, m.y - y), lim = 22 * Math.max(m.sc || 1, .5); if (d < lim && d < bd && !m.script.length && !m.hidden) { bd = d; best = m; } });
+  Object.values(M).forEach(m => { const d = Math.hypot(m.x - x, m.y - y), lim = Math.max(5,22 * (m.sc || 1)); if (d < lim && d < bd && !m.script.length && !m.hidden) { bd = d; best = m; } });
   return best;
 }
 function taskBoxAt(x, y) {
   if (mode === 'git') return null;
-  return TASKS.find(t => t.range && !t.unlisted && boxesC(t.range).some(b => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1));
+  const pad = Math.max(3, Math.min(8, 5 * vs));
+  let best = null, area = Infinity;
+  for (const el of $('ranges').querySelectorAll('.range rect')) {
+    const b = el.getBoundingClientRect();
+    if (x < b.left-pad || x > b.right+pad || y < b.top-pad || y > b.bottom+pad) continue;
+    if (b.width*b.height < area) {
+      area = b.width*b.height;
+      best = TASKS.find(t => t.id === el.parentNode.dataset.task);
+    }
+  }
+  return best;
 }
 const inRest = (x, y) => { const r = document.querySelector('.rest').getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
 function previewText(m, x, y) {
@@ -687,7 +789,7 @@ function previewText(m, x, y) {
 }
 window.addEventListener('mousedown', (e) => {
   if (!document.body.classList.contains('bm') || document.body.classList.contains('ex') || e.button !== 0) return;
-  if (e.target.closest('#taskbar') || e.target.closest('header')) return;
+  if (e.target.closest('#taskbar,header,button,.range text,.gnode,.panel')) return;
   const m = avatarAt(e.clientX, e.clientY); if (!m) return;
   e.preventDefault(); e.stopPropagation();
   adrag = { m, x: e.clientX, y: e.clientY, was: m.state };
@@ -704,7 +806,12 @@ function endDrag() { if (!adrag) return; adrag.m.dragging = false; M.me.tow = nu
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && adrag) { endDrag(); say('已取消'); } });
 function leaveTask(m) {
   const tk = TASKS.find(x => x.id === m.task);
-  if (tk && tk.claimer === m.k) { tk.state = 'pending'; tk.claimer = null; tk.busy = false; }
+  if (tk && tk.claimer === m.k) {
+    const next = Object.values(M).filter(x => x !== m && x.task === tk.id && x.state === 'box')
+      .sort((a,b) => a.joinedAt - b.joinedAt)[0];
+    tk.state = next ? 'claimed' : 'pending'; tk.claimer = next ? next.k : null; tk.busy = false;
+    if (next) next.carry = tk;
+  }
   m.task = null; m.carry = null; m.state = 'wander'; m.ww = null; renderTasks(); renderRanges();
   fillSlots();
 }
@@ -717,6 +824,7 @@ function fillSlots() {
   });
 }
 function joinTask(m, tk) {
+  m.joinedAt = performance.now();
   if (m.task && m.task !== tk.id) leaveTask(m);
   if (tk.state === 'pending') { tk.state = 'claimed'; tk.claimer = m.k; m.carry = tk; }
   m.task = tk.id; m.state = 'box'; m.wt = null; renderTasks(); renderRanges();
@@ -751,7 +859,7 @@ function comeOnline(m) {
   m.offline = false;
   if (inBoxState(m) && usedSlots() > SLOTS) { m.state = 'squeezed'; m.tagText = '等空位'; toAgent(m, `pb! full task=${m.task}`); }   // 空位满了：挤出范围框
   else if (inBoxState(m)) { const tk = TASKS.find(x => x.id === m.task); if (tk) joinTask(m, tk); }
-  else if (m.state === 'rest') { dropSlot(m); m.state = 'wander'; m.ww = null; }
+  else if (m.state === 'rest') { dropSlot(m); m.arrive = true; m.state = 'wander'; m.ww = null; }
   renderTasks();
 }
 
@@ -789,7 +897,7 @@ $('btnClaim').onclick = () => {
 };
 $('btnIdle').onclick = () => {
   const m = Object.values(M).find(x => !x.script.length && (x.state === 'orbit' || x.state === 'wander') && !x.carry && x !== M.me); if (!m) return say('没有可以进入休息的成员');
-  ensureSlot(m); m.state = 'rest'; m.offline = true; renderTasks(); say(`${m.name}：30 分钟无行动，进入休息区`);
+  ensureSlot(m); m.arrive = true; m.state = 'rest'; m.offline = true; renderTasks(); say(`${m.name}：30 分钟无行动，进入休息区`);
 };
 $('btnWake').onclick = () => {
   const m = Object.values(M).find(x => x.state === 'rest'); if (!m) return say('休息区没有人');
@@ -800,10 +908,13 @@ $('btnMode').onclick = () => {
   $('btnMode').textContent = { code: '代码模块模式', manual: '手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
   $('panel').classList.remove('on'); drawBoard(); renderTasks(); fitView();
-  Object.values(M).forEach(m => { m.wt = null; m.ww = null; });
+  Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; });
+  prevView = [vx, vy, vs];
   say({ code: '代码模块模式：手册不在这里显示，默认是所有范围的共同部分', manual: '手册条目模式：横排列出手册，点条目展开', git: 'git 树模式：点提交看 diff；这个模式不画范围' }[mode]);
 };
 
+
+// ----2026-12-18 17:43 避免切换滞后、文字遮挡和选中错位 BH-11e
 // ---------- 好友（PB-46） ----------
 {
   const FR = [['Nora', '在线'], ['Kai', '休息中'], ['老周', '离线'], ['Ivy', '离线']];
@@ -907,9 +1018,18 @@ function frame(ts) {
   const r = cvr(), minX = r.left + INSET + R0, maxX = r.right - INSET - R0, minY = r.top + INSET + R0, maxY = r.bottom - INSET - R0;
   let gadgets = Object.values(M).filter(m => t - m.gT < 2.6).length;
   Object.values(M).forEach(m => {
+    if (docked && m.state === 'rest' && !m.dragging) {
+      m.hidden = true; m.g.setAttribute('display','none'); m.out = false; return;
+    }
     if (!m.dragging) {
-      if (!runScript(m, t, dt)) { const [gx, gy, sp] = freeGoal(m, t); moveAnchor(m, gx, gy, dt, reduce ? 1e7 : sp); }
-      if (reduce || m.nobob) { m.x = m.ax; m.y = m.ay; m.vx = m.vy = 0; }
+      if (!runScript(m, t, dt)) { const [gx, gy, sp] = freeGoal(m, t); if (m.arrive || reduce) {
+        m.ax = gx; m.ay = gy; m.vx = m.vy = 0;
+        m.fastUntil = ts + 520; m.arrive = false;
+      } else moveAnchor(m, gx, gy, dt, sp); }
+      if (ts < m.fastUntil && !reduce && !m.script.length) {
+        const u = Math.exp(-dt * 14);
+        m.x = lerp(m.ax,m.x,u); m.y = lerp(m.ay,m.y,u);
+      } else if (reduce || m.nobob) { m.x = m.ax; m.y = m.ay; m.vx = m.vy = 0; }
       else {
         m.vx += (K * (m.ax - m.x) - DAMP * m.vx) * dt; m.vy += (K * (m.ay - m.y) - DAMP * m.vy) * dt;
         m.x += m.vx * dt; m.y += m.vy * dt;
@@ -978,7 +1098,7 @@ function drawArrows(r) {
   const g = $('fxArr'), cx = r.left + r.width / 2, cy = r.top + r.height / 2, P = 22, used = [];
   const x0 = r.left + P, x1 = r.right - P, y0 = r.top + P, y1 = r.bottom - P;
   Object.values(M).forEach(m => {
-    if (!m.hidden) { if (m.arr) m.arr.setAttribute('display', 'none'); return; }
+    if (!m.hidden || (docked && m.state === 'rest')) { if (m.arr) m.arr.setAttribute('display', 'none'); return; }
     if (!m.arr) {
       m.arr = mk('g', { class: 'arr' }, g); mk('path', { d: 'M9 0L-6 -7L-3 0L-6 7Z' }, m.arr); mk('text', { 'text-anchor': 'middle', y: 18 }, m.arr);
       m.arr.addEventListener('click', () => {

@@ -153,6 +153,35 @@ def test_protocol_end_to_end(env):
         assert ack["notes"]["concurrent"][0][1] == 6 and ack["conflicts"]
         r = await b.c.request({"t": "conflict.list", "region": "r1", "state": "open"})
         assert len(r["conflicts"]) >= 1
+        cid = ack["conflicts"][0]["id"]
+        for peer in (a,b):
+            await peer.wait(lambda ev: ev["t"]=="conflict.event" and ev["conflict"]["id"]==cid)
+        async def reply(peer,action):
+            return await peer.c.request(dict(t="conflict.negotiate",region="r1",cid=cid.hex(),action=action))
+        assert not (await reply(a,"accept"))["ok"]
+        assert (await reply(b,"yield"))["ok"]
+        assert not (await reply(b,"accept"))["ok"]
+        assert (await reply(a,"accept"))["conflict"]["state"]=="closed"
+        async def task(peer,action):
+            return await peer.c.request(dict(t="task.update",region="r1",task="demo",title="检查",action=action))
+        assert (await task(a,"publish"))["ok"]
+        assert "操作员" in (await task(a,"claim"))["agent_message"]
+        assert (await task(a,"confirm"))["members"][0]["confirmed"]
+        assert "加入" in (await task(b,"claim"))["agent_message"]
+        assert len((await task(b,"claim"))["members"])==2
+        assert (await task(b,"release"))["owner"]==a.dev.mid
+        await task(b,"claim")
+        assert (await task(a,"release"))["owner"]==b.dev.mid
+        for i,module in enumerate(["ui","api","ui","ui","api"]):
+            res=await a.c.request(dict(t="smoke.report",region="r1",module=module,result="pass",ms=i,script="check.py"))
+            assert res["ok"] and len(res["runs"])<=2
+            if i==3:
+                assert [x["ms"] for x in res["runs"]]==[3,2]
+        assert [x["ms"] for x in res["runs"]]==[4,1]
+        cached = await b.c.request(dict(t="smoke.list",region="r1",module="ui"))
+        assert [x["ms"] for x in cached["runs"]]==[3,2]
+        invalid = await a.c.request(dict(t="smoke.report",region="r1",module="ui",script="/tmp/test.py",result="fail"))
+        assert not invalid["ok"]
         for cl in (a, b, c2):
             await cl.c.close()
 

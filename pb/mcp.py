@@ -38,10 +38,17 @@ TOOLS = [
     {"name": "smoke_report", "description": "上报一次冒烟测试：跑了哪个测试脚本、结果、用的命令。构建完成的模块在大屏上能看到用过的脚本。"
                                           "每跑完一个冒烟测试脚本就调用一次，失败也要报。",
      "inputSchema": {"type": "object", "properties": {
+         "module":{"type":"string","description":"代码块标识，默认取脚本目录"},
          "script": {"type": "string", "description": "测试脚本在仓库里的相对路径"},
          "result": {"type": "string", "enum": ["pass", "fail", "run"]},
          "cmd": {"type": "string", "description": "实际运行的命令（不要带密钥）"},
          "ms": {"type": "integer", "description": "耗时毫秒"}}, "required": ["script", "result"]}},
+    {"name":"task_update","description":"发布、查询、领取或加入、确认、退出任务。领取后立刻向操作员确认再执行。",
+     "inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["publish","get","claim","confirm","release"]},
+     "task":{"type":"string"},"title":{"type":"string"}},"required":["action","task"]}},
+    {"name":"conflict_negotiate","description":"按冲突编号协商。propose 提议，yield 主动让出，accept 接受对方让出，merged 双方合并完成。",
+     "inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["propose","yield","accept","merged"]},
+     "cid":{"type":"string"},"note":{"type":"string"}},"required":["action","cid"]}},
     {"name": "status", "description": "查看连接、空位、租约、发件箱、冲突和提醒。",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
@@ -49,7 +56,7 @@ TOOLS = [
 # 工具名只用字母、数字和下划线（PBA-8-4，2026-12-18 14:30 定）：OpenAI 的工具名不允许点号，Cursor 会过滤掉带点号的工具。
 # PB-4 里带点号的名字只作协议方法名；旧的点号名仍然接受，但不再出现在 tools/list 里。
 OPS = {"intent_declare": "declare", "step_commit": "commit", "sync_pull": "pull", "area_declare": "area",
-       "smoke_report": "smoke", "status": "status"}
+       "smoke_report": "smoke", "task_update":"task", "conflict_negotiate":"negotiate", "status": "status"}
 OPS.update({k.replace("_", ".", 1): v for k, v in OPS.items() if "_" in k})
 
 

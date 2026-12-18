@@ -336,7 +336,7 @@ def test_mcp_entry(world):
     try:
         assert rpc(1, "initialize", {"protocolVersion": "2025-06-18"})["result"]["serverInfo"]["name"] == "pb"
         names = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
-        assert names == ["intent_declare", "step_commit", "sync_pull", "area_declare", "smoke_report", "status"]
+        assert names == ["intent_declare", "step_commit", "sync_pull", "area_declare", "smoke_report", "task_update", "conflict_negotiate", "status"]
         assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", n) for n in names)
         r = rpc(3, "tools/call", {"name": "intent_declare", "arguments": {"intent": "经 MCP", "files": ["mc/mcp.txt"]}})
         body = json.loads(r["result"]["content"][0]["text"])
@@ -349,6 +349,12 @@ def test_mcp_entry(world):
         assert json.loads(r["result"]["content"][0]["text"])["ok"]   # PB-53
         r = rpc(5, "tools/call", {"name": "status", "arguments": {}})
         assert json.loads(r["result"]["content"][0]["text"])["state"] == "online"
+        for i,action in enumerate(("publish","claim","confirm","release")):
+            r=rpc(60+i,"tools/call",{"name":"task_update","arguments":{"action":action,"task":"pb-demo","title":"检查"}})
+            body=json.loads(r["result"]["content"][0]["text"])
+            assert body["ok"]
+            if action=="claim":
+                assert "本机领取了" in body["agent_message"]
         assert rpc(6, "nope")["error"]["code"] == -32601
     finally:
         p.stdin.close()
