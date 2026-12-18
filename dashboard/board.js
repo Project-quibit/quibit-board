@@ -378,10 +378,10 @@ function drawBoard() {
       const nm = s.name.length > 12 ? '…' + s.name.slice(-11) : s.name;
       mk('text', { x: 8, y: 20 }, sg).textContent = `${nm} ${s.files.length}`;
     });
-    g.addEventListener('mousedown', (ev) => { ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });
+    g.addEventListener('mousedown', (ev) => { if (ev.button === 0 && taskOverMod(ev.clientX, ev.clientY, m)) return; ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });   // PB-58-5：任务赢时交给画布
     g.addEventListener('mouseenter', () => { if (!mdrag && !adrag) showPanel(m, false); });
-    g.addEventListener('click', (ev) => { ev.stopPropagation(); if (dragMoved) { dragMoved = false; return; } showPanel(m, true); });
-    g.addEventListener('dblclick', (ev) => { ev.stopPropagation(); if (window.PBOpenModule) window.PBOpenModule(m.id); });   // PBE-27：双击打开模块内大屏
+    g.addEventListener('click', (ev) => { ev.stopPropagation(); if (dragMoved) { dragMoved = false; return; } if (taskOverMod(ev.clientX, ev.clientY, m)) return; showPanel(m, true); });
+    g.addEventListener('dblclick', (ev) => { ev.stopPropagation(); const tk = taskOverMod(ev.clientX, ev.clientY, m); if (tk) return toggleMyTask(tk); if (window.PBOpenModule) window.PBOpenModule(m.id); });   // PBE-27：双击打开模块内大屏
     g.addEventListener('mouseleave', () => { if (!m.pinned) $('panel').classList.remove('on'); });
   });
   layoutEdges(); renderRanges();
@@ -585,9 +585,10 @@ $('cv').addEventListener('wheel', (e) => { e.preventDefault(); const k = Math.ex
 let sel = null, rdrag = null;
 $('cv').addEventListener('mousedown', (e) => {
   if (e.button === 1) { e.preventDefault(); pan = [e.clientX - vx, e.clientY - vy]; return; }
-  if (e.button !== 0 || e.target.closest('.mod')) return;
+  const modEl = e.target.closest('.mod'), onMod = modEl && MODS.find(q => q.el === modEl);
+  if (e.button !== 0 || (modEl && !taskOverMod(e.clientX, e.clientY, onMod))) return;
   // PB-64：按住任务框拖动整个范围
-  const lab = e.target.closest('.range text'), tk = lab ? TASKS.find(x => x.id === lab.parentNode.dataset.task) : taskBoxAt(e.clientX, e.clientY);
+  const lab = e.target.closest('.range text'), tk = lab ? TASKS.find(x => x.id === lab.parentNode.dataset.task) : modEl ? taskOverMod(e.clientX, e.clientY, onMod) : taskBoxAt(e.clientX, e.clientY);
   if (tk) { const gg = [...$('ranges').children].find(g => g.dataset.task === tk.id); rdrag = { t: tk, gg, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 }; return; }
   sel = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
 });
@@ -810,20 +811,30 @@ function avatarAt(x, y) {
   Object.values(M).forEach(m => { const d = Math.hypot(m.x - x, m.y - y), lim = Math.max(5,22 * (m.sc || 1)); if (d < lim && d < bd && !m.script.length && !m.hidden) { bd = d; best = m; } });
   return best;
 }
-function taskBoxAt(x, y) {
+// ----2026-12-19 01:55 重叠的大框也能点到；缩小时任务优先于模块 PB-58-5s
+const TASK_FIRST_AT = 0.4;   // 缩到这个倍数以下，点框里的模块也算选任务
+function taskPick(x, y) {
   if (mode === 'git') return null;
-  const pad = Math.max(3, Math.min(8, 5 * vs));
-  let best = null, area = Infinity;
+  const pad = Math.max(3, Math.min(8, 5 * vs)), band = Math.max(6, Math.min(12, 12 * vs));
+  let edge = null, ed = Infinity, inner = null, area = Infinity;
   for (const el of $('ranges').querySelectorAll('.range rect')) {
     const b = el.getBoundingClientRect();
     if (x < b.left-pad || x > b.right+pad || y < b.top-pad || y > b.bottom+pad) continue;
-    if (b.width*b.height < area) {
-      area = b.width*b.height;
-      best = TASKS.find(t => t.id === el.parentNode.dataset.task);
-    }
+    const t = TASKS.find(q => q.id === el.parentNode.dataset.task);
+    const d = Math.min(Math.abs(x - b.left), Math.abs(x - b.right), Math.abs(y - b.top), Math.abs(y - b.bottom));
+    if (d <= band && d < ed) { ed = d; edge = t; }
+    if (b.width*b.height < area) { area = b.width*b.height; inner = t; }
   }
-  return best;
+  return edge ? { t: edge, edge: true } : inner ? { t: inner, edge: false } : null;
 }
+function taskBoxAt(x, y) { const p = taskPick(x, y); return p && p.t; }
+// 点在模块上时：放大看时模块赢；缩到 TASK_FIRST_AT 以下任务赢，先选范围里含这个模块的任务（范围最小的）
+function taskOverMod(x, y, m) {
+  if (vs >= TASK_FIRST_AT || mode === 'git') return null;
+  const own = TASKS.filter(t => t.range && !t.unlisted && m && t.range.includes(m.id)).sort((a, b) => a.range.length - b.range.length);
+  return own[0] || taskBoxAt(x, y);
+}
+// ----2026-12-19 01:55 重叠的大框也能点到；缩小时任务优先于模块 PB-58-5e
 const inRest = (x, y) => { const r = document.querySelector('.rest').getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
 function previewText(m, x, y) {
   const tk = taskBoxAt(x, y), self = m === M.me;

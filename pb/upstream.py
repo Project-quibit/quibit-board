@@ -219,8 +219,9 @@ def _safe_rel(p: str) -> bool:
 
 
 class Sync:
-    def __init__(self, repo: str, target: str, into: str | None = None, adapter_factory=adapter):
+    def __init__(self, repo: str, target: str, into: str | None = None, adapter_factory=adapter, follow_links=False):
         self.g = Git(repo)
+        self.follow_links = follow_links   # PB-84-9：操作员同意后可穿过目录连接写到另一头；硬链接仍不写
         self.repo = repo
         if target == "site":   # PB-87：网站本身也是一个上游
             self.canon, self.url = "site", ""
@@ -263,7 +264,7 @@ class Sync:
     def _full(self, rel, write=False):
         full = self.base / rel
         if write:
-            link = self._link_on_path(rel)
+            link = None if self.follow_links else self._link_on_path(rel)
             if link:
                 raise UpstreamError(f"路径经过链接，不写：{link}")
             if full.is_file() and os.stat(full).st_nlink > 1:
@@ -295,7 +296,7 @@ class Sync:
                 continue
             old = files.get(rel)   # [上游 ID, 本地 ID, 大小, mtime_ns]
             lid, st, _ = self._local(rel, e.algo, old if old and len(old) == 4 else None, e.size)
-            blocked = self._link_on_path(rel) or (st is not None and st.st_nlink > 1 and "hardlink")
+            blocked = (not self.follow_links and self._link_on_path(rel)) or (st is not None and st.st_nlink > 1 and "hardlink")
             if lid is None:
                 out["blocked" if blocked else "add"].append(rel); size += 0 if blocked else e.size or 0
                 continue
@@ -325,7 +326,7 @@ class Sync:
             lid, _, _ = self._local(rel, algo, old if len(old) == 4 else None)
             if lid is None:
                 continue
-            (out["blocked"] if self._link_on_path(rel) else out["delete"] if lid == old[1] else out["kept"]).append(rel)
+            (out["blocked"] if not self.follow_links and self._link_on_path(rel) else out["delete"] if lid == old[1] else out["kept"]).append(rel)
         self._ad, self._head, self._up = ad, head, up
         counts = {k: len(v) for k, v in out.items()}
         n = counts["overwrite"] + counts["add"] + counts["delete"]
@@ -537,9 +538,9 @@ def seed(repo, paths, intent="首次导入代码与手册", chunk_bytes=1_500_00
     return out
 
 
-def run(repo, action, target, into=None, to=None):
+def run(repo, action, target, into=None, to=None, follow_links=False):
     try:
-        s = Sync(repo, target, into)
+        s = Sync(repo, target, into, follow_links=bool(follow_links))
         if action == "status":
             r = s.plan(); r.pop("_all"); return dict(r, ok=True)
         if action == "sync":

@@ -77,7 +77,8 @@ TOOLS = [
          "name": {"type": "string", "description": "公开仓网址或 hf:/gh:/gl: 简写；site 表示网站本身（从网站读回代码和手册）"},
          "files": {"type": "array", "items": {"type": "string"}, "description": "seed 用：要首次传上网站的代码和手册文件（不含美术资源）"},
          "into": {"type": "string", "description": "项目里的目标目录，第一次必填，之后沿用"},
-         "to": {"type": "string", "description": "rollback 用：备份提交，省略为最近一次"}}, "required": ["action"]}},
+         "to": {"type": "string", "description": "rollback 用：备份提交，省略为最近一次"},
+         "follow_links": {"type": "boolean", "description": "穿过目录连接写到另一头，操作员同意后才用（PB-84-9）"}}, "required": ["action"]}},
 ]
 
 # 工具名只用字母、数字和下划线（PBA-8-4，2026-12-18 14:30 定）：OpenAI 的工具名不允许点号，Cursor 会过滤掉带点号的工具。
@@ -108,7 +109,7 @@ def handle(req: dict, client: Client, lane: str):
                 except Exception as e:
                     res = {"ok": False, "error": str(e) or type(e).__name__}
             else:
-                res = up_run(client.repo, g.get("action") or "", g.get("name") or "", g.get("into"), g.get("to"))
+                res = up_run(client.repo, g.get("action") or "", g.get("name") or "", g.get("into"), g.get("to"), g.get("follow_links"))
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": not res.get("ok")}
         if p.get("name") in ("web_login", "team_manage"):   # PB-69：直接调官网，不经守护进程
             from . import web

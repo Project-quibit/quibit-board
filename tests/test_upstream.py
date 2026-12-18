@@ -125,3 +125,7 @@ def test_junction_and_hardlink_blocked(tmp_path):
     assert not any(outside.iterdir())                                  # 没写到连接另一头
     assert (repo / "res" / "a.txt").read_text() == "old\n"             # 硬链接没被换掉
     assert (repo / "res" / "gone.txt").read_text() == "G\n"            # 普通文件照常
+    # PB-84-9：操作员同意后穿过目录连接写到另一头，硬链接仍不写
+    r = U.Sync(str(repo), NAME, "res", adapter_factory=f, follow_links=True).sync()
+    assert r["counts"]["blocked"] == 1 and (outside / "b.txt").exists()
+    assert (repo / "res" / "a.txt").read_text() == "old\n"

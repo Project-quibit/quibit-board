@@ -219,6 +219,7 @@ def main(argv=None) -> int:
     p.add_argument("target")
     p.add_argument("--into", default=None)
     p.add_argument("--to", default=None)
+    p.add_argument("--follow-links", action="store_true", help="穿过目录连接 / 符号链接写到另一头（PB-84-9，先问操作员）")
     p = sub.add_parser("team", help="团队：list / create <名> / join <邀请码> / invite <团队ID> / leave <团队ID> / link <团队ID> --repo|--org|--public <网址>")
     p.add_argument("action", choices=["list", "create", "join", "invite", "link", "leave"])
     p.add_argument("arg", nargs="?", default="")
@@ -268,7 +269,7 @@ def main(argv=None) -> int:
         return 0 if res.get("ok") else 1
     if a.cmd == "upstream":
         from .upstream import run as up_run
-        res = up_run(a.repo, a.action, a.target, a.into, a.to)
+        res = up_run(a.repo, a.action, a.target, a.into, a.to, a.follow_links)
         _out(res, a.json, None)
         return 0 if res.get("ok") else 1
     if a.cmd == "mcp":
