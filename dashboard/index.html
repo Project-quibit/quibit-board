@@ -68,6 +68,10 @@ body.alledges .edge.taper.weak{opacity:.5}
 #world.focusing .edge.taper.lit path{stroke:none;fill:var(--ec)}#world.focusing .edge.taper.lit text{display:block}
 #mx{position:fixed;inset:64px 24px 48px 24px;z-index:60;background:#0c0a0fe8;border:1px solid var(--line2);border-radius:12px;overflow:auto;padding:14px}
 #mx h4{margin:0 0 8px;font-weight:500}#mx .x{float:right}#mx svg text{fill:var(--fg2);font-size:10px}#mx rect.c{cursor:pointer}#mx rect.c:hover{stroke:var(--accent)}
+#chord{position:fixed;inset:64px 24px 48px 24px;z-index:60;background:#0c0a0ff0;border:1px solid var(--line2);border-radius:12px;overflow:auto;padding:14px}
+#chord h4{margin:0 0 8px;font-weight:500}#chord .x{float:right}#chord text{fill:var(--fg2);font-size:11px}#chord .lh{fill:var(--fg3)}
+#chord .rb{opacity:.55;transition:opacity .15s}#chord svg.hov .rb{opacity:.06}#chord svg.hov .rb.on{opacity:.9}
+#chord .ar,#chord .lone{cursor:pointer}#chord .ar:hover path{filter:brightness(1.3)}
 /* PBE-37 单击模块高亮连线 */
 #world.focusing .edge{opacity:.12;transition:opacity .2s}#world.focusing .edge.lit{opacity:1}#world.focusing .edge.lit path{stroke:var(--accent);stroke-width:calc(var(--ew,1.4px) + 1.2px);stroke-dasharray:none}#world.focusing .edge.lit text{fill:var(--accent);font-size:12px}
 #world.focusing g.mod{opacity:.3;transition:opacity .2s}#world.focusing g.mod.lit,#world.focusing g.mod.sel{opacity:1}

@@ -151,6 +151,9 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 CREATE TABLE IF NOT EXISTS audit (
   t REAL, kind TEXT, region_id TEXT, machine_id TEXT, detail TEXT
 );
+CREATE TABLE IF NOT EXISTS probe_edges (
+  region TEXT, a TEXT, b TEXT, n INTEGER, recent REAL, last_t REAL, PRIMARY KEY(region, a, b)
+);
 CREATE TABLE IF NOT EXISTS smoke_cache (
   region TEXT, module TEXT, latest TEXT, previous TEXT, PRIMARY KEY(region,module)
 );
@@ -609,6 +612,7 @@ class Store:
                                       "WHERE region_id=? ORDER BY t DESC LIMIT 300", (region,))]
         reg = t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone()
         view = self._index_view(t, region, paths, reg["head_seq"] if reg else 0)   # PBS-32
+        view = {**view, "probe": self._probe_view(t, region, paths, now)}   # PBS-35
         gift = self.db.execute("SELECT account,amount,at FROM journal WHERE org=? AND kind='contribute' ORDER BY rowid DESC LIMIT 1",(org,)).fetchone()
         # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80s
         smoke = {}
@@ -1215,6 +1219,28 @@ class Store:
                 return {"ok":True,"idempotent":True}
             return {"ok":True,"conflict":dict(id=cid.hex(),cell=cell,path=path,seq_early=seq,
                 seq_late=seq,machine_early=peer[0],assignee=machine,state="open")}
+        if req["t"] == "probe.report":                          # PBS-35：运行时探测，按 10 分钟半衰期累计活跃度
+            pairs = req.get("pairs")
+            if not isinstance(pairs, list) or len(pairs) > 2000:
+                return {"ok": False, "error": "invalid_report"}
+            now, kept = time.time(), 0
+            for row in pairs:
+                if not isinstance(row, list) or len(row) != 4:
+                    continue
+                a, b, n, t = privacy.safe_rel_path(row[0]), privacy.safe_rel_path(row[1]), row[2], row[3]
+                if not a or not b or a == b or len(a) > 400 or len(b) > 400 or type(n) is not int or not 0 < n <= 10**9:
+                    continue
+                t = min(now, float(t)) if type(t) in (int, float) else now
+                old = db.execute("SELECT n, recent, last_t FROM probe_edges WHERE region=? AND a=? AND b=?", (region, a, b)).fetchone()
+                if old:
+                    rec = old[1] * 0.5 ** (max(0.0, now - old[2]) / 600) + n
+                    db.execute("UPDATE probe_edges SET n=?, recent=?, last_t=? WHERE region=? AND a=? AND b=?",
+                               (min(old[0] + n, 2**62), rec, max(old[2], t), region, a, b))
+                else:
+                    db.execute("INSERT INTO probe_edges VALUES (?,?,?,?,?,?)", (region, a, b, n, float(n), t))
+                kept += 1
+            Store._probe_cache.pop(region, None)
+            return {"ok": True, "pairs": kept}
         if req["t"] == "smoke.list":
             module = field("module")
             record = db.execute("SELECT latest, previous FROM smoke_cache WHERE region=? AND module=?",
@@ -1431,6 +1457,17 @@ class Store:
         t.commit()
 
     _ref_cache: dict = {}
+    _probe_cache: dict = {}
+
+    def _probe_view(self, t, region: str, paths: list, now: float) -> list:
+        """PBS-35：快照里的运行时连线，下标指 paths；recent 衰减到现在。"""
+        ix = {p: i for i, p in enumerate(paths)}
+        out = []
+        for a, b, n, rec, last in t.execute("SELECT a, b, n, recent, last_t FROM probe_edges WHERE region=? ORDER BY recent DESC LIMIT 20000", (region,)):
+            if a in ix and b in ix:
+                out.append([ix[a], ix[b], n, round(rec * 0.5 ** (max(0.0, now - last) / 600), 3), round(last, 1)])
+        out.sort(key=lambda r: -r[3])
+        return out[:5000]
     _doc_cache: dict = {}
 
     def doc_text(self, region: str, path: str) -> str | None:

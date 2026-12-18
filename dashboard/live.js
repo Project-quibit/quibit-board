@@ -128,7 +128,7 @@
   });
   if (!groups.size) { groups.set('root', { id: 'root', name: '根目录（还没有改动）', kind: 'code', root: '', prefixes: [''], files: [], work: [], smoke: { state: 'none', runs: [] } }); owners = [['', 'root']]; }
   people(s).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push([m.mine ? 'me' : m.key, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
-  window.PB_MODULES = { mods: [...groups.values()], edges: edgesOf(s), docs: docsOf(s) };
+  window.PB_MODULES = { mods: [...groups.values()], edges: edgesOf(s), docs: docsOf(s), probe: probeOf(s) };
     for(const [module,runs] of Object.entries(s.smoke||{})){
       const g=groups.get(module==='.'?modOf('x'):modOf(module+'/x'));
       if(!g||!runs.length)continue;
@@ -151,6 +151,19 @@
       const doc = groups.get(a).kind === 'doc' || groups.get(b).kind === 'doc';
       const ab = dir.get(a + '\n' + b) || 0, ba = dir.get(b + '\n' + a) || 0;
       return { a, b, n, ab, ba, src: ab >= ba ? a : b, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
+  }
+  // PBE-44：运行时探测（PBS-35）汇总到模块：次数、两个方向、活跃度（已衰减到快照时间）、最后一次
+  function probeOf(s) {
+    const P = s.paths || [], acc = new Map();
+    (s.probe || []).forEach(([i, j, n, rec, last]) => {
+      const pa = P[i], pb = P[j]; if (pa == null || pb == null || !inScope(pa) || !inScope(pb)) return;
+      const a = modOf(pa), b = modOf(pb); if (a === b || !groups.has(a) || !groups.has(b)) return;
+      const k = a < b ? a + '\n' + b : b + '\n' + a, e = acc.get(k) || { n: 0, ab: 0, ba: 0, act: 0, last: 0 };
+      const [x] = k.split('\n'); e.n += n; if (a === x) e.ab += n; else e.ba += n; e.act += rec; e.last = Math.max(e.last, last); acc.set(k, e);
+    });
+    const ago = (t) => { const m = Math.max(0, Math.round(((s.t || Date.now() / 1000) - t) / 60)); return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : Math.round(m / 60) + ' 小时前'; };
+    return [...acc].map(([k, e]) => { const [a, b] = k.split('\n');
+      return { a, b, ...e, src: e.ab >= e.ba ? a : b, label: `${e.n} 次调用 · ${ago(e.last)}`, kind: 'code', runtime: true }; });
   }
   // PBE-30：一份手册文件一列，列里是条目；没有标题的手册文件并成「其他文档」
   function docsOf(s) {
@@ -382,10 +395,10 @@
   let graphKey='',gitKey='';
   function apply(s) {
     // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80s
-    const next=JSON.stringify([scopes,s.paths,(s.refs||[]).length,Object.keys(s.heads||{}).length,s.smoke,s.tasks,s.members.map(m=>[m.id,m.files,m.leases,m.area,m.intent])]);
+    const next=JSON.stringify([scopes,s.paths,(s.refs||[]).length,(s.probe||[]).slice(0,80).map(r=>[r[2],Math.round(r[3])]),Object.keys(s.heads||{}).length,s.smoke,s.tasks,s.members.map(m=>[m.id,m.files,m.leases,m.area,m.intent])]);
     const git=JSON.stringify([s.commits,s.tasks,s.members.map(m=>[m.id,m.online,want(m,s).state])]);
     const graphChanged=graphKey!==next,gitChanged=gitKey!==git;
-    if(graphChanged){regroup(s);H.updateLiveModules(window.PB_MODULES.mods, window.PB_MODULES.edges, window.PB_MODULES.docs);}
+    if(graphChanged){regroup(s);H.updateLiveModules(window.PB_MODULES.mods, window.PB_MODULES.edges, window.PB_MODULES.docs, window.PB_MODULES.probe);}
     if(gitChanged)window.PB_REPO=repoOf(s);
     // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80e
     let badge = document.getElementById('poolNotice');

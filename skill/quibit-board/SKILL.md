@@ -98,6 +98,17 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - 官网账号与团队（PB-69）：`web_login`（对应 `pb login <邮箱>` / `pb whoami` / `pb logout`）登录 quibit.work，Cookie 30 天有效，成功后自动登记本机。`start` 返回的发信说明必须原样转告操作员，由操作员本人发信；不要替人发邮件，也不要索要邮箱密码。
 - `team_manage`（对应 `pb team list|create|join|invite|leave|link`）：建队、凭邀请码入队、生成邀请码、退出团队、把团队关联到 GitHub（默认 `kind=any`：操作员在 GitHub 上装在哪里就关联哪里；也可指定 `kind=repo` 加 `owner/仓库` 或 `kind=org`）。退出前先向操作员确认；关联目前只记为「待 GitHub 验证」，返回的安装链接交给操作员打开。
 
+### 运行时探测（PBD-31）
+
+大屏可以按项目实际运行时模块之间的调用画线（线宽 = 调用次数，越亮 = 最近越活跃）。数据要 agent 帮项目记下来再上报：
+- Python 项目：`pb probe python -- 入口脚本 参数…`，自动记录仓库内不同文件之间的函数调用，跑完上报。
+- 其他语言：在模块调用边界打印一行 `PBPROBE 调用方文件 被调用文件 [次数]`（路径相对仓库根），输出写进一个日志文件；运行时开着 `pb probe watch 日志文件`，每 10 秒上报新内容。跑完一次性上报用 `pb probe push 日志文件`。
+  - Squirrel：`print($"PBPROBE scripts/a.nut scripts/b.nut\n")`
+  - Lua：`print("PBPROBE scripts/a.lua scripts/b.lua")`
+  - C/C++：`fprintf(probe_log, "PBPROBE src/a.cpp src/b.cpp %d\n", n);`
+  - JavaScript：`console.log("PBPROBE src/a.js src/b.js")`
+- 探测代码只在调试构建或开关打开时输出，不要提交进发行版；加之前先告诉操作员要改哪些文件。
+
 ### 代码和美术资源分开（PB-86）
 
 本站只同步代码。每次声明、提交前，先把要报的文件分成两类：

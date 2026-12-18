@@ -53,6 +53,10 @@ const W = 220, H = 96;
 // 示例项目 EasyVtuberStudio 的模块：完整文件清单取自仓库和 HF 桶（tools/gen_modules.py → modules-data.js）
 const CODE_MODS = window.PB_MODULES.mods.map(m => ({ ...m, files: [m.root, m.files] }));
 const CODE_EDGES = window.PB_MODULES.edges;
+// PBE-44：线条模式。静态引用（STATIC_EDGES）/ 运行时探测（PROBE_EDGES）；排版始终按静态引用，切换时位置不跳
+const STATIC_EDGES = [...CODE_EDGES], PROBE_EDGES = [...(window.PB_MODULES.probe || [])];
+let lineMode = 'static';
+function useLines(m) { lineMode = m === 'runtime' && PROBE_EDGES.length ? 'runtime' : 'static'; CODE_EDGES.length = 0; CODE_EDGES.push(...(lineMode === 'runtime' ? PROBE_EDGES : STATIC_EDGES)); }
 // PB-58：仅用于演示的工作区，不代表仓库权限。
 const demoAreas = LIVE ? [] : [
   {key:'A', label:'交互', color:'#65cbfc', ids:['ui','mocap','art','launch']},
@@ -467,7 +471,8 @@ function drawBoard0() {
   // PBE-40：线宽按引用数（对数刻度，0.8–18 px）；没有引用数的线保持原宽
   const nOf = (e) => e.n || parseInt(e.label) || 0, nMax = Math.max(1, ...EDGES.map(nOf));
   // PBE-41：少的先画、多的后画；按名次分强 / 中 / 弱三层；线用来源模块的颜色、画成锥形
-  const order = [...EDGES].sort((x, y) => nOf(x) - nOf(y)), rank = new Map(order.map((e, i) => [e, i / Math.max(1, order.length - 1)]));
+  const key = lineMode === 'runtime' ? (e) => e.act || 0 : nOf;        // PBE-44：运行时按活跃度分层
+  const order = [...EDGES].sort((x, y) => key(x) - key(y)), rank = new Map(order.map((e, i) => [e, i / Math.max(1, order.length - 1)]));
   order.forEach(e => {
     const tier = e.n ? (rank.get(e) >= 0.85 ? ' strong' : rank.get(e) < 0.5 ? ' weak' : ' mid') : '';
     const g = mk('g', { class: `edge ${e.kind}${e.hot ? ' hot' : ''}${e.n ? ' taper' : ''}${tier}` }, $('edges'));
@@ -1128,9 +1133,68 @@ $('btnWake').onclick = () => {
 // PBE-41：顶栏「显示全部连线」「依赖矩阵」（只在实时代码模块模式、有引用数时出现）
 const allBtn = document.createElement('button'), mxBtn = document.createElement('button');
 allBtn.id = 'btnAllEdges'; allBtn.textContent = '显示全部连线'; mxBtn.id = 'btnMatrix'; mxBtn.textContent = '依赖矩阵';
+const lineBtn = document.createElement('button'), chordBtn = document.createElement('button');
+lineBtn.id = 'btnLines'; lineBtn.textContent = '线：静态引用'; chordBtn.id = 'btnChord'; chordBtn.textContent = '环形弦图';
+lineBtn.onclick = () => { useLines(lineMode === 'static' ? 'runtime' : 'static'); lineBtn.textContent = lineMode === 'runtime' ? '线：运行时' : '线：静态引用';
+  say(lineMode === 'runtime' ? '运行时：线宽 = 调用次数，越亮 = 最近越活跃' : '静态引用：线宽 = 代码里的引用数'); drawBoard(); edgeBtns(); };
+chordBtn.onclick = () => openChord();
 allBtn.onclick = () => { const on = document.body.classList.toggle('alledges'); allBtn.textContent = on ? '只突出主要连线' : '显示全部连线'; };
 mxBtn.onclick = () => openMatrix();
-function edgeBtns() { const on = mode === 'code' && CODE_EDGES.some(e => e.n); allBtn.style.display = mxBtn.style.display = on ? '' : 'none'; }
+function edgeBtns() { const on = mode === 'code' && CODE_EDGES.some(e => e.n); allBtn.style.display = mxBtn.style.display = chordBtn.style.display = on ? '' : 'none';
+  lineBtn.style.display = mode === 'code' && PROBE_EDGES.length ? '' : 'none'; }
+// ----2026-12-19 10:50 新增环形弦图布局 PBE-43s
+function openChord() {
+  document.getElementById('chord')?.remove(); document.getElementById('mx')?.remove();
+  const E = CODE_EDGES.filter(e => e.n && byId[e.a] && byId[e.b]), tot = {};
+  E.forEach(e => { tot[e.a] = (tot[e.a] || 0) + e.n; tot[e.b] = (tot[e.b] || 0) + e.n; });
+  const all = CODE_MODS.filter(m => m.kind !== 'entry').sort((a, b) => String(a.root).localeCompare(String(b.root)));
+  const ring = all.filter(m => tot[m.id]), lone = all.filter(m => !tot[m.id]);   // 没有连接的不上圆环，码在旁边
+  const box = document.createElement('div'); box.id = 'chord';
+  const h = document.createElement('h4'); h.textContent = `环形弦图 · ${lineMode === 'runtime' ? '运行时调用' : '静态引用'}：弧长 = 连接总量，弦宽 = 两个模块之间的量`;
+  const x = document.createElement('button'); x.className = 'x'; x.textContent = '关闭'; x.onclick = () => box.remove(); h.appendChild(x); box.appendChild(h);
+  const vw = innerWidth - 60, vh = innerHeight - 150, cols = lone.length ? Math.ceil(lone.length / Math.max(1, Math.floor((vh - 40) / 30))) : 0;
+  const side = cols * 190, Rr = Math.max(120, Math.min((vw - side) / 2 - 150, vh / 2 - 120)), cx = Rr + 150, cy = vh / 2;
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); svg.setAttribute('width', vw); svg.setAttribute('height', vh);
+  const add = (tag, at, txt, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; (parent || svg).appendChild(e); return e; };
+  const pad = ring.length > 1 ? 0.012 : 0, sum = ring.reduce((s, m) => s + tot[m.id], 0) || 1, span = 2 * Math.PI - pad * ring.length;
+  const arc = {}; let a0 = -Math.PI / 2;
+  ring.forEach(m => { const w = span * tot[m.id] / sum; arc[m.id] = { a0, a1: a0 + w, cur: a0 }; a0 += w + pad; });
+  const pt = (a, r) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r], f = (p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+  // 每个模块的弧上按圆环顺序分给各条弦，弦宽两端相同（= 两个模块之间的总量），颜色 = 来源模块
+  const pos = new Map(ring.map((m, i) => [m.id, i])), seg = {};
+  ring.forEach(m => { const mine = E.filter(e => e.a === m.id || e.b === m.id).sort((p, q) => {
+      const o = (e) => ((pos.get(e.a === m.id ? e.b : e.a) - pos.get(m.id)) + ring.length) % ring.length; return o(q) - o(p); });
+    mine.forEach(e => { const A = arc[m.id], w = (A.a1 - A.a0) * e.n / tot[m.id]; (seg[m.id] = seg[m.id] || new Map()).set(e, [A.cur, A.cur + w]); A.cur += w; }); });
+  const gR = add('g', { class: 'ribbons' }), gA = add('g', { class: 'arcs' });
+  E.forEach(e => {
+    const [s0, s1] = seg[e.a].get(e), [t0, t1] = seg[e.b].get(e), s = byId[e.src || e.a];
+    const d = `M${f(pt(s0, Rr))}A${Rr} ${Rr} 0 ${s1 - s0 > Math.PI ? 1 : 0} 1 ${f(pt(s1, Rr))}Q${cx} ${cy} ${f(pt(t0, Rr))}A${Rr} ${Rr} 0 ${t1 - t0 > Math.PI ? 1 : 0} 1 ${f(pt(t1, Rr))}Q${cx} ${cy} ${f(pt(s0, Rr))}Z`;
+    const p = add('path', { d, class: 'rb', fill: `hsl(${s ? s.hue : 200} 62% 62%)`, 'data-a': e.a, 'data-b': e.b }, null, gR);
+    add('title', {}, `${byId[e.a].name} → ${byId[e.b].name}：${e.ab || 0}\n${byId[e.b].name} → ${byId[e.a].name}：${e.ba || 0}${e.runtime ? '\n' + e.label : ''}`, p);
+  });
+  const pick = (m) => { box.remove(); if (m && m.el) showPanel(m, true); };
+  const nm = (m) => { const t = String(m.name || m.id); return t.length > 22 ? '…' + t.slice(-21) : t; };
+  ring.forEach(m => {
+    const { a0: s, a1: t } = arc[m.id], r1 = Rr + 4, r2 = Rr + 18, big = t - s > Math.PI ? 1 : 0;
+    const g = add('g', { class: 'ar', 'data-id': m.id }, null, gA);
+    add('path', { d: `M${f(pt(s, r1))}A${r1} ${r1} 0 ${big} 1 ${f(pt(t, r1))}L${f(pt(t, r2))}A${r2} ${r2} 0 ${big} 0 ${f(pt(s, r2))}Z`, fill: `hsl(${m.hue} 62% 58%)` }, null, g);
+    const mid = (s + t) / 2, lp = pt(mid, r2 + 8), deg = mid * 180 / Math.PI, flip = Math.cos(mid) < 0;
+    add('text', { x: lp[0], y: lp[1], 'text-anchor': flip ? 'end' : 'start', 'dominant-baseline': 'middle', transform: `rotate(${flip ? deg + 180 : deg} ${lp[0]} ${lp[1]})` }, nm(m), g);
+    add('title', {}, `${m.name}：${tot[m.id]}`, g);
+    g.onmouseenter = () => { svg.classList.add('hov'); gR.querySelectorAll('path').forEach(p => p.classList.toggle('on', p.dataset.a === m.id || p.dataset.b === m.id)); };
+    g.onmouseleave = () => svg.classList.remove('hov');
+    g.onclick = () => pick(m);
+  });
+  if (lone.length) {                                                // PBE-36 同样：没连线的整齐码在旁边
+    const rows = Math.max(1, Math.floor((vh - 40) / 30)), x0 = cx + Rr + 170;
+    add('text', { x: x0, y: 14, class: 'lh' }, `没有连接的模块（${lone.length}）`);
+    lone.forEach((m, k) => { const gx = x0 + Math.floor(k / rows) * 190, gy = 26 + (k % rows) * 30, g = add('g', { class: 'lone' });
+      add('rect', { x: gx, y: gy, width: 180, height: 24, rx: 5, fill: '#17131c', stroke: `hsl(${m.hue} 40% 40%)` }, null, g);
+      add('text', { x: gx + 8, y: gy + 16 }, nm(m), g); g.onclick = () => pick(m); });
+  }
+  box.appendChild(svg); document.body.appendChild(box);
+}
+// ----2026-12-19 10:50 新增环形弦图布局 PBE-43e
 function openMatrix() {
   document.getElementById('mx')?.remove();
   const ms = CODE_MODS.filter(m => m.kind !== 'entry').sort((a, b) => String(a.root).localeCompare(String(b.root))), ix = new Map(ms.map((m, i) => [m.id, i]));
@@ -1152,13 +1216,13 @@ function openMatrix() {
   box.appendChild(svg); document.body.appendChild(box);
 }
 const latestBtn = document.createElement('button'); latestBtn.id = 'btnLatest'; latestBtn.textContent = '转到最新'; latestBtn.style.display = 'none';
-latestBtn.onclick = gotoLatest; $('btnMode').after(latestBtn); latestBtn.after(allBtn); allBtn.after(mxBtn); edgeBtns();
+latestBtn.onclick = gotoLatest; $('btnMode').after(latestBtn); latestBtn.after(lineBtn); lineBtn.after(allBtn); allBtn.after(mxBtn); mxBtn.after(chordBtn); edgeBtns();
 $('btnMode').onclick = () => {
   mode = LIVE && !DOC_COLS.length && mode!=='manual' ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
   $('btnMode').textContent = { code: '代码模块模式', manual: LIVE?'手册文件模式':'手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
   $('panel').classList.remove('on'); focusId = null; drawBoard(); renderTasks(); fitView();
-  latestBtn.style.display = mode === 'git' ? '' : 'none'; edgeBtns(); document.getElementById('mx')?.remove();
+  latestBtn.style.display = mode === 'git' ? '' : 'none'; edgeBtns(); document.getElementById('mx')?.remove(); document.getElementById('chord')?.remove();
   Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; });
   prevView = [vx, vy, vs];
   say({ code: '代码模块模式：手册不在这里显示，默认是所有范围的共同部分', manual: '手册条目模式：横排列出手册，点条目展开', git: 'git 树模式：点提交看 diff；这个模式不画范围' }[mode]);
@@ -1182,7 +1246,8 @@ if (!LIVE) {
 
 // ---------- 初始化 ----------
 // ----2026-12-19 00:01 后续快照也更新模块、手册和 Git 树 BH-80s
-function updateLiveModules(mods, edges, docs) {
+function updateLiveModules(mods, edges, docs, probe) {
+  STATIC_EDGES.length = 0; STATIC_EDGES.push(...(edges || [])); PROBE_EDGES.length = 0; PROBE_EDGES.push(...(probe || []));
   CODE_MODS.length=0;
   for(const key of Object.keys(CODE_BY)) delete CODE_BY[key];
   mods.forEach((m,i)=>{
@@ -1191,8 +1256,11 @@ function updateLiveModules(mods, edges, docs) {
     CODE_MODS.push(node); CODE_BY[m.id]=node;
   });
   CODE_EDGES.length=0; (edges||[]).forEach(e=>{ if(CODE_BY[e.a]&&CODE_BY[e.b]) CODE_EDGES.push(e); });   // PBE-29
-  try { edgeBtns(); } catch (err) {}   // PBE-41：按钮在载入后才建好
+  const ok = (e) => CODE_BY[e.a] && CODE_BY[e.b];
+  STATIC_EDGES.splice(0, STATIC_EDGES.length, ...STATIC_EDGES.filter(ok)); PROBE_EDGES.splice(0, PROBE_EDGES.length, ...PROBE_EDGES.filter(ok));
   autoLayout(CODE_MODS,CODE_EDGES);
+  if (lineMode === 'runtime') useLines('runtime');                   // PBE-44：排版按静态引用，画线按当前模式
+  try { edgeBtns(); } catch (err) {}   // PBE-41：按钮在载入后才建好
   const old={...ENTRY};
   DOC_COLS.length=0; MAN_EDGES.length=0;
   for(const map of [ENTRY,CODE2DOC])for(const key of Object.keys(map))delete map[key];

@@ -729,7 +729,7 @@ async def h_collab(s, m):
 
 
 HANDLERS = {
-    "conflict.report":h_collab, "smoke.report":h_collab, "smoke.list":h_collab, "task.update":h_collab, "conflict.negotiate":h_collab,
+    "conflict.report":h_collab, "smoke.report":h_collab, "probe.report":h_collab, "smoke.list":h_collab, "task.update":h_collab, "conflict.negotiate":h_collab,
     "ping": h_ping, "subscribe": h_subscribe, "bundle.put": h_put, "pull": h_pull,
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,

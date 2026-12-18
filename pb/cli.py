@@ -158,6 +158,52 @@ def _plain(res):
     print(json.dumps({k: v for k, v in res.items() if k != "agent_message"}, ensure_ascii=False, indent=1))
 
 
+def _probe(a, c) -> int:
+    """PBD-31：读探测记录、汇总、经守护进程上报。"""
+    import subprocess
+    import time as _t
+    from pbcore import probe
+    offs = os.path.join(a.repo, "work", "state", "probe-offsets.json")
+
+    def push(path, since):
+        agg = probe.parse_lines(probe.read_new(path, offs if since else None))
+        if not agg:
+            return {"ok": True, "pairs": 0}
+        res = c.call("probe", lane=a.lane, pairs=probe.to_pairs(agg))
+        return {**res, "pairs": len(agg)} if isinstance(res, dict) else res
+
+    if a.action == "push":
+        if not a.target or not os.path.isfile(a.target):
+            print("用法：pb probe push <记录文件> [--since]"); return 2
+        res = push(a.target, a.since)
+        _out(res, a.json, lambda r: print(f"上报 {r.get('pairs', 0)} 对文件之间的调用"))
+        return 0 if res.get("ok") else 1
+    if a.action == "watch":
+        if not a.target:
+            print("用法：pb probe watch <记录文件> [--every 秒]"); return 2
+        print(f"跟着 {a.target} 的新内容，每 {a.every:g} 秒上报一次，Ctrl+C 停")
+        try:
+            while True:
+                if os.path.isfile(a.target):
+                    r = push(a.target, True)
+                    if r.get("pairs"):
+                        print(_t.strftime("%H:%M:%S"), "上报", r["pairs"], "对", "" if r.get("ok") else r.get("error", ""))
+                _t.sleep(max(1.0, a.every))
+        except KeyboardInterrupt:
+            return 0
+    rest = [x for x in ([a.target] if a.target else []) + list(a.rest) if x != "--"]
+    if not rest:
+        print("用法：pb probe python [--out 记录文件] -- 脚本 参数…"); return 2
+    out = a.out or os.path.join(a.repo, "work", "state", "probe-python.ndjson")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    pkg = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "PYTHONPATH": pkg + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    code = subprocess.call([sys.executable, "-m", "pbcore.probe", out, a.repo, *rest], env=env)
+    res = push(out, False) if os.path.isfile(out) else {"ok": False, "error": "no_trace"}
+    _out(res, a.json, lambda r: print(f"程序退出码 {code}；上报 {r.get('pairs', 0)} 对文件之间的调用"))
+    return code or (0 if res.get("ok") else 1)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="pb", description="逑比德协作板客户端")
     ap.add_argument("--repo", default=".")
@@ -187,6 +233,13 @@ def main(argv=None) -> int:
     p.add_argument("--cmd", default="")
     p.add_argument("--ms", type=int, default=0)
     p.add_argument("--list", metavar="代码块")
+    p = sub.add_parser("probe", help="运行时探测（PBD-31）：push <记录> / watch <记录> / python -- 脚本 参数")
+    p.add_argument("action", choices=["push", "watch", "python"])
+    p.add_argument("target", nargs="?", default="")
+    p.add_argument("rest", nargs=argparse.REMAINDER)
+    p.add_argument("--since", action="store_true", help="只上报上次之后新增的记录")
+    p.add_argument("--every", type=float, default=10.0)
+    p.add_argument("--out", default="")
     p = sub.add_parser("task", help="任务：publish / list / get / claim / confirm / release / range")
     p.add_argument("action", choices=["publish", "list", "get", "claim", "confirm", "release", "range"])
     p.add_argument("task", nargs="?", default="")
@@ -286,6 +339,8 @@ def main(argv=None) -> int:
             res = c.call("commit", lane=a.lane, intent=a.intent, files=a.files, refs=a.ref, done=not a.keep,
                          reverts=a.revert)
             return _out(res, a.json, r_commit)
+        if a.cmd == "probe":
+            return _probe(a, c)
         if a.cmd == "smoke":
             if a.list:
                 return _out(c.call("smoke_list", lane=a.lane, module=a.list), a.json, _plain)

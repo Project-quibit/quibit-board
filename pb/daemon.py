@@ -965,6 +965,9 @@ class Daemon:
             req["range"] = list(range)
         return await self.collab_request("task.update", req)
 
+    async def op_probe(self, lane, pairs=None, **_):        # PBD-31 / PBS-35：运行时探测
+        return await self.collab_request("probe.report", dict(pairs=list(pairs or [])[:2000]))
+
     async def op_smoke_list(self, lane, module="", **_):     # PB-65：每个代码块最新两条冒烟记录
         return await self.collab_request("smoke.list", dict(module=module))
 
@@ -1221,7 +1224,7 @@ class Daemon:
     OPS = {"area": op_area, "declare": op_declare, "commit": op_commit, "release": op_release, "status": op_status,
            "pull": op_pull, "log": op_log, "sync_wait": op_sync_wait, "ping": op_ping, "shutdown": op_shutdown,
            "smoke": op_smoke, "task": op_task, "negotiate": op_negotiate,
-           "smoke_list": op_smoke_list, "seed": op_seed}
+           "smoke_list": op_smoke_list, "seed": op_seed, "probe": op_probe}
 
     async def ipc_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:
