@@ -17,7 +17,9 @@ const hashS = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.c
 // ---------- 个人形象 ----------
 // PB-57: hosted demos keep all changes in this document only.
 const offline = location.protocol === 'file:';
-$('restartDemo').onclick = () => location.reload();
+const LIVE = window.PB_LIVE || null;   // PB-68：实时大屏，数据来自快照，第一版只读
+const liveRO = () => { say('实时大屏第一版只读：领取、改范围、指派请用轻量客户端'); return true; };
+if ($('restartDemo')) $('restartDemo').onclick = () => location.reload();
 if (matchMedia('(max-width:760px)').matches) document.body.classList.add('fold');
 const KEY = 'pb-my-avatar';
 let mine;
@@ -41,7 +43,7 @@ const W = 220, H = 96;
 const CODE_MODS = window.PB_MODULES.mods.map(m => ({ ...m, files: [m.root, m.files] }));
 const CODE_EDGES = window.PB_MODULES.edges;
 // PB-58：仅用于演示的工作区，不代表仓库权限。
-const demoAreas = [
+const demoAreas = LIVE ? [] : [
   {key:'A', label:'交互', color:'#65cbfc', ids:['ui','mocap','art','launch']},
   {key:'B', label:'推理', color:'#ce9bff', ids:['mocap','poser','train','up4','tha3']},
   {key:'C', label:'交付', color:'#ffc674', ids:['launch','pkg','docs','hf','art']}
@@ -142,13 +144,13 @@ function autoLayout(mods, edges) {
   const x0 = Math.min(...mods.map(m => m.x)), y0 = Math.min(...mods.map(m => m.y));
   mods.forEach(m => { m.x = Math.round(m.x - x0 + 40); m.y = Math.round(m.y - y0 + 40); });
 }
-const TASKS_SEED = [{ range: ['mocap', 'ui'], claimer: 'b' }, { range: ['poser', 'pkg'] }];   // 与下面 TASKS 的初始范围一致
+const TASKS_SEED = LIVE ? [] : [{ range: ['mocap', 'ui'], claimer: 'b' }, { range: ['poser', 'pkg'] }];   // 与下面 TASKS 的初始范围一致
 autoLayout(CODE_MODS, CODE_EDGES);
-const CODE2DOC = { launch: 'PP', ui: 'UD', mocap: 'TQ', poser: 'CM', train: 'CM', up4: 'CM', tha3: 'TQ', pkg: 'AL', art: 'BH', docs: 'TQ', hf: 'AL' };
+const CODE2DOC = LIVE ? {} : { launch: 'PP', ui: 'UD', mocap: 'TQ', poser: 'CM', train: 'CM', up4: 'CM', tha3: 'TQ', pkg: 'AL', art: 'BH', docs: 'TQ', hf: 'AL' };
 
 // ---------- 数据：手册条目模式，横排列出手册（PB-42） ----------
 const MANS = window.PB_MANUALS;
-const DOC_COLS = [   // 示例项目的文档，按二级标题切成条目（tools/gen_sample_project.py）
+const DOC_COLS = LIVE ? [] : [   // 示例项目的文档，按二级标题切成条目（tools/gen_sample_project.py）
   { id: 'CM', name: '代码地图（CM）', entries: null },
   { id: 'BH', name: 'Bug 热点（BH）', entries: null },
   { id: 'TQ', name: '排障问答（TQ）', entries: null },
@@ -196,6 +198,7 @@ function addMember(k, name, cfg, state, extra) {
   M[k] = Object.assign({ k, name, cfg, state, x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, script: [], ph: Math.random() * 6.28, mod: null, entry: null, task: null, carry: null, lastR: -1e9, hitT: -9, gT: -9, gNext: 5 + Math.random() * 20 }, extra || {});
 }
 const C = (seed, sym, acc, rot) => PBAvatar.makeConfig(seed, { sym: SYM(sym), acc: acc || [], rot: rot || 0 });
+if (!LIVE) {
 addMember('a', '成员甲', C('成员-甲', [[4, '甲']]), 'orbit', { mod: 'launch', entry: 'PP:PP-1' });
 addMember('b', '成员乙', C('成员-乙', [[1, 'B'], [4, 'β']], [{ kind: 'antenna' }], 1), 'box', { mod: 'mocap', entry: 'TQ:TQ-3', task: 'pb-7f3a' });
 addMember('c', 'Mika', C('mika', [[0, '♪'], [3, 'M']], [{ kind: 'halo' }]), 'orbit', { mod: 'poser', entry: 'CM:CM-2' });
@@ -203,21 +206,25 @@ addMember('d', '成员丁', C('成员-丁', [[5, '丁']], [{ kind: 'crown' }], 2
 addMember('e', '美术小林', C('xiaolin', [[0, '🎨'], [2, '林']], [{ kind: 'orbit' }]), 'orbit', { mod: 'art', entry: 'BH:BH-1' });
 addMember('i', 'Nora', C('nora', [[1, 'N'], [3, '✦']]), 'wander');
 addMember('j', '成员庚', C('成员-庚', [[2, '庚']], [], 3), 'wander');
+}
 addMember('me', '我', mine, 'wander');
+if (!LIVE) {
 addMember('f', '成员戊', C('成员-戊', [[4, '戊']]), 'rest');
 addMember('g', 'Kai', C('kai', [[1, 'K']], [{ kind: 'antenna' }]), 'rest');
 addMember('h', '成员己', C('成员-己', [[0, '己'], [3, '☾']], [{ kind: 'halo' }], 5), 'rest');
+}
+if (LIVE) window.PBLiveInit(M, addMember);
 Object.values(M).forEach(m => { if (m.state === 'rest') m.offline = true; });
 const hue = (m) => `hsl(${m.cfg.hue} 70% 68%)`;
-const SLOTS = 6;   // 演示团队的空位数（PB-18）；还没上线的人不计入（PB-40-3）
+const SLOTS = LIVE ? 99 : 6;   // 演示团队的空位数（PB-18）；还没上线的人不计入（PB-40-3）
 const usedSlots = () => Object.values(M).filter(m => !m.offline && (m.state === 'orbit' || m.state === 'box')).length;
 
-const TASKS = [
+const TASKS = LIVE ? [] : [
   { id: 'pb-7f3a', title: '面捕转换输出新 pose 格式', desc: '主 UI 与面捕转换之间的 pose 向量加上眨眼置信度', state: 'claimed', poster: 'd', claimer: 'b', range: ['mocap', 'ui'], src: 'claimed' },
   { id: 'pb-2c91', title: '统一 TensorRT 引擎缓存目录', desc: '缓存路径写进同一份配置，THA4 推理与打包脚本同时改', state: 'pending', poster: 'a', range: ['poser', 'pkg'], src: 'auto' },
   { id: 'pb-91e0', title: '透明输出窗换配色', desc: '加载动画与输出窗边框跟随新的配色', state: 'pending', poster: 'e', range: null, src: 'none', guess: ['art', 'ui'] }
 ];
-M.b.carry = TASKS[0];
+if (!LIVE) M.b.carry = TASKS[0];
 const SRC = { auto: '发布时自动画', claimed: '领取后补画', manual: '手动画', none: '未画' };
 
 // ---------- 视图与坐标 ----------
@@ -286,6 +293,7 @@ function layoutEdges() {
 let mdrag = null, dragMoved = false;
 // ----2026-12-18 17:43 避免切换滞后、文字遮挡和选中错位 BH-11s
 function toggleMyTask(t) {
+  if (LIVE) return liveRO();
   if (!t || (t.busy && !t.claimer) || t.unlisted) return;
   if (M.me.task === t.id) {
     leaveTask(M.me);
@@ -310,7 +318,7 @@ function renderRanges() {
   if (mode === 'git') return;
   TASKS.forEach(t => {
     if (!t.range || t.unlisted) return;
-    const bs = boxesFor(t.range), col = t.state === 'claimed' ? hue(M[t.claimer]) : '#6b7580';
+    const bs = boxesFor(t.range), col = t.state === 'claimed' && M[t.claimer] ? hue(M[t.claimer]) : '#6b7580';
     const gg = mk('g', { class: 'range' }, g);
     gg.dataset.task = t.id;
     gg.addEventListener('dblclick', e => {
@@ -589,6 +597,7 @@ function endSel() {
     return;
   }
   if (Math.min(b.w,b.h) < Math.max(4,Math.min(12,12*vs))) return;
+  if (LIVE) return liveRO();
   if (mode !== 'code') return say('任务范围在「代码模块」模式下画（手册和 git 模式只看）');
   const ids = [...new Set(selMods(b).map(m => m.id))];
   if (!ids.length) return say('框里没有模块，没有建任务');
@@ -616,6 +625,7 @@ window.addEventListener('mousemove', (e) => {
 function endRangeDrag() {
   const { t, gg, x0, y0, dx, dy } = rdrag; rdrag = null;
   if (Math.hypot(dx, dy) < 5) { if (gg) gg.removeAttribute('transform'); return focusTask(t); }
+  if (LIVE) { renderRanges(); return liveRO(); }
   if (mode !== 'code') { renderRanges(); return say('任务范围在「代码模块」模式下拖动（手册和 git 模式只看）'); }
   const bs = boxesC(t.range)[0];
   const b = { x: bs.x0 + dx + 18 * vs, y: bs.y0 + dy + 30 * vs, w: bs.x1 - bs.x0 - 36 * vs, h: bs.y1 - bs.y0 - 48 * vs };   // 去掉 boxFor 的留边，只算框里面
@@ -632,6 +642,7 @@ function endRangeDrag() {
 window.addEventListener('mouseup', (e) => { if (adrag) return dragAvatarEnd(e); if (rdrag) return endRangeDrag(); if (sel) endSel(); if (mdrag) dragMoved = mdrag.moved; mdrag = null; pan = null; });
 
 // ---------- 任务栏 ----------
+const nm = (k) => (M[k] ? M[k].name : (k || '—'));
 function renderTasks() {
   const box = $('tasks');
   TASKS.filter(t => !t.unlisted).forEach(t => {
@@ -642,9 +653,9 @@ function renderTasks() {
     c.appendChild(div('id', t.id + (t.state === 'claimed' ? ' · 虚影' : '')));
     c.appendChild(div('ti', t.title));
     const rs = t.range ? '范围：' + viewIds(t.range).map(nameOf).join('、') + '（' + SRC[t.src] + '）' : '范围：未画';
-    c.appendChild(div('st', (t.state === 'pending' ? '待领取' : '已被 ' + M[t.claimer].name + ' 领取') + ' · ' + rs));
+    c.appendChild(div('st', (t.state === 'pending' ? '待领取' : '已被 ' + nm(t.claimer) + ' 领取') + ' · ' + rs));
     if (M.me.task === t.id) c.appendChild(div('st', t.claimer === 'me' ? '我已领取' : '我已加入'));
-    c.appendChild(div('more', `描述：${t.desc}\n发布者：${M[t.poster].name}\n领取者：${t.claimer ? M[t.claimer].name : '—'}`));
+    c.appendChild(div('more', `描述：${t.desc}\n发布者：${nm(t.poster)}\n领取者：${t.claimer ? nm(t.claimer) : '—'}`));
     c.classList.toggle('ghost', t.state === 'claimed'); c.classList.toggle('open', open);
     box.appendChild(c);
   });
@@ -662,7 +673,7 @@ const toAgent = (m, line) => toast(`→ ${m.name} 的轻量客户端：${line}`)
 const fromAgent = (m, text) => toast(`← ${m.name} 的 agent：${text}`, 'in');
 
 // ---------- 形象层 ----------
-Object.values(M).forEach(m => {
+function initAvatar(m) {
   m.g = mk('g', {}, $('fxAv')); m.holder = mk('g', {}, m.g);
   m.bub = mk('g', { display: 'none' }, m.g);
   mk('rect', { x: 16, y: -38, width: 54, height: 17, rx: 8.5, class: 'bub', stroke: hue(m) }, m.bub);
@@ -670,7 +681,8 @@ Object.values(M).forEach(m => {
   m.nameT = mk('text', { x: 0, y: 30, 'text-anchor': 'middle', class: 'avname' }, m.g); m.nameT.textContent = m === M.me ? '我' : m.name;   // PB-52-6
   m.tag = mk('text', { x: 0, y: 42, 'text-anchor': 'middle', class: 'avtag' }, m.g);
   m.line = mk('path', { class: 'tline', stroke: hue(m), display: 'none' }, $('fxLines'));
-});
+}
+Object.values(M).forEach(initAvatar);
 // ----2026-12-18 17:39 休息区只定位形象，姓名随形象绘制一次 BH-10s
 function ensureSlot(m) {
   if (m.slot) return;
@@ -853,6 +865,7 @@ function joinTask(m, tk) {
   m.task = tk.id; m.state = 'box'; m.wt = null; renderTasks(); renderRanges();
 }
 function dragAvatarEnd(e) {
+  if (LIVE) { endDrag(); return liveRO(); }
   const a = endDrag(); const m = a.m, x = e.clientX, y = e.clientY, tk = taskBoxAt(x, y);
   if (inRest(x, y)) return;
   if (m.state === 'rest') {                       // 提醒上线；拖进框 = 上线后接手
@@ -927,7 +940,7 @@ $('btnWake').onclick = () => {
   comeOnline(m); say(`${m.name}：上线，开始游荡`);
 };
 $('btnMode').onclick = () => {
-  mode = { code: 'manual', manual: 'git', git: 'code' }[mode];
+  mode = LIVE ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
   $('btnMode').textContent = { code: '代码模块模式', manual: '手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
   $('panel').classList.remove('on'); drawBoard(); renderTasks(); fitView();
@@ -939,7 +952,7 @@ $('btnMode').onclick = () => {
 
 // ----2026-12-18 17:43 避免切换滞后、文字遮挡和选中错位 BH-11e
 // ---------- 好友（PB-46） ----------
-{
+if (!LIVE) {
   const FR = [['Nora', '在线'], ['Kai', '休息中'], ['老周', '离线'], ['Ivy', '离线']];
   const p = $('p-friends');
   p.appendChild(div('ph', '好友'));
@@ -953,6 +966,7 @@ $('btnMode').onclick = () => {
 }
 
 // ---------- 初始化 ----------
+if (LIVE) window.PBLiveHooks = { M, TASKS, addMember, initAvatar, renderTasks, renderRanges, drawBoard, ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
 drawBoard(); renderTasks();
 fitView();
 window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });

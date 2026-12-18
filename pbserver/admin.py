@@ -67,6 +67,11 @@ def _web(st, args) -> int:
             out = st.invite_redeem(args.account, args.arg)
             if out is None:
                 out = {"error": "invalid"}
+        elif args.op == "leave":                      # WEB-48：--arg 团队 ID
+            out = st.team_leave(args.arg, args.account)
+        elif args.op == "link":                       # PBS-26：--arg 团队 ID，--name repo:owner/name 或 org:name
+            kind, _, name = args.name.partition(":")
+            out = st.team_link(args.arg, args.account, kind, name)
         elif args.op == "teams":
             out = {"teams": st.teams_of(args.account)}
         elif args.op == "enroll":
@@ -106,7 +111,7 @@ def add_parser(sub):
     ex.add_argument("org")
     ex.add_argument("out")
     wb = s2.add_parser("web")
-    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll"])
+    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll", "link", "leave"])
     wb.add_argument("--account", required=True)
     wb.add_argument("--arg", default="")
     wb.add_argument("--name", default="")

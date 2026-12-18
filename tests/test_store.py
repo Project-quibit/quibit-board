@@ -312,3 +312,64 @@ def test_web_team_invite_enroll(tmp_path):   # WEB-45
     with pytest.raises(StoreError):
         st.team_create("a@x.com", "too many")
     st.close()
+
+
+def test_board_snapshot_members_and_isolation(tmp_path):   # PB-68
+    from pbcore import proto
+    from pbserver.store import Store
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    a = st.team_create("a@x.com", "A"); b = st.team_create("b@x.com", "B")
+    mid = st.enroll_web(bytes(range(32)), "a@x.com", "台式机")
+    st.enroll_web(bytes(range(1, 33)), "b@x.com", "别家")
+    snap = st.board_snapshot(a["region"], {mid})
+    assert snap["schema"] == "pbb.1" and [m["name"] for m in snap["members"]] == ["台式机"]
+    assert snap["members"][0]["online"] and snap["members"][0]["account"] == "a"
+    assert [m["name"] for m in st.board_snapshot(b["region"], set())["members"]] == ["别家"]
+    assert st.board_snapshot("nope", set()) is None
+    st.close()
+
+
+def test_team_link_pending(tmp_path):   # PBS-26
+    import pytest
+    from pbcore import proto
+    from pbserver.store import Store, StoreError
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    t = st.team_create("a@x.com", "A")
+    r = st.team_link(t["org"], "a@x.com", "repo", "liketocood345/quibit-board")
+    assert r["state"] == "pending" and len(r["link_state"]) == 32
+    st.team_link(t["org"], "a@x.com", "org", "my-org")
+    assert [x["name"] for x in st.team_info(t["org"])["links"]] == ["liketocood345/quibit-board", "my-org"]
+    for bad in (("repo", "nope"), ("org", "a/b"), ("repo", "a/b.git"), ("x", "a")):
+        with pytest.raises(StoreError):
+            st.team_link(t["org"], "a@x.com", *bad)
+    with pytest.raises(StoreError):
+        st.team_link(t["org"], "b@x.com", "org", "my-org")
+    st.close()
+
+
+def test_team_leave_and_rejoin_24h(tmp_path):   # WEB-48
+    import pytest
+    from pbcore import proto
+    from pbserver.store import Store, StoreError
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    t = st.team_create("a@x.com", "A"); org = t["org"]
+    code = st.invite_create(org, "a@x.com")["code"]
+    assert st.invite_redeem("b@x.com", code)
+    r = st.team_leave(org, "b@x.com")
+    assert r["rejoin_until"] and not st.is_member(org, "b@x.com")
+    st.db.execute("UPDATE invites SET uses_left=0, expires_at=0")      # 原码已失效
+    assert st.invite_redeem("b@x.com", code)["org"] == org             # 24 小时内照样能回来
+    st.db.execute("UPDATE invites SET uses_left=5, expires_at=?", (1e12,))   # 原码重新有效也不行
+    assert st.team_leave(org, "b@x.com")["rejoin_until"] is None      # WEB-48-5：回来过一次
+    assert st.invite_redeem("b@x.com", code) is None
+    code2 = st.invite_create(org, "a@x.com")["code"]
+    assert st.invite_redeem("b@x.com", code2)                          # 新码可以
+    st.team_leave(org, "b@x.com")
+    st.db.execute("UPDATE invites SET uses_left=0, expires_at=0")
+    st.db.execute("UPDATE member_left SET left_at=left_at-90000")      # 超过 24 小时
+    assert st.invite_redeem("b@x.com", code2) is None
+    assert st.invite_redeem("c@x.com", code) is None                  # 别人不能用失效码
+    with pytest.raises(StoreError):
+        st.team_leave(org, "c@x.com")
+    assert st.team_leave(org, "a@x.com")["rejoin_until"] is None      # 建队人没有入队码
+    st.close()

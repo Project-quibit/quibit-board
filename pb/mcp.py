@@ -58,6 +58,18 @@ TOOLS = [
      "cid":{"type":"string"},"note":{"type":"string"}},"required":["action","cid"]}},
     {"name": "status", "description": "查看连接、空位、租约、发件箱、冲突和提醒。",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "web_login", "description": "登录 quibit.work 官网（PB-69，Cookie 会话 30 天）。start 返回发信说明，必须转告操作员由他本人发信；"
+                                       "发完后反复调用 poll 直到 state 不是 pending。成功后自动登记本机。也可 whoami、logout。",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["start", "poll", "whoami", "logout"]},
+         "email": {"type": "string", "description": "start 用：操作员的邮箱"},
+         "device_name": {"type": "string"}}, "required": ["action"]}},
+    {"name": "team_manage", "description": "官网团队：list 列出；create 建队（arg=团队名）；join 用邀请码入队（arg=邀请码）；"
+                                         "invite 生成邀请码（arg=团队 ID）；leave 退出团队（arg=团队 ID，先向操作员确认；24 小时内可凭原邀请码回来一次）；link 把团队关联到 GitHub 仓库或组织（arg=团队 ID，kind=repo|org，name）。需要先 web_login。",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["list", "create", "join", "invite", "leave", "link"]},
+         "arg": {"type": "string"}, "kind": {"type": "string", "enum": ["repo", "org"]},
+         "name": {"type": "string", "description": "owner/仓库 或 组织名"}}, "required": ["action"]}},
 ]
 
 # 工具名只用字母、数字和下划线（PBA-8-4，2026-12-18 14:30 定）：OpenAI 的工具名不允许点号，Cursor 会过滤掉带点号的工具。
@@ -78,6 +90,22 @@ def handle(req: dict, client: Client, lane: str):
         return {"tools": TOOLS}
     if method == "tools/call":
         p = req.get("params", {})
+        if p.get("name") in ("web_login", "team_manage"):   # PB-69：直接调官网，不经守护进程
+            from . import web
+            g = dict(p.get("arguments") or {})
+            try:
+                if p["name"] == "web_login":
+                    act = g.get("action")
+                    res = (web.login_start(g.get("email") or "") if act == "start" else
+                           web.login_poll(g.get("device_name") or "") if act == "poll" else
+                           web.whoami() if act == "whoami" else web.logout() if act == "logout" else
+                           {"ok": False, "error": "bad_action"})
+                else:
+                    res = web.team(g.get("action") or "", g.get("arg") or "", g.get("kind") or "", g.get("name") or "")
+            except Exception as e:
+                res = {"ok": False, "error": type(e).__name__}
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
+                    "isError": not res.get("ok", True)}
         op = OPS.get(p.get("name"))
         if op is None:
             raise ValueError(f"unknown tool {p.get('name')}")

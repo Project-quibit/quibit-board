@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -623,6 +623,19 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
     async def healthz(request):
         return PlainTextResponse("ok")
 
+    async def local_board(request):   # PB-68：只给本机主页进程用；经隧道来的请求带 Cloudflare 头，一律拒绝
+        h = request.headers
+        if (request.client is None or request.client.host not in ("127.0.0.1", "::1")
+                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor"))):
+            return PlainTextResponse("", status_code=404)
+        region = request.path_params["region"]
+        online = {m for m, ss in hub.by_machine.items() if any(region in getattr(x, "regions", {}) for x in ss)}   # 只算连着这个区域的
+        loop = asyncio.get_running_loop()
+        snap = await loop.run_in_executor(hub.dbx, hub.store.board_snapshot, region, online)
+        if snap is None:
+            return PlainTextResponse("", status_code=404)
+        return JSONResponse(snap)
+
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -631,6 +644,6 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         yield
         await hub.shutdown()
 
-    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz)], lifespan=lifespan)
+    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board)], lifespan=lifespan)
     app.state.hub = hub
     return app

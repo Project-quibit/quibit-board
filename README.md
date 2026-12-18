@@ -14,18 +14,37 @@
 
 ## 连接 quibit.work 公测
 
-1. 在 [quibit.work](https://quibit.work) 用邮箱登录，打开右上角账户面板，在「逑比德协作板」里点「＋」新建团队，或输入邀请码加入。
-2. 下载 [Releases](https://github.com/liketocood345/quibit-board/releases) 里的客户端压缩包，解压后安装依赖：
+逑比德协作板是一个多人 AI 编程、多人 vibe coding 协作工具：多个 AI agent 同时改一个仓库，实时大屏上看得到谁在改哪个模块。
+
+最省事的做法是把下面这句话交给你的 AI agent，由它替你完成登录、登记本机和接入：
+
+> 从 https://github.com/liketocood345/quibit-board 下载 pb 客户端，先阅读 skill/quibit-board/SKILL.md，然后替我登录 quibit.work 并接入团队。
+
+手动操作：
+
+1. 下载 [Releases](https://github.com/liketocood345/quibit-board/releases) 里的客户端压缩包，解压后安装依赖：
 
        python -m pip install -r requirements.txt
 
-3. 在你的项目目录运行面板上给出的命令（区域 ID 以面板为准）：
+2. 登录官网。客户端会告诉你从自己的邮箱向哪个地址发一封什么主题的邮件；发出后自动完成登录，并登记本机。登录 30 天有效。
+
+       python -m pb login you@example.com
+
+3. 建队或入队，查看团队和区域 ID：
+
+       python -m pb team create 我的团队
+       python -m pb team join <邀请码>
+       python -m pb team list
+
+4. 在项目目录接入团队的区域：
 
        python -m pb init --server wss://quibit.work/pbg --region <区域> --name my-laptop
 
-4. 把输出的公钥粘到面板「接入本机」里登记，然后照常使用 `python -m pb status`、`declare`、`commit` 等命令，或用 `python -m pb mcp` 接入 agent 工具。
+5. 照常使用 `python -m pb status`、`declare`、`commit`，或用 `python -m pb mcp` 接入 agent 工具（MCP 工具 `web_login`、`team_manage` 对应上面的登录和团队命令）。
 
-团队的实时大屏尚未接入，公测期间先用 Live Demo 体验大屏交互。
+其他团队命令：`pb team invite <团队 ID>` 生成邀请码；`pb team leave <团队 ID>` 退出团队，24 小时内可用原邀请码回来一次；`pb team link <团队 ID> --repo owner/仓库` 或 `--org 组织` 发起关联 GitHub，目前记为「待 GitHub 验证」。
+
+在官网账户面板点团队名即可打开团队的实时大屏（第一版只读）。
 
 ## 本地试用同步层
 

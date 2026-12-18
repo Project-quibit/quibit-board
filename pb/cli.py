@@ -179,6 +179,17 @@ def main(argv=None) -> int:
     sub.add_parser("daemon")
     sub.add_parser("stop")
     sub.add_parser("mcp")
+    p = sub.add_parser("login", help="登录官网（PB-69），成功后自动登记本机")
+    p.add_argument("email")
+    p.add_argument("--name", default="", help="本机设备名，默认主机名")
+    sub.add_parser("logout")
+    sub.add_parser("whoami")
+    p = sub.add_parser("team", help="团队：list / create <名> / join <邀请码> / invite <团队ID> / leave <团队ID> / link <团队ID> --repo|--org")
+    p.add_argument("action", choices=["list", "create", "join", "invite", "link", "leave"])
+    p.add_argument("arg", nargs="?", default="")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--repo", default="")
+    g.add_argument("--org", default="")
     a = ap.parse_args(argv)
 
     if a.cmd == "init":
@@ -188,6 +199,27 @@ def main(argv=None) -> int:
 
         dmain(a.repo)
         return 0
+    if a.cmd in ("login", "logout", "whoami") or (a.cmd == "team" and a.action in ("list", "create", "join", "invite", "link", "leave")):
+        from . import web
+
+        if a.cmd == "login":
+            try:
+                res = web.login_wait(a.email, a.name, say=lambda m: None if a.json else print(m))
+            except KeyboardInterrupt:
+                return 130
+            except Exception as e:
+                res = {"ok": False, "error": type(e).__name__}
+        elif a.cmd == "logout":
+            res = web.logout()
+        elif a.cmd == "whoami":
+            res = web.whoami()
+        else:
+            if a.action == "link" and not (a.repo or a.org):
+                print("用法：pb team link <团队ID> --repo owner/仓库  或  --org 组织")
+                return 2
+            res = web.team(a.action, a.arg, "repo" if a.repo else "org" if a.org else "", a.repo or a.org)
+        _out(res, a.json, _plain)
+        return 0 if res.get("ok") else 1
     if a.cmd == "mcp":
         from .mcp import serve
 

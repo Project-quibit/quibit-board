@@ -39,6 +39,17 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE TABLE IF NOT EXISTS team_meta (
   org_id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS member_join (
+  org_id TEXT NOT NULL, account_id TEXT NOT NULL, code_hash TEXT, rejoined INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS member_left (
+  org_id TEXT NOT NULL, account_id TEXT NOT NULL, code_hash TEXT, left_at REAL NOT NULL, blocked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS team_links (
+  org_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
+  state_hash TEXT NOT NULL, created_by TEXT NOT NULL, created_at REAL NOT NULL,
+  PRIMARY KEY (org_id, kind, name)
+);
 CREATE TABLE IF NOT EXISTS invites (
   code_hash TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
   expires_at REAL NOT NULL, uses_left INTEGER NOT NULL
@@ -337,8 +348,37 @@ class Store:
         self.db.execute("INSERT INTO invites VALUES (?,?,?,?,?)", (self._code_hash(code), org, account, exp, uses))
         return {"code": code, "expires_at": exp, "uses": uses}
 
+    REJOIN_WINDOW = 24 * 3600   # WEB-48-3
+
+    def team_leave(self, org: str, account: str) -> dict:
+        """WEB-48：主动退出；记下当初的邀请码，24 小时内凭它重新加入。"""
+        if not self.is_member(org, account):
+            raise StoreError("not a member")
+        j = self.db.execute("SELECT code_hash, rejoined FROM member_join WHERE org_id=? AND account_id=?", (org, account)).fetchone()
+        blocked = 1 if j and j["rejoined"] else 0   # WEB-48-5：回来过一次，再退就不能凭原码回来
+        self.db.execute("DELETE FROM org_members WHERE org_id=? AND account_id=?", (org, account))
+        self.db.execute("DELETE FROM member_join WHERE org_id=? AND account_id=?", (org, account))
+        self.db.execute("INSERT OR REPLACE INTO member_left VALUES (?,?,?,?,?)",
+                        (org, account, j["code_hash"] if j else None, time.time(), blocked))
+        self.audit("team.leave", detail=account + (" (final)" if blocked else ""))
+        ok = j and j["code_hash"] and not blocked
+        return {"org": org, "left": True, "rejoin_until": time.time() + self.REJOIN_WINDOW if ok else None}
+
     def invite_redeem(self, account: str, code: str) -> dict | None:
         now = time.time()
+        ch = self._code_hash(code or "")
+        if self.db.execute("SELECT 1 FROM member_left WHERE account_id=? AND code_hash=? AND blocked=1",
+                           (account, ch)).fetchone():
+            return None   # WEB-48-5
+        back = self.db.execute("SELECT org_id FROM member_left WHERE account_id=? AND code_hash=? AND left_at>?",
+                               (account, ch, now - self.REJOIN_WINDOW)).fetchone()
+        if back:   # WEB-48-3：24 小时内凭原邀请码回来，不看有效期、不扣次数
+            org = back["org_id"]
+            self.member_add(org, account)
+            self.db.execute("INSERT OR REPLACE INTO member_join VALUES (?,?,?,1)", (org, account, ch))
+            self.db.execute("DELETE FROM member_left WHERE org_id=? AND account_id=?", (org, account))
+            self.audit("team.rejoin", detail=account)
+            return self.team_info(org)
         self.db.execute("DELETE FROM invites WHERE expires_at<=? OR uses_left<=0", (now,))
         row = self.db.execute("SELECT org_id FROM invites WHERE code_hash=?", (self._code_hash(code or ""),)).fetchone()
         if not row:
@@ -347,6 +387,8 @@ class Store:
         if not self.is_member(org, account):
             self.db.execute("UPDATE invites SET uses_left=uses_left-1 WHERE code_hash=?", (self._code_hash(code),))
             self.member_add(org, account)
+            self.db.execute("INSERT OR REPLACE INTO member_join VALUES (?,?,?,0)", (org, account, self._code_hash(code)))
+            self.db.execute("DELETE FROM member_left WHERE org_id=? AND account_id=?", (org, account))
             self.audit("team.join", detail=account)
         return self.team_info(org)
 
@@ -354,11 +396,95 @@ class Store:
         m = self.db.execute("SELECT name FROM team_meta WHERE org_id=?", (org,)).fetchone()
         n = self.db.execute("SELECT COUNT(*) FROM org_members WHERE org_id=?", (org,)).fetchone()[0]
         regs = [r["id"] for r in self.db.execute("SELECT id FROM region_index WHERE org_id=? ORDER BY id", (org,))]
-        return {"org": org, "name": m["name"] if m else org, "members": n, "regions": regs}
+        links = [dict(kind=r["kind"], name=r["name"], state=r["state"]) for r in
+                 self.db.execute("SELECT kind, name, state FROM team_links WHERE org_id=? ORDER BY rowid", (org,))]
+        return {"org": org, "name": m["name"] if m else org, "members": n, "regions": regs, "links": links}
+
+    LINK_RE = {"repo": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}", "org": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"}
+
+    def team_link(self, org: str, account: str, kind: str, name: str) -> dict:
+        """PBS-26：只记录待验证的关联，等 GitHub 安装回调核对（TD-12,18,22,55,1,001）。"""
+        import hashlib, re as _re
+        if not self.is_member(org, account):
+            raise StoreError("not a member")
+        if kind not in self.LINK_RE or not _re.fullmatch(self.LINK_RE[kind], name or "") or name.endswith(".git"):
+            raise StoreError("bad link")
+        n = self.db.execute("SELECT COUNT(*) FROM team_links WHERE org_id=?", (org,)).fetchone()[0]
+        old = self.db.execute("SELECT state FROM team_links WHERE org_id=? AND kind=? AND lower(name)=lower(?)", (org, kind, name)).fetchone()
+        if not old and n >= 20:
+            raise StoreError("link limit")
+        state = os.urandom(16).hex()
+        sh = hashlib.sha256(state.encode()).hexdigest()
+        if old:
+            self.db.execute("UPDATE team_links SET state_hash=?, created_by=?, created_at=? WHERE org_id=? AND kind=? AND lower(name)=lower(?)",
+                            (sh, account, time.time(), org, kind, name))
+        else:
+            self.db.execute("INSERT INTO team_links VALUES (?,?,?,?,?,?,?)", (org, kind, name, "pending", sh, account, time.time()))
+        self.audit("team.link", detail=f"{account} {kind}:{name}")
+        return {"kind": kind, "name": name, "state": old["state"] if old else "pending", "link_state": state}
 
     def teams_of(self, account: str) -> list:
         orgs = [r["org_id"] for r in self.db.execute("SELECT org_id FROM org_members WHERE account_id=? ORDER BY org_id", (account,))]
         return [self.team_info(o) for o in orgs]
+
+    def board_snapshot(self, region: str, online: set, now: float | None = None) -> dict | None:
+        """PB-68 / PBV-16 第一版：大屏只拿原始数据，状态由浏览器推导。"""
+        now = time.time() if now is None else now
+        t = self._t(region)
+        org = self._org_of(region)
+        if t is None:
+            return None
+        accounts = [r["account_id"] for r in self.db.execute("SELECT account_id FROM org_members WHERE org_id=?", (org,))]
+        devs = []
+        for a in accounts:
+            devs += self.db.execute("SELECT machine_id, account_id, name FROM devices WHERE account_id=? AND revoked_at IS NULL",
+                                    (a,)).fetchall()
+        members = []
+        for d in devs:
+            mid = d["machine_id"]
+            last = t.execute("SELECT seq, t_server, steps FROM bundles_hot WHERE region_id=? AND machine_id=? ORDER BY seq DESC LIMIT 1",
+                             (region, mid)).fetchone()
+            files, intent, add, dele, last_t, seq = [], "", 0, 0, 0.0, 0
+            if last:
+                last_t, seq = last["t_server"], last["seq"]
+                for st in cbor.loads(last["steps"], canonical=False) or []:
+                    if isinstance(st, (bytes, bytearray)):   # 每一步是单独编码的 CBOR
+                        try:
+                            st = cbor.loads(bytes(st), canonical=False)
+                        except Exception:
+                            continue
+                    if isinstance(st, dict):
+                        intent = st.get("intent") or intent
+                        for f in st.get("files") or []:
+                            if isinstance(f, dict) and isinstance(f.get("path"), str):
+                                if f["path"] not in files:
+                                    files.append(f["path"])
+                                add += int(f.get("add") or 0); dele += int(f.get("del") or 0)
+            ar = t.execute("SELECT globs, t FROM areas WHERE region_id=? AND machine_id=?", (region, mid)).fetchone()
+            sl = t.execute("SELECT acquired_at, last_bundle_at FROM slots WHERE region_id=? AND machine_id=?", (region, mid)).fetchone()
+            ls = t.execute("SELECT path, acquired_at FROM leases WHERE region_id=? AND holder_machine=? AND expires_at>?",
+                           (region, mid, now)).fetchall()
+            acts = [last_t, ar["t"] if ar else 0, sl["last_bundle_at"] or 0 if sl else 0] + [x["acquired_at"] for x in ls]
+            members.append({"id": mid, "name": d["name"], "account": d["account_id"].split("@")[0][:24],
+                            "online": mid in online, "last_action": max(acts) or None,
+                            "area": json.loads(ar["globs"]) if ar else [], "slot": bool(sl),
+                            "leases": [x["path"] for x in ls][:32], "files": files[:32],
+                            "intent": privacy.scrub_text(intent, 200), "add": add, "del": dele, "seq": seq})
+        tasks = [dict(id=x[0], title=x[1], members=json.loads(x[2]), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5])
+                 for x in t.execute("SELECT task, title, members, descr, range, poster FROM board_tasks WHERE region=? ORDER BY rowid",
+                                    (region,))]
+        conf = [{"path": (t.execute("SELECT path FROM cells WHERE region_id=? AND cell_id=?", (region, c["cell_id"])).fetchone() or {"path": ""})["path"],
+                 "early": c["machine_early"], "assignee": c["assignee"], "state": c["state"]}
+                for c in t.execute("SELECT cell_id, machine_early, assignee, state FROM conflicts WHERE region_id=? AND state!='closed' "
+                                   "ORDER BY created_at DESC LIMIT 50", (region,))]
+        paths = [r["path"] for r in t.execute("SELECT path FROM cells WHERE region_id=? AND kind='file' ORDER BY path LIMIT 3000", (region,))]
+        commits = [dict(id=r["commit_id"], machine=r["machine_id"], author=r["author_name"], t=r["t"], files=r["files"],
+                        **{"add": r["add"], "del": r["del"]})
+                   for r in t.execute('SELECT commit_id, machine_id, author_name, t, files, "add", del FROM git_links '
+                                      "WHERE region_id=? ORDER BY t DESC LIMIT 50", (region,))]
+        reg = t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone()
+        return {"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+                "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits}
 
     def enroll_web(self, pubkey: bytes, account: str, name: str) -> str:
         if len(pubkey) != 32:

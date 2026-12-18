@@ -223,6 +223,7 @@ $('esave').onclick = () => {
 };
 // PB-62：以提交前的版本为基准，跨文件合计，保存草稿不计数。
 const pendingStats = [];
+window.pbFloatStat = (stat, parent) => floatStat(stat, parent);   // PB-68：实时大屏用
 function floatStat(stat, parent) {
   if (!parent) return;
   const index = parent.querySelectorAll('.commitStat').length;
