@@ -406,6 +406,10 @@ function renderRanges() {
   });
 }
 function drawBoard() {
+  const keep = focusId; drawBoard0();                                   // PBE-37：重画后保留高亮
+  const m = keep && byId[keep]; if (m && m.el) { m.pinned = true; m.el.classList.add('sel'); focusMod(m); } else focusMod(null);
+}
+function drawBoard0() {
   $('edges').replaceChildren(); $('mods').replaceChildren(); edgeEls.length = 0;
   if (mode === 'git') { $('ranges').replaceChildren(); drawGit(); return; }
   if (mode === 'manual') { drawManual(); renderRanges(); return; }
@@ -480,9 +484,17 @@ function drawManual() {
   });
   layoutEdges();
 }
+// PBE-37：单击模块高亮它的连线和相连模块，其余变暗；传 null 取消
+let focusId = null;
+function focusMod(m) {
+  focusId = m ? m.id : null; const w = $('world'); w.classList.toggle('focusing', !!m);
+  MODS.forEach(x => x.el && x.el.classList.remove('lit'));
+  edgeEls.forEach(({ e, p }) => { const on = !!m && (e.a === m.id || e.b === m.id); p.parentNode && p.parentNode.classList.toggle('lit', on);
+    if (on) [e.a, e.b].forEach(id => { const o = byId[id]; if (o && o.el) o.el.classList.add('lit'); }); });
+}
 function showPanel(m, pin) {
   MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); });
-  if (pin) { m.pinned = true; m.el.classList.add('sel'); }
+  if (pin) { m.pinned = true; m.el.classList.add('sel'); focusMod(m); }
   const p = $('panel'); p.replaceChildren();
   const h = document.createElement('h3'); h.textContent = m.name; p.appendChild(h);
   const areas = areasFor(m);
@@ -518,7 +530,7 @@ function showPanel(m, pin) {
   }
   p.classList.add('on');
 }
-$('cv').addEventListener('click', () => { MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); }); $('panel').classList.remove('on'); });
+$('cv').addEventListener('click', () => { focusMod(null); MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); }); $('panel').classList.remove('on'); });
 
 // ---------- git 树模式（PB-35） ----------
 let gitBounds;
@@ -1046,7 +1058,7 @@ $('btnMode').onclick = () => {
   mode = LIVE && !DOC_COLS.length && mode!=='manual' ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
   $('btnMode').textContent = { code: '代码模块模式', manual: LIVE?'手册文件模式':'手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
-  $('panel').classList.remove('on'); drawBoard(); renderTasks(); fitView();
+  $('panel').classList.remove('on'); focusId = null; drawBoard(); renderTasks(); fitView();
   latestBtn.style.display = mode === 'git' ? '' : 'none';
   Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; });
   prevView = [vx, vy, vs];
