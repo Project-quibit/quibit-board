@@ -1,5 +1,5 @@
 // Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 // 侧栏导航（PB-34）：任务 / 手册 / 文件 / 历史；完全展开为轻量编辑器（PB-36）
 // 依赖 index.html 里的全局：$、div、M、PBAvatar；数据来自 repo-data.js、manual-data.js
@@ -224,6 +224,6 @@ $('ecommit').onclick = () => {
   const h = Math.floor(Math.random() * 0xfffffff).toString(16).padStart(7, '0');
   const c = { h, parent: R.branches.main, msg: '网页编辑：' + Object.keys(files).map(p => p.split('/').pop()).join('、'), author: 'me', when: '刚刚', files };
   R.commits.push(c); byH[h] = c; R.branches.main = h; draft = {}; steps = 0; renderTree();
-  $('emsg').textContent = `已提交 ${h}，作者「我」，可在「历史」查看 diff`;
+  $('emsg').textContent = `已模拟提交 ${h}，作者「我」，可在「历史」查看 diff`;
   if (window.onWebSteps) window.onWebSteps();
 };

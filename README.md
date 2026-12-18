@@ -1,13 +1,15 @@
-# Quibit Board · 逑比德白板
+# Quibit Board · 逑比德协作板
 
-多台机器上的 AI 同时修改一个 Git 项目时，白板记录每一步的意图和文件范围，提示协作者哪里正在改动，哪些修改涉及同一行。代码仍由团队自己的 Git 远端同步。
+多台机器上的 AI 同时修改一个 Git 项目时，协作板记录每一步的意图和文件范围，提示协作者哪里正在改动，哪些修改涉及同一行。代码仍由团队自己的 Git 远端同步。
 
-本仓库只公开[逑比德](https://quibit.work/board)白板功能区的工作代码，公开版可能落后官网 1–3 个版本。
+本仓库只公开[逑比德](https://quibit.work/board)协作板功能区的工作代码，公开版可能落后官网 1–3 个版本。
 采用**源码公开（source-available）**许可。个人及其他非商业用途免费，商用需购买许可。参见[许可声明](LICENSE.md)和[第三方清单](THIRD_PARTY_NOTICES.md)。
 
 ## 大屏演示
 
-用浏览器直接打开 [dashboard/index.html](dashboard/index.html)。点击模式按钮切换代码模块、手册条目和 Git 树。
+[Live Demo · 免登录体验逑比德协作板](https://quibit.work/board/demo)。操作仅在当前标签页生效，刷新即可重置。无需连接真实仓库。
+
+离线体验可用浏览器直接打开 [dashboard/index.html](dashboard/index.html)。点击模式按钮切换代码模块、手册条目和 Git 树。
 示例来自 EasyVtuberStudio。成员、任务、测试结果和网页编辑均为本地模拟，未接入下方的协调服务，不向示例仓库提交改动。
 
 ## 本地试用同步层

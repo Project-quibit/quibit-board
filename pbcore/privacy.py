@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """上传前隐私过滤与远端文本信封（PBO-12、PBO-13，对应 PBG-27-5、PBG-27-6）。"""
 

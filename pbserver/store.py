@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """协调服务端存储层（PBV-2 至 PBV-10，对应 PBG-10、PBG-11、PBG-12、PBG-18、PBG-22、PBG-28）。
 

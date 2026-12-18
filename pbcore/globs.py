@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """租约 glob 匹配（PBO-10，对应 PBG-11-1）。支持 `**`、`*`、`?`，路径分隔符统一为 `/`。"""
 

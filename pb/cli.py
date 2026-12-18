@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """CLI（PBC-1）。"""
 
@@ -126,7 +126,7 @@ def r_log(res):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="pb", description="项目白板客户端")
+    ap = argparse.ArgumentParser(prog="pb", description="逑比德协作板客户端")
     ap.add_argument("--repo", default=".")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--lane", default=os.environ.get("PB_LANE", "cli"))

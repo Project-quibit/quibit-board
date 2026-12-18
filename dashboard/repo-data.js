@@ -1,5 +1,5 @@
 // Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 // 演示用：示例项目 EasyVtuberStudio 最近几次提交的节选（tools/gen_sample_project.py 生成，勿手改）。
 // 每次提交只列改动后的少量文件，截断到前几十行；null 表示二进制。正式版由服务器按 PB-33 提供。

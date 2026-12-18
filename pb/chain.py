@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """影子链与发件箱（PBL-4、PBL-5、PBL-6）：把一个窗口的步做成签名批并提交到 refs/pb/<区域>/<机器>/wip。"""
 

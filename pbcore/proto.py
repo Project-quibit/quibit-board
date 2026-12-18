@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """同步协议常量与档位参数（PBO-11，对应 PBG-8-6、PBG-11、PBG-12、PBG-13、PBG-16、PBG-18-4）。"""
 

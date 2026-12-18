@@ -1,15 +1,15 @@
 ---
 name: quibit-board
-description: 在接入了项目白板（pb 轻量客户端）的仓库里写代码时使用。规定每一步怎么声明、怎么上报、怎么和 GitHub 同步，以及项目设计手册的完整构建规范。动手改任何文件之前先读。
+description: 在接入了逑比德协作板（pb 轻量客户端）的仓库里写代码时使用。规定每一步怎么声明、怎么上报、怎么和 GitHub 同步，以及项目设计手册的完整构建规范。动手改任何文件之前先读。
 ---
 <!--
 Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 -->
 
-# 项目白板协作 skill
+# 逑比德协作板 Skill
 
-随轻量客户端（`pb`）一起分发。你是团队里多个并行 AI 中的一个，所有人改的东西会实时汇总到白板上。照下面的顺序做，别跳步。
+随轻量客户端（`pb`）一起分发。你是团队里多个并行 AI 中的一个，所有人改的东西会实时汇总到协作板上。照下面的顺序做，别跳步。
 
 ## 1. 每一步的固定顺序
 
@@ -32,7 +32,7 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服�
 
 ## 3. 和 GitHub 同步（PB-24）
 
-- 代码同步由你自己用 git 推拉，不依赖白板服务。白板断线时照常推拉。
+- 代码同步由你自己用 git 推拉，不依赖协作板服务。协作板断线时照常推拉。
 - 攒批推送：每 10–30 秒最多推一次，避开 GitHub 的二级限流。
 - 切分支、pull、rebase 都可以正常做，客户端会自动识别，不会算成你的编辑。
 - 不要 `push --force` 到共享分支；需要改写历史时先问用户。

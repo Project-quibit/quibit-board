@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """对象层：步、批、内容寻址、签名、日志哈希（PBO-1 至 PBO-8，对应 PBG-5、PBG-6、PBG-10-4、PBG-18、PBG-22-1、PBG-25-2）。"""
 

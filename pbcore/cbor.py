@@ -1,9 +1,9 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """确定性 CBOR 编解码（RFC 8949 第 4.2 节核心确定性编码），对应 PBO-2 / PBG-6-1。
 
-只支持白板对象用得到的类型：无符号/负整数、字节串、文本串、数组、映射、
+只支持协作板对象用得到的类型：无符号/负整数、字节串、文本串、数组、映射、
 true/false/null。不支持浮点、标签、不定长编码；解码时可要求输入必须是规范编码。
 """
 

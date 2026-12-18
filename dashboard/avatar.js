@@ -1,7 +1,7 @@
 // Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-// 项目白板成员形象生成器（PB-30）
+// 逑比德协作板成员形象生成器（PB-30）
 // 核心不变：六边形两半 + 眼睛 + 瞳孔，与站点标志（WEB-21）同源。
 // 可变：生物侧（右上）触须、弧刺、钩刺；科技侧（左下）拆件外壳、阶梯支架、菱角、断续杆；
 // 六条外框边外各可悬浮一个符号（任意字符，用 textContent 写入，不解析 HTML）；外框可按 60° 一格旋转，符号跟着边走、字保持正立。

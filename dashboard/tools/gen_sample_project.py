@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 # 从示例项目（EasyVtuberStudio）的 git 仓库生成演示数据：repo-data.js、manual-data.js（PB-52-4）
 # 用法：python -I gen_sample_project.py <仓库路径> <输出目录> [需隐藏的个人标识]

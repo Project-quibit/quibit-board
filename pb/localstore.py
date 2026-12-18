@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 """本地文件（PBD-11）：配置、状态、设备密钥、待发步、区域日志。只用 JSON 和长度前缀 CBOR（PBA-2-2）。"""
 

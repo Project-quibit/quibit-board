@@ -1,7 +1,7 @@
 // Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-// 白板背景：取自主页 web/home/index.html 的三维蜂巢背景（WEB-22），脉冲改为淡银色（PB-38）
+// 协作板背景：取自主页 web/home/index.html 的三维蜂巢背景（WEB-22），脉冲改为淡银色（PB-38）
 (function () {
 'use strict';
 const cv = $('hive'), cx = cv.getContext('2d');
@@ -9,7 +9,7 @@ let W, H, DPR, F, CY;
 const CELL = 560, INSET = 0.24, FAR = 2000, NEAR = 30, SPEED = 34;   // 三维抖动网格：每格必有一个亮点，最小间距 = 2*INSET*CELL ≈ 270（世界单位）
 const R = Math.ceil(FAR / CELL);
 const cells = new Map(), waves = [];
-const GOLD = '214,220,230'   /* 白板版：脉冲改为淡银色（PB-38） */, CYAN = '127,224,208';
+const GOLD = '214,220,230'   /* 协作板版本：脉冲改为淡银色（PB-38） */, CYAN = '127,224,208';
 function rng(seed) {
   return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
     t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };

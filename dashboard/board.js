@@ -1,7 +1,7 @@
 // Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-// 项目白板大屏演示：三种模式（PB-32/35/42）、形象行为（PB-31/39/40/45）、任务栏（PB-28）
+// 逑比德协作板大屏演示：三种模式（PB-32/35/42）、形象行为（PB-31/39/40/45）、任务栏（PB-28）
 'use strict';
 const $ = (id) => document.getElementById(id);
 const st = document.createElement('style'); st.textContent = PBAvatar.CSS; document.head.appendChild(st);
@@ -15,9 +15,13 @@ const SYM = (arr) => { const s = ['', '', '', '', '', '']; arr.forEach(([i, c]) 
 const hashS = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 
 // ---------- 个人形象 ----------
+// PB-57: hosted demos keep all changes in this document only.
+const offline = location.protocol === 'file:';
+$('restartDemo').onclick = () => location.reload();
+if (matchMedia('(max-width:760px)').matches) document.body.classList.add('fold');
 const KEY = 'pb-my-avatar';
 let mine;
-try { mine = JSON.parse(localStorage.getItem(KEY)); } catch (e) { mine = null; }
+if (offline) try { mine = JSON.parse(localStorage.getItem(KEY)); } catch (e) { mine = null; }
 if (!mine || !Array.isArray(mine.sym)) mine = PBAvatar.makeConfig('我', { sym: SYM([[0, '★'], [3, '我']]), acc: [] });
 
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
@@ -264,7 +268,7 @@ function layoutEdges() {
   });
 }
 
-// ---------- 画白板 ----------
+// ---------- 画协作板 ----------
 let mdrag = null, dragMoved = false;
 function renderRanges() {
   const g = $('ranges'); g.replaceChildren();
@@ -478,9 +482,30 @@ function fitView() {
   const x0 = Math.min(...xs.map(m => m.x)), y0 = Math.min(...xs.map(m => m.y)) - (mode === 'manual' ? 110 : 30);
   const x1 = Math.max(...xs.map(m => m.x + (m.w || W))), y1 = Math.max(...xs.map(m => m.y + (m.h || H)));
   const top = 112, bottom = 54;
-  vs = Math.min(1, (r.width - 40) / (x1 - x0), (r.height - top - bottom) / (y1 - y0));
+  vs = Math.max(.05, Math.min(1, (r.width - 40) / (x1 - x0), (r.height - top - bottom) / (y1 - y0)));
   vx = 20 - x0 * vs + Math.max(0, (r.width - 40 - (x1 - x0) * vs) / 2); vy = top - y0 * vs; applyView();
 }
+// PB-57：触屏上单指平移，双指以两指中点为锚缩放。
+let gesture;
+function gestureStart(e) {
+  const [a, b = a] = e.touches;
+  if (!a) { gesture = null; return; }
+  const x = (a.clientX + b.clientX) / 2, y = (a.clientY + b.clientY) / 2;
+  gesture = { point: c2w(x, y), scale: vs, distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+}
+for (const type of ['touchstart', 'touchend', 'touchcancel']) $('cv').addEventListener(type, gestureStart);
+$('cv').addEventListener('touchmove', (e) => {
+  if (!gesture) return;
+  e.preventDefault();
+  const [a, b = a] = e.touches, bounds = cvr();
+  if (gesture.distance) {
+    const ratio = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / gesture.distance;
+    vs = Math.min(4, Math.max(.05, gesture.scale * ratio));
+  }
+  vx = (a.clientX + b.clientX) / 2 - bounds.left - gesture.point[0] * vs;
+  vy = (a.clientY + b.clientY) / 2 - bounds.top - gesture.point[1] * vs;
+  applyView();
+}, { passive: false });
 // ---------- 平移、缩放、拖模块 ----------
 let pan = null;
 $('cv').addEventListener('wheel', (e) => { e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), r = cvr(), px = e.clientX - r.left, py = e.clientY - r.top; vx = px - (px - vx) * k; vy = py - (py - vy) * k; vs *= k; applyView(); }, { passive: false });
@@ -591,7 +616,7 @@ function freeGoal(m, t) {
     return [m.wt[0], m.wt[1], inside ? 30 : 150];
   }
   if (m.tow) { const o = m.tow; return [o.x - 56, o.y - 34, 600]; }   // 拖别人时，我的形象靠过去发牵引光束
-  // 游荡：目标存世界坐标，平移白板时跟着走
+  // 游荡：目标存世界坐标，平移协作板时跟着走
   const r = cvr();
   const near = m.ww && Math.hypot(w2c(...m.ww)[0] - m.ax, w2c(...m.ww)[1] - m.ay) < 6;
   if (!m.ww || near || t > m.wn) { m.ww = c2w(r.left + 50 + Math.random() * (r.width - 100), r.top + 120 + Math.random() * (r.height - 190)); m.wn = t + 3 + Math.random() * 4; }
@@ -658,7 +683,7 @@ function previewText(m, x, y) {
   if (inRest(x, y)) return '松手取消';
   if (m.state === 'rest') return tk ? `提醒 ${m.name} 上线，上线后接手 ${tk.id}` : `提醒 ${m.name} 上线`;
   if (tk) return self ? (tk.state === 'pending' ? `我来领取 ${tk.id}` : `我加入 ${tk.id}`) : `指派给 ${m.name}：${tk.id}`;
-  return self ? (m.task ? `我退出 ${m.task}` : '放回白板') : (m.task ? `请 ${m.name} 退出 ${m.task}` : `${m.name} 当前没有任务`);
+  return self ? (m.task ? `我退出 ${m.task}` : '放回协作板') : (m.task ? `请 ${m.name} 退出 ${m.task}` : `${m.name} 当前没有任务`);
 }
 window.addEventListener('mousedown', (e) => {
   if (!document.body.classList.contains('bm') || document.body.classList.contains('ex') || e.button !== 0) return;
@@ -796,6 +821,7 @@ $('btnMode').onclick = () => {
 // ---------- 初始化 ----------
 drawBoard(); renderTasks();
 fitView();
+window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });
 Object.values(M).forEach(m => { const g = freeGoal(m, 0); m.x = m.ax = g[0]; m.y = m.ay = g[1]; });
 
 // ---------- 个人形象编辑 ----------
@@ -824,7 +850,11 @@ PBAvatar.ACC_KINDS.forEach(k => {
 const adopt = (cfg) => { mine.bio = cfg.bio; mine.tech = cfg.tech; mine.seed = cfg.seed; showJson(); };
 let rollN = 0;
 $('reroll').onclick = () => { adopt(PBAvatar.makeConfig('我#' + (++rollN) + '-' + Math.random())); buildGallery(); };
-$('save').onclick = () => { localStorage.setItem(KEY, JSON.stringify(mine)); $('saved').textContent = '已保存，大屏上的「我」已更新'; };
+if (!offline) $('save').textContent = '应用到本页';
+$('save').onclick = () => {
+  if (offline) localStorage.setItem(KEY, JSON.stringify(mine));
+  $('saved').textContent = offline ? '已保存，大屏上的「我」已更新' : '形象仅在本页生效，刷新后重置';
+};
 function showJson() { $('json').textContent = JSON.stringify({ rot: mine.rot, sym: mine.sym, hue: mine.hue, acc: mine.acc }); $('saved').textContent = ''; }
 relabel(); showJson();
 const samples = [];
@@ -845,7 +875,7 @@ buildGallery();
 // ---------- 主循环 ----------
 // 位置每帧更新（弹簧 + 阻尼，不出内框，撞框有受击效果）；形象重绘限 20 帧/秒，休息的 5 帧/秒
 const K = 70, DAMP = 10, INSET = 8, R0 = 16;
-// PB-52-5：形象按白板比例缩放（跟模块一样大小不随屏幕固定）；缩到 DOT_AT 以下变成点：自己黄、别人白
+// PB-52-5：形象按协作板比例缩放（跟模块一样大小不随屏幕固定）；缩到 DOT_AT 以下变成点：自己黄、别人白
 const DOT_AT = 0.3, AV_MAX = 2.2;
 const avScale = (m) => (m.state === 'rest' || m.script.length || m.dragging) ? 1 : Math.min(AV_MAX, vs);
 let lastT = null, lastG = -1e9, prevView = [vx, vy, vs];
@@ -864,7 +894,7 @@ function frame(ts) {
     return;
   }
   if (document.body.classList.contains('ex')) return;   // 展开为编辑器时形象层被盖住，也不再计算（PB-37）
-  // 视图变了：世界坐标里的锚点跟着白板瞬移，形象凭惯性被甩出去
+  // 视图变了：世界坐标里的锚点跟着协作板瞬移，形象凭惯性被甩出去
   if (prevView[0] !== vx || prevView[1] !== vy || prevView[2] !== vs) {
     const r = cvr();
     Object.values(M).forEach(m => {
@@ -943,7 +973,7 @@ function frame(ts) {
     beam.setAttribute('d', d.join('')); beam.setAttribute('display', ''); beam.style.strokeDashoffset = String(-t * 60);
   } else beam.setAttribute('display', 'none');
 }
-// PB-52-1：屏外形象的边缘箭头。从白板中心指向形象，落在内框上；自己黄色，其他白色；点击把视角移过去
+// PB-52-1：屏外形象的边缘箭头。从协作板中心指向形象，落在内框上；自己黄色，其他白色；点击把视角移过去
 function drawArrows(r) {
   const g = $('fxArr'), cx = r.left + r.width / 2, cy = r.top + r.height / 2, P = 22, used = [];
   const x0 = r.left + P, x1 = r.right - P, y0 = r.top + P, y1 = r.bottom - P;

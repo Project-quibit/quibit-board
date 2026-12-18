@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
-# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 白板协作服务 https://quibit.work
+# Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
 # 示例项目的模块与文件清单（PB-52-4）：按 git ls-files 和 HF 桶清单生成 board 用的 CODE_MODS 片段
 # 用法：python -I gen_modules.py <仓库路径> <hf_bucket_tree.json>   → 写 modules-data.js
