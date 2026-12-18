@@ -373,3 +373,23 @@ def test_team_leave_and_rejoin_24h(tmp_path):   # WEB-48
         st.team_leave(org, "c@x.com")
     assert st.team_leave(org, "a@x.com")["rejoin_until"] is None      # 建队人没有入队码
     st.close()
+
+
+def test_avatar_saved_and_checked(tmp_path):
+    """PBE-39：完整形象存到账号、进快照；字段和范围不对就拒绝。"""
+    import json, pytest
+    from pbcore import proto
+    from pbserver import member
+    from pbserver.store import Store
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    a = st.team_create("a@x.com", "A"); st.enroll_web(bytes(range(32)), "a@x.com", "台式机")
+    cfg = {"seed": "s", "hue": 40, "rot": 2, "sym": ["", "Q", "", "", "", ""], "bio": [{"kind": "arc", "at": .5, "len": 6, "bend": .1, "ph": 1}],
+           "tech": [{"kind": "fin", "at": .3, "len": 4}], "acc": [{"kind": "halo"}], "extra": "丢掉"}
+    p = member.transact(st.db, member.action, st, "a@x.com", "avatar", "", json.dumps(cfg))
+    assert p["avatar"]["sym"][1] == "Q" and "extra" not in p["avatar"] and p["hue"] == 40
+    assert st.board_snapshot(a["region"], set())["members"][0]["appearance"]["avatar"]["acc"] == [{"kind": "halo"}]
+    for bad in ({**cfg, "hue": 400}, {**cfg, "sym": ["toolong"] + [""] * 5}, {**cfg, "acc": [{"kind": "halo"}, {"kind": "halo"}]},
+                {**cfg, "bio": [{"kind": "x", "at": 0, "len": 1, "bend": 0, "ph": 0}]}):
+        with pytest.raises(ValueError):
+            member.action(st, "a@x.com", "avatar", "", json.dumps(bad))
+    st.close()

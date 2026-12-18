@@ -202,6 +202,8 @@ class Store:
         self.root = None if self.memory else os.path.join(os.path.dirname(os.path.abspath(path)), "teams")
         self.db = _open(path)          # 目录库
         self.db.executescript(DIR_SCHEMA + member.SCHEMA + pools.SCHEMA)
+        if "avatar" not in {r[1] for r in self.db.execute("PRAGMA table_info(profiles)")}:   # PBE-39：完整形象
+            self.db.execute("ALTER TABLE profiles ADD COLUMN avatar TEXT")
         # PB-85：补给以前没有形象的账号（每人各自随机）
         for (acc,) in self.db.execute("SELECT account_id FROM devices UNION SELECT account_id FROM org_members "
                                       "EXCEPT SELECT account FROM profiles WHERE hue IS NOT NULL").fetchall():
@@ -583,8 +585,11 @@ class Store:
             ls = t.execute("SELECT path, acquired_at FROM leases WHERE region_id=? AND holder_machine=? AND expires_at>?",
                            (region, mid, now)).fetchall()
             acts = [last_t, ar["t"] if ar else 0, sl["last_bundle_at"] or 0 if sl else 0] + [x["acquired_at"] for x in ls]
-            look = self.db.execute("SELECT hue,style FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
-            members.append({"appearance": dict(look) if look else None,"id": mid, "name": d["name"], "account": account_tag(d["account_id"]),   # PBE-33：不可逆标记，不露邮箱前缀
+            look = self.db.execute("SELECT hue,style,avatar FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
+            look = dict(look) if look else None
+            if look:
+                look["avatar"] = json.loads(look["avatar"]) if look.get("avatar") else None   # PBE-39
+            members.append({"appearance": look,"id": mid, "name": d["name"], "account": account_tag(d["account_id"]),   # PBE-33：不可逆标记，不露邮箱前缀
                             "online": mid in online, "last_action": max(acts) or None,
                             "area": json.loads(ar["globs"]) if ar else [], "slot": bool(sl),
                             "leases": [x["path"] for x in ls][:32], "files": files[:32],

@@ -29,9 +29,15 @@ if (lookMeta && /^\d{1,3},[0-7]$/.test(lookMeta.content)) {
   const [hue, style] = lookMeta.content.split(',').map(Number);
   mine = PBAvatar.makeConfig('profile-' + style, {hue});
 }
-if (!mine || !Array.isArray(mine.sym)) mine = PBAvatar.makeConfig('我', { sym: SYM([[0, '★'], [3, '我']]), acc: [] });
+// PBE-39：账号里保存的完整形象优先（示例页在元信息里，实时页在初始数据里）
+try { const av = window.PB_MY_AVATAR || JSON.parse((document.querySelector('meta[name="board-avatar"]') || {}).content || 'null');
+  if (av && Array.isArray(av.sym)) mine = Object.assign(PBAvatar.makeConfig(av.seed || '我'), av); } catch (e) {}
+if (!mine || !Array.isArray(mine.sym)) mine = PBAvatar.makeConfig('我', { acc: [] });   // PBE-39：默认不带文字符号
 
+// PBE-39：线上的个人形象在官网个人主页里改；只有本地离线版用页内编辑器
+if (!offline) document.querySelectorAll('.tab[data-t="me"]').forEach(b => { b.textContent = '个人形象 ↗'; b.title = '到个人主页修改，保存到账号'; b.dataset.t = 'portal'; });
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  if (b.dataset.t === 'portal') { location.href = '/#personal'; return; }
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === b.dataset.t));
   document.body.classList.toggle('bm', b.dataset.t === 'board');
@@ -199,7 +205,8 @@ function refineLayout(mods, edges, by, dim = LAYOUT_DIM) {
     }
   }
   // 交叉按屏幕上的投影算（前两维）
-  const cross = () => { let c = 0; const S = E.map(([a, b]) => [P[a], P[b], a, b]);
+  const EX = [...E].sort((x, y) => y[2] - x[2]).slice(0, 120);      // 线很多时只按引用最多的 120 条数交叉，排版不卡
+  const cross = () => { let c = 0; const S = EX.map(([a, b]) => [P[a], P[b], a, b]);
     const ccw = (A, B, C) => (C[1] - A[1]) * (B[0] - A[0]) > (B[1] - A[1]) * (C[0] - A[0]);
     for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) { const [p1, p2, a1, b1] = S[i], [p3, p4, a2, b2] = S[j];
       if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue;

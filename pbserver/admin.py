@@ -73,7 +73,7 @@ def _web(st, args) -> int:
             out = ghapp.identity(st.db,args.account,args.op=="identity-start")
             if out.get("login"):
                 ghapp.refresh_due(st.db,args.account)
-        elif args.op in ("profile","role","preferences","accept","mode","kick","redeem","premium","contribute","plan"):
+        elif args.op in ("profile","role","preferences","avatar","accept","mode","kick","redeem","premium","contribute","plan"):
             out = member.transact(st.db,member.action,st,args.account,args.op,args.arg,args.name)
         elif args.op == "team-create":
             out = st.team_create(args.account, args.arg)
@@ -160,7 +160,7 @@ def add_parser(sub):
     issue.add_argument("points",type=int)
     issue.add_argument("--days",type=int,default=30)
     wb = s2.add_parser("web")
-    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "pair", "enroll", "link", "leave", "gh-bind","profile","role","preferences","accept","mode","kick","redeem","premium","contribute","plan","identity-start","identity-poll"])
+    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "pair", "enroll", "link", "leave", "gh-bind","profile","role","preferences","avatar","accept","mode","kick","redeem","premium","contribute","plan","identity-start","identity-poll"])
     wb.add_argument("--account", required=True)
     wb.add_argument("--arg", default="")
     wb.add_argument("--name", default="")

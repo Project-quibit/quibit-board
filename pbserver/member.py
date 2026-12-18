@@ -109,12 +109,55 @@ def ensure_look(db, a):
 
 def profile(db, a):
     ensure_look(db, a)
-    return dict(
+    out = dict(
         db.execute(
-            "SELECT lang,hue,style,accepted,login,balance,premium,qualified FROM profiles WHERE account=?",
+            "SELECT lang,hue,style,accepted,login,balance,premium,qualified,avatar FROM profiles WHERE account=?",
             (a,),
         ).fetchone()
     )
+    out["avatar"] = json.loads(out["avatar"]) if out.get("avatar") else None
+    return out
+
+
+# ----2026-12-19 03:05 个人形象的自定义只存在本页，没有保存到服务器 PBE-39s
+_BIO, _TECH, _ACC = ("flagella", "arc", "fork", "thorn"), ("shell", "bracket", "diamond", "rod", "fin"), ("antenna", "halo", "crown", "orbit", "tail")
+
+
+def clean_avatar(obj):
+    """PBE-39：只留形象需要的字段，类型和范围都检查；不合格抛 ValueError。"""
+    def num(x, lo, hi):
+        if type(x) not in (int, float) or not lo <= x <= hi:
+            raise ValueError("avatar")
+        return round(float(x), 3)
+    if not isinstance(obj, dict):
+        raise ValueError("avatar")
+    hue, rot, sym = obj.get("hue"), obj.get("rot", 0), obj.get("sym")
+    if type(hue) is not int or hue not in range(360) or type(rot) is not int or rot not in range(6):
+        raise ValueError("avatar")
+    if not isinstance(sym, list) or len(sym) != 6 or any(not isinstance(x, str) or len(x) > 4 for x in sym):
+        raise ValueError("avatar")
+    bio, tech, acc = obj.get("bio") or [], obj.get("tech") or [], obj.get("acc") or []
+    if not all(isinstance(v, list) for v in (bio, tech, acc)) or len(bio) > 4 or len(tech) > 4 or len(acc) > 5:
+        raise ValueError("avatar")
+    out = {"seed": str(obj.get("seed", ""))[:80], "hue": hue, "rot": rot, "sym": sym, "bio": [], "tech": [], "acc": []}
+    for p in bio:
+        if not isinstance(p, dict) or p.get("kind") not in _BIO:
+            raise ValueError("avatar")
+        out["bio"].append({"kind": p["kind"], "at": num(p.get("at"), 0, 1), "len": num(p.get("len"), 0, 20),
+                           "bend": num(p.get("bend"), -5, 5), "ph": num(p.get("ph"), 0, 7)})
+    for p in tech:
+        if not isinstance(p, dict) or p.get("kind") not in _TECH:
+            raise ValueError("avatar")
+        out["tech"].append({"kind": p["kind"], "at": num(p.get("at"), 0, 1), "len": num(p.get("len"), 0, 20)})
+    for p in acc:
+        if not isinstance(p, dict) or p.get("kind") not in _ACC or any(x["kind"] == p["kind"] for x in out["acc"]):
+            raise ValueError("avatar")
+        out["acc"].append({"kind": p["kind"]})
+    text = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+    if len(text.encode()) > 2048:
+        raise ValueError("avatar")
+    return out, text
+# ----2026-12-19 03:05 个人形象的自定义只存在本页 PBE-39e
 
 
 def transact(db, fn, *args):
@@ -189,6 +232,9 @@ def action(st, a, op, org="", value=""):
             "UPDATE profiles SET lang=?,hue=?,style=? WHERE account=?",
             (obj["lang"], obj["hue"], obj["style"], a),
         )
+    elif op == "avatar":                                      # PBE-39
+        cfg, text = clean_avatar(json.loads(value))
+        db.execute("UPDATE profiles SET avatar=?,hue=? WHERE account=?", (text, cfg["hue"], a))
     elif op == "accept":
         db.execute("UPDATE profiles SET accepted=? WHERE account=?", (value, a))
     elif op == "role":

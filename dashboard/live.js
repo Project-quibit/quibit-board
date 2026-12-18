@@ -8,7 +8,8 @@
   const init = document.getElementById('pb-live-init');
   if (!init) return;
   const boot = JSON.parse(init.textContent);
-  const ME = boot.me || '';   // PBE-33：看板的人自己的账号（邮箱 @ 前部分）
+  const ME = boot.me || '';
+  window.PB_MY_AVATAR = boot.avatar || null;   // PBE-39   // PBE-33：看板的人自己的账号（邮箱 @ 前部分）
   const snap0 = boot.snap, ORG = boot.org, TEAM = boot.team || '';
   const csrf = (document.querySelector('meta[name=csrf]') || {}).content || '';
   const REST_AFTER = 1800;   // 30 分钟没行动进休息区（PB-33-4 由页面计算）
@@ -144,9 +145,7 @@
       const a = modOf(pa), b = modOf(pb); if (a === b || !groups.has(a) || !groups.has(b)) return;
       const k = a < b ? a + '\n' + b : b + '\n' + a; cnt.set(k, (cnt.get(k) || 0) + 1);
     });
-    const per = {}, keep = [];                                   // 每个模块只留引用最多的 3 条，一屏最多 40 条
-    [...cnt].sort((x, y) => y[1] - x[1]).forEach(e => { const [a, b] = e[0].split('\n');
-      if (keep.length < 40 && (per[a] || 0) < 3 && (per[b] || 0) < 3) { keep.push(e); per[a] = (per[a] || 0) + 1; per[b] = (per[b] || 0) + 1; } });
+    const keep = [...cnt].sort((x, y) => y[1] - x[1]);           // PBE-29（2026-12-19 03:20 改）：有引用就连，不限条数
     return keep.map(([k, n]) => { const [a, b] = k.split('\n');
       const doc = groups.get(a).kind === 'doc' || groups.get(b).kind === 'doc';
       return { a, b, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
@@ -231,8 +230,10 @@
   window.PB_LIVE = { org: ORG, team: TEAM };
 
   // ---------- 成员 ----------
-  const cfgOf = (m) => m.appearance && m.appearance.hue != null ?
-    PBAvatar.makeConfig('profile-' + m.appearance.style,{hue:m.appearance.hue}) : PBAvatar.makeConfig((m.account || '') + '/' + m.name, { sym: ['', '', '', '', (m.name || '?').slice(0, 1), ''], acc: [] });
+  const cfgOf = (m) => m.appearance && m.appearance.avatar && Array.isArray(m.appearance.avatar.sym) ?
+    Object.assign(PBAvatar.makeConfig(m.appearance.avatar.seed || m.id), m.appearance.avatar) :   // PBE-39：账号保存的完整形象
+    m.appearance && m.appearance.hue != null ?
+    PBAvatar.makeConfig('profile-' + m.appearance.style,{hue:m.appearance.hue}) : PBAvatar.makeConfig((m.account || '') + '/' + m.name, { acc: [] });   // PBE-39：默认不带文字符号
   const now = () => Date.now() / 1000;
   function want(m, s) {
     const idle = !m.last_action || now() - m.last_action > REST_AFTER;
