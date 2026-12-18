@@ -40,7 +40,7 @@ class Daemon:
         if not self.cfg["region"] or not self.cfg["server"]:
             raise SystemExit("not initialised: run `pb init` first")
         self.region = self.cfg["region"]
-        self.priv = load_or_create_key()
+        self.priv = load_or_create_key(self.pb_dir if self.cfg.get('paired') else None)
         self.pub = O.pub_bytes(self.priv)
         self.machine = O.machine_id_from_pub(self.pub)
         self.chain_lock = ChainLock(self.git.common_dir, self.region, self.machine, self.git.top)   # PBA-8-10
@@ -56,6 +56,9 @@ class Daemon:
         self.state.setdefault("peers", {})
         self.state.setdefault("pending_links", [])
         self.state.setdefault("last_link_mseq", 0)
+        if self.git.children:
+            self.state.setdefault("repo_heads",{n:c.head() for n,c in self.git.children.items()})
+            self.state.setdefault("area",{"globs":["code/**","docs/**"],"last_change":0.0,"synced":True})
         if "globs" not in self.state.get("area", {}):
             self.state["area"] = {"globs": ["**"], "last_change": 0.0, "synced": True}
             # PBG-33-17：仓库里有 CODEOWNERS 时，按它给本人生成默认工作区（只作初值，不算一次声明）
@@ -719,6 +722,19 @@ class Daemon:
         return stepcap.pack_patch(patches)
 
     async def link_head(self):
+        if self.git.children:
+            heads=self.state.setdefault("repo_heads",{})
+            for name,child in self.git.children.items():
+                current=await self.in_git(child.head)
+                if current and heads.get(name)!=current:
+                    for cid in await self.in_git(child.new_commits,heads.get(name),current):
+                        info=await self.in_git(child.commit_info,cid)
+                        info.update(author=privacy.scrub_text(info["author"],100),mseq_from=0,mseq_to=0)
+                        if not await self.send({"t":"git.link","region":self.region,**info}):
+                            self.state["pending_links"].append(info)
+                    heads[name]=current
+                    self.save_state()
+            return
         old_head = self.state.get("last_head")
 
         def work():
@@ -1011,7 +1027,7 @@ class Daemon:
         latest = {}
         for r in self.rlog:
             for f in r["files"]:
-                if f.get("path"):
+                if f.get("path") and (not self.git.children or f["path"].partition("/")[0] in self.git.children):
                     latest[f["path"]] = (r, f)
         check = {p: rf for p, rf in latest.items() if not rf[0]["own"]}
 

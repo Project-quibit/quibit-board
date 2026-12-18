@@ -96,8 +96,19 @@ def view(db, org, account):
     )
 
 
+LOOK_STYLES = 8   # 与账户面板的样式数一致（WEB-51）
+
+
+def ensure_look(db, a):
+    """PB-85：账号第一次出现时随机给一个初始形象；已经有形象的不动。"""
+    import secrets
+    hue, style = secrets.randbelow(360), secrets.randbelow(LOOK_STYLES)
+    db.execute("INSERT OR IGNORE INTO profiles(account,hue,style) VALUES(?,?,?)", (a, hue, style))
+    db.execute("UPDATE profiles SET hue=?,style=? WHERE account=? AND hue IS NULL", (hue, style, a))
+
+
 def profile(db, a):
-    db.execute("INSERT OR IGNORE INTO profiles(account) VALUES(?)", (a,))
+    ensure_look(db, a)
     return dict(
         db.execute(
             "SELECT lang,hue,style,accepted,login,balance,premium,qualified FROM profiles WHERE account=?",

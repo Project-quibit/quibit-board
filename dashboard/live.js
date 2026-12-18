@@ -14,29 +14,43 @@
 
   // ---------- 模块：按路径第一级目录分组 ----------
   const top = (p) => { p = String(p || '').replace(/^\/+/, ''); const i = p.search(/[\/*?\[]/); return i > 0 && p[i] === '/' ? p.slice(0, i) : ''; };
-  const modId = (seg) => seg ? 'd-' + seg.replace(/[^A-Za-z0-9_.-]/g, '_') : 'root';
+  const modId = (seg) => seg ? 'd-' + encodeURIComponent(seg) : 'root';
   const modOf = (p) => modId(top(p));
   function collectPaths(s) {
     const out = new Set(s.paths || []);
+    Object.keys(s.smoke||{}).forEach(k=>out.add(k==='.'?'./':k+'/'));
     (s.members || []).forEach(m => [...(m.files || []), ...(m.leases || []), ...(m.area || [])].forEach(p => out.add(p)));
     (s.tasks || []).forEach(t => (t.range || []).forEach(p => out.add(p)));
-    return [...out].filter(p => typeof p === 'string' && p && !/[*?\[]/.test(p.split('/').pop() || ''));
+    return [...out].filter(p => typeof p === 'string' && p && (!/[*?\[]/.test(p) || top(p)));
   }
   const groups = new Map();
-  collectPaths(snap0).forEach(p => {
+  // ----2026-12-19 00:01 重新生成快照中的模块和冒烟状态 BH-80s
+  function regroup(s){
+    groups.clear();
+  collectPaths(s).forEach(p => {
     const seg = top(p), id = modId(seg);
     if (!groups.has(id)) groups.set(id, { id, name: seg || '根目录', kind: /^(docs?|设计手册|design|manual)$/i.test(seg) ? 'doc' : 'code', root: seg ? seg + '/' : '', files: [], work: [], smoke: { state: 'none', runs: [] } });
     const g = groups.get(id), rel = seg ? p.slice(seg.length + 1) : p;
-    if (rel && !g.files.includes(rel)) g.files.push(rel);
+    if (rel && !/[*?\[]/.test(rel) && !g.files.includes(rel)) g.files.push(rel);
   });
   if (!groups.size) groups.set('root', { id: 'root', name: '根目录（还没有改动）', kind: 'code', root: '', files: [], work: [], smoke: { state: 'none', runs: [] } });
-  (snap0.members || []).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push(['x' + m.id, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
+  (s.members || []).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push(['x' + m.id, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
   window.PB_MODULES = { mods: [...groups.values()], edges: [] };
+    for(const [module,runs] of Object.entries(s.smoke||{})){
+      const g=groups.get(modId(module==='.'?'':module.split('/')[0]));
+      if(!g||!runs.length)continue;
+      g.smoke={state:({run:'testing',pass:'built',fail:'failed'})[runs[0].result]||'none',
+        runs:runs.map(x=>({...x,who:module,when:new Date(x.time*1000).toLocaleString(),cmd:''}))};
+    }
+  }
+  regroup(snap0);
+  const machines=t=>(t.members||[]).map(x=>typeof x==='string'?x:x.machine).filter(Boolean);
+  // ----2026-12-19 00:01 重新生成快照中的模块和冒烟状态 BH-80e
   window.PB_MANUALS = {};
 
   // ---------- git 树：只有挂接过的提交 ----------
   function repoOf(s) {
-    const cs = (s.commits || []).slice().reverse();
+    const cs = [...new Map((s.commits || []).map(c=>[c.id,c])).values()].reverse();
     const commits = cs.map((c, i) => ({ h: c.id, parent: i ? cs[i - 1].id : null, msg: `${c.files} 个文件 +${c.add} −${c.del}`,
       author: 'x' + c.machine, when: new Date(c.t * 1000).toLocaleString(), files: {} }));
     if (!commits.length) commits.push({ h: '0000000', parent: null, msg: '还没有挂接的提交', author: '', when: '', files: {} });
@@ -51,9 +65,10 @@
   const now = () => Date.now() / 1000;
   function want(m, s) {
     const idle = !m.last_action || now() - m.last_action > REST_AFTER;
-    if (!m.online || idle) return { state: 'rest' };
-    const tk = (s.tasks || []).find(t => (t.members || []).includes(m.id));
+    if (!m.online) return { state: 'rest' };
+    const tk = (s.tasks || []).find(t => machines(t).includes(m.id));
     if (tk) return { state: 'box', task: tk.id, mod: modOf((tk.range || [])[0] || (m.files || [])[0]) };
+    if (idle) return {state:'rest'};
     if ((m.files || []).length) return { state: 'orbit', mod: modOf(m.files[0]) };
     return { state: 'wander' };
   }
@@ -64,7 +79,7 @@
     });
   };
 
-  let H = null, lastSeq = {}, seenCommits = new Set((snap0.commits || []).map(c => c.id)), seenConf = new Set(), warnedMods = false;
+  let H = null, lastSeq = {}, seenCommits = new Set((snap0.commits || []).map(c => c.id)), seenConf = new Set();
   function applyTasks(s) {
     const T = H.TASKS, ids = new Set();
     (s.tasks || []).forEach(t => {
@@ -72,7 +87,7 @@
       let x = T.find(y => y.id === t.id);
       if (!x) { x = { id: t.id }; T.push(x); }
       const range = [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];
-      Object.assign(x, { title: t.title, desc: t.desc || '', poster: 'x' + t.poster, claimer: (t.members || [])[0] ? 'x' + t.members[0] : null,
+      Object.assign(x, { title: t.title, desc: t.desc || '', poster: 'x' + t.poster, claimer: machines(t)[0] ? 'x'+machines(t)[0] : null,
         state: (t.members || []).length ? 'claimed' : 'pending', range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
     });
     for (let i = T.length - 1; i >= 0; i--) if (!ids.has(T[i].id)) { if (T[i].el) T[i].el.remove(); T.splice(i, 1); }
@@ -83,13 +98,15 @@
       const k = 'x' + m.id; ids.add(k);
       if (!M[k]) { H.addMember(k, m.name, cfgOf(m), 'wander', { live: m }); H.initAvatar(M[k]); M[k].arrive = true; }
       const a = M[k], w = want(m, s);
+      if(a.name!==m.name || JSON.stringify(a.live?.appearance)!==JSON.stringify(m.appearance)){
+        a.cfg=cfgOf(m);a.name=m.name;a.nameT.textContent=m.name;
+      }
       a.live = m; a.tagText = m.intent ? m.intent.slice(0, 16) : '';
       if (w.state === 'rest') {
         if (a.state !== 'rest') { if (a.task) H.leaveTask(a); a.task = null; a.carry = null; H.ensureSlot(a); a.state = 'rest'; a.offline = true; a.arrive = true; }
       } else {
         if (a.state === 'rest') { H.dropSlot(a); a.offline = false; a.arrive = true; }
         const mod = groups.has(w.mod) ? w.mod : null;
-        if (w.mod && !groups.has(w.mod) && !warnedMods) { warnedMods = true; H.toast('出现了新的目录，刷新页面可以看到新模块'); }
         if (a.state !== w.state || a.mod !== mod || a.task !== (w.task || null)) {
           a.state = w.state; a.mod = mod; a.task = w.task || null; a.carry = w.task ? H.TASKS.find(t => t.id === w.task) || null : null; a.wt = null; a.ww = null; a.arrive = true;
         }
@@ -114,6 +131,29 @@
       H.toast(`冲突：${c.path}（${a ? a.name : '?'} 与 ${b ? b.name : '?'} 改到同一行，正在协商）`);
     });
   }
+  async function pairRequest(op,payload) {
+    const r=await fetch('/',{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+      body:JSON.stringify({op:'board.pair.'+op,region:snap0.region,payload})});
+    if(!r.ok)throw Error(String(r.status));
+    return r.json();
+  }
+  async function finishPair() {
+    // ----2026-12-19 00:20 正则多转义一层，#pair= 永远匹配不上 PBE-21s
+    const match=/^#pair=([0-9a-f]{32}\.[0-9a-f]{64}\.[0-9a-f]{128})$/.exec(location.hash);
+    // ----2026-12-19 00:20 正则多转义一层，#pair= 永远匹配不上 PBE-21e
+    if(!match)return;
+    history.replaceState(null,'',location.pathname);
+    const request=match[1], [id,pub]=request.split('.');
+    const manual=id==='0'.repeat(32);
+    if(manual && !confirm('仅在你本人刚发起接入、且客户端公钥前缀为 '+pub.slice(0,12)+' 时确认。允许该设备读写团队「'+TEAM+'」的 '+snap0.region+' 吗？'))return;
+    try{
+      const r=await pairRequest(manual?'confirm':'finish',request);
+      H.toast('设备已接入 '+r.machine);
+      dismissed=true;
+      if(hint)hint.remove();
+    }catch(e){H.toast('配对未完成，请在本浏览器重新复制接入指令');}
+  }
   // ---------- 空团队提示（WEB-46-5） ----------
   let hint = null, dismissed = false;
   function emptyHint(s) {
@@ -123,9 +163,7 @@
     if (!empty && !first) { if (hint) { hint.remove(); hint = null; } return; }
     if (hint || dismissed) return;
     const region = s.region || '';
-    const ask = `请帮我接入逑比德协作板：从 https://github.com/liketocood345/quibit-board 下载 pb 客户端（CLI / MCP），` +
-      `先阅读 skill/quibit-board/SKILL.md，然后替我执行 pb login <我的邮箱> 登录并登记本机，` +
-      `再在当前项目里运行 python -m pb init --server wss://quibit.work/pbg --region ${region} 接入团队「${TEAM}」（团队 ID ${ORG}）。`;
+    const ask = id => '请从 https://github.com/liketocood345/quibit-board/releases/latest 下载 pb 客户端并核对发布哈希，先阅读 skill/quibit-board/SKILL.md。用当前项目的 Git 工作树执行 python -m pb init --server wss://quibit.work/pbg --region '+region+' --pair '+id+'，然后执行 python -m pb status 核对在线状态。复用本机已登录的浏览器，不要索要邮箱或登录凭据。';
     hint = document.createElement('div');
     hint.style.cssText = 'position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);max-width:min(560px,86vw);z-index:50;' +
       'background:rgba(10,14,20,.92);border:1px solid rgba(120,200,255,.35);border-radius:12px;padding:16px 18px;color:#dfe8f0;font-size:14px;line-height:1.7';
@@ -133,16 +171,33 @@
     p.textContent = (empty ? '团队里还什么都没有。' : '第一次来这个团队？') + '让你的 AI agent 下载 pb 客户端（CLI / MCP），阅读其中的 skill，替你登录、登记本机并接入。';
     const c = document.createElement('div');
     c.style.cssText = 'margin-top:10px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.06);font-size:12px;color:#b9c7d3;user-select:all;word-break:break-all';
-    c.textContent = ask;
+    c.textContent = '点击下方按钮授权同机浏览器配对，10 分钟内将指令粘贴给可信 agent。设备可读写本区域，自动同步工作区。';
     const b = document.createElement('button'); b.type = 'button'; b.textContent = '复制给 agent';
     b.style.cssText = 'margin-top:10px;padding:6px 12px;border-radius:8px;border:1px solid rgba(120,200,255,.5);background:transparent;color:#9fd6ff;font-size:13px;cursor:pointer';
-    b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(ask); b.textContent = '已复制'; } catch (e) { b.textContent = '请手动选中复制'; } });
+    b.addEventListener('click',async()=>{
+      b.disabled=true;
+      try {
+        const {request}=await pairRequest('prepare');
+        const text=ask(request);
+        try{await navigator.clipboard.writeText(text);b.textContent='已复制 · 10 分钟有效';}
+        catch(e){c.textContent=text;b.textContent='请手动选中复制';}
+      }catch(e){b.textContent='请重新登录后再试';}
+      finally{b.disabled=false;}
+    });
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '知道了';
     x.style.cssText = b.style.cssText + ';margin-left:8px;border-color:rgba(255,255,255,.25);color:#b9c7d3';
     x.addEventListener('click', () => { try { localStorage.setItem(KEY, '1'); } catch (e) {} hint.remove(); hint = null; dismissed = true; });
     hint.append(p, c, b, x); document.body.appendChild(hint);
   }
+  let graphKey='',gitKey='';
   function apply(s) {
+    // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80s
+    const next=JSON.stringify([s.paths,s.smoke,s.tasks,s.members.map(m=>[m.id,m.files,m.leases,m.area,m.intent])]);
+    const git=JSON.stringify([s.commits,s.tasks,s.members.map(m=>[m.id,m.online,want(m,s).state])]);
+    const graphChanged=graphKey!==next,gitChanged=gitKey!==git;
+    if(graphChanged){regroup(s);H.updateLiveModules(window.PB_MODULES.mods);}
+    if(gitChanged)window.PB_REPO=repoOf(s);
+    // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80e
     let badge = document.getElementById('poolNotice');
     if (!badge) {
       badge=document.createElement('aside'); badge.id='poolNotice';
@@ -155,6 +210,11 @@
     badge.textContent=notices.join(' · '); badge.hidden=!notices.length;
     emptyHint(s);
     applyTasks(s); applyMembers(s); applyCommits(s); applyConflicts(s);
+    if(H.mode==='git'?gitChanged:graphChanged){
+      H.drawBoard();
+      if(!graphKey)H.fitView();
+    }
+    graphKey=next;gitKey=git;
     H.renderTasks(); H.renderRanges();
     const n = (s.members || []).filter(m => m.online).length;
     const st = document.getElementById('liveState'); if (st) st.textContent = `${n} 台在线 · ${new Date(s.t * 1000).toLocaleTimeString()} 更新`;
@@ -168,7 +228,7 @@
       if (r.status === 401 || r.status === 403 || r.status === 404) { stopped = true; H.say('登录已失效或不再是团队成员，请回官网重新登录'); return; }
       if (r.ok) { const j = await r.json(); if (j.snap) apply(j.snap); }
       else H.say('连接中断，正在重试…');
-    } catch (e) { H.say('连接中断，正在重试…'); }
+    } catch (e) { const st=document.getElementById('liveState'); if(st)st.textContent='更新中断 · 重试中'; H.say('连接中断，正在重试…'); }
     setTimeout(poll, 2000);
   }
   addEventListener('load', () => {
@@ -183,6 +243,6 @@
     if (info) { info.replaceChildren(); const b = document.createElement('strong'); b.textContent = '实时大屏';
       const sp = document.createElement('span'); sp.textContent = `${TEAM} · 第一版只读`; const st = document.createElement('span'); st.id = 'liveState';
       info.append(b, sp, st); }
-    apply(snap0); setTimeout(poll, 2000);
+    apply(snap0); finishPair(); setTimeout(poll, 2000);
   });
 })();

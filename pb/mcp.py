@@ -65,11 +65,18 @@ TOOLS = [
          "email": {"type": "string", "description": "start 用：操作员的邮箱"},
          "device_name": {"type": "string"}}, "required": ["action"]}},
     {"name": "team_manage", "description": "官网团队：list 列出；create 建队（arg=团队名）；join 用邀请码入队（arg=邀请码）；"
-                                         "invite 生成邀请码（arg=团队 ID）；leave 退出团队（arg=团队 ID，先向操作员确认；24 小时内可凭原邀请码回来一次）；link 把团队关联到 GitHub（arg=团队 ID；kind 省略或 any 时装在哪里就关联哪里，也可 kind=repo|org 加 name），返回的安装链接交给操作员打开。需要先 web_login。",
+                                         "invite 生成邀请码（arg=团队 ID）；leave 退出团队（arg=团队 ID，先向操作员确认；24 小时内可凭原邀请码回来一次）；link 把团队关联到 GitHub（arg=团队 ID；kind 省略或 any 时装在哪里就关联哪里，也可 kind=repo|org 加 name），返回的安装链接交给操作员打开；kind=pub 加 name=公开仓网址（Hugging Face / GitHub / GitLab）关联只读的上游或资源仓，立即生效，重复调用即刷新最新提交。需要先 web_login。",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["list", "create", "join", "invite", "leave", "link"]},
-         "arg": {"type": "string"}, "kind": {"type": "string", "enum": ["repo", "org", "any"], "description": "link 用；any（默认）= 装在哪里就关联哪里"},
-         "name": {"type": "string", "description": "owner/仓库 或 组织名"}}, "required": ["action"]}},
+         "arg": {"type": "string"}, "kind": {"type": "string", "enum": ["repo", "org", "any", "pub"], "description": "link 用；any（默认）= 装在哪里就关联哪里；pub = 公开仓"},
+         "name": {"type": "string", "description": "owner/仓库、组织名，或 kind=pub 时的公开仓网址"}}, "required": ["action"]}},
+    {"name": "upstream", "description": "公开仓与本地目录同步（PB-84）：status 只预览；sync 新覆盖旧，被覆盖或删除的本地旧版先存成备份提交、再记一步；rollback 回到某个备份。"
+                                       "本地较新的文件不动，只列出来。预览里 big=true（超过 200 个文件或 1 GB）时先给操作员看、征得同意再 sync。",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["status", "sync", "rollback"]},
+         "name": {"type": "string", "description": "公开仓网址或 hf:/gh:/gl: 简写"},
+         "into": {"type": "string", "description": "项目里的目标目录，第一次必填，之后沿用"},
+         "to": {"type": "string", "description": "rollback 用：备份提交，省略为最近一次"}}, "required": ["action", "name"]}},
 ]
 
 # 工具名只用字母、数字和下划线（PBA-8-4，2026-12-18 14:30 定）：OpenAI 的工具名不允许点号，Cursor 会过滤掉带点号的工具。
@@ -90,6 +97,11 @@ def handle(req: dict, client: Client, lane: str):
         return {"tools": TOOLS}
     if method == "tools/call":
         p = req.get("params", {})
+        if p.get("name") == "upstream":   # PB-84：本机直接做，不经守护进程
+            from .upstream import run as up_run
+            g = dict(p.get("arguments") or {})
+            res = up_run(client.repo, g.get("action") or "", g.get("name") or "", g.get("into"), g.get("to"))
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": not res.get("ok")}
         if p.get("name") in ("web_login", "team_manage"):   # PB-69：直接调官网，不经守护进程
             from . import web
             g = dict(p.get("arguments") or {})
@@ -102,6 +114,9 @@ def handle(req: dict, client: Client, lane: str):
                            {"ok": False, "error": "bad_action"})
                 else:
                     res = web.team(g.get("action") or "", g.get("arg") or "", g.get("kind") or "", g.get("name") or "")
+                    if g.get("kind") == "pub" and res.get("error") == "not_logged_in":   # PB-83-5
+                        from .upstream import link_public
+                        res = link_public(client.repo, g.get("name") or "")
             except Exception as e:
                 res = {"ok": False, "error": type(e).__name__}
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],

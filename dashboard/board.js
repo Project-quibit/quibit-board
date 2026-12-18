@@ -90,14 +90,17 @@ function splitSubs(files) {
   }
   return list.map((g, j) => ({ name: g.k === '.' ? '（根目录）' : g.k === '*' ? '（其他）' : g.k.replace(/\/…$/, '') + '/', files: g.fs, j }));
 }
-CODE_MODS.forEach((m, i) => {
+// ----2026-12-19 00:01 动态更新真实模块 BH-80s
+function prepareCodeModule(m,i) {
   m.hue = Math.round((205 + i * 137.508) % 360);
   m.w = W; m.h = H;
   if (m.files[1].length > SUB_AT) {
     m.subs = splitSubs(m.files[1]).map(s => ({ ...s, id: m.id + '/' + s.name, noncode: s.files.filter(isNonCode).length > s.files.length * 0.6 }));
     const rows = Math.ceil(m.subs.length / 2); m.w = 236; m.h = 58 + rows * 40;
   }
-});
+}
+CODE_MODS.forEach(prepareCodeModule);
+// ----2026-12-19 00:01 动态更新真实模块 BH-80e
 // 自动排版（PB-52-8，2026-12-18 16:55 改为星型）：越多人同时在改、接口越多、越复杂的代码模块越靠中间；
 // 非代码（美术、文档、HF 桶）放最外圈，摆在与它相连的模块的方向上；最后把重叠的框推开
 function autoLayout(mods, edges) {
@@ -107,6 +110,7 @@ function autoLayout(mods, edges) {
     ...edges.filter(e => e.hot && (e.a === m.id || e.b === m.id)).flatMap(e => e.hot)]).size;
   mods.forEach(m => { m.score = m.kind === 'code' ? 3 * editors(m) + 1.5 * nb[m.id].size + Math.log2(m.files[1].length + 1) : -1; });
   const code = mods.filter(m => m.kind === 'code').sort((a, b) => b.score - a.score), other = mods.filter(m => m.kind !== 'code');
+  if(!code.length && other.length)code.push(other.shift());
   const hub = code[0], ring = code.slice(1);
   // 内圈的顺序：从分最高的开始，每次接上和已排的连得最多的那个，相连的模块挨在一起
   const order = [];
@@ -239,9 +243,9 @@ const applyView = () => $('world').setAttribute('transform', `translate(${vx} ${
 const cvr = () => $('cv').getBoundingClientRect();
 const w2c = (wx, wy) => { const r = cvr(); return [r.left + vx + wx * vs, r.top + vy + wy * vs]; };
 const c2w = (cx, cy) => { const r = cvr(); return [(cx - r.left - vx) / vs, (cy - r.top - vy) / vs]; };
-const viewIds = (ids) => mode === 'manual' ? [...new Set(ids.map(c => CODE2DOC[c]))] : ids;
+const viewIds = (ids) => mode === 'manual' ? [...new Set(ids.map(c => CODE2DOC[c]).filter(Boolean))] : ids;
 const CODE_BY = Object.fromEntries(CODE_MODS.map(m => [m.id, m]));
-const nameOf = (id) => (byId[id] || CODE_BY[id] || DOC_COLS.find(c => c.id === id)).name;
+const nameOf = (id) => (byId[id] || CODE_BY[id] || DOC_COLS.find(c => c.id === id))?.name || id || "未分类";
 function viewMod(m) {
   if (mode === 'git') return byId['wip-' + m.k] || byId['c:' + window.PB_REPO.branches.main];
   if (mode === 'manual') { const e = byId[m.entry]; return (e && !e.hidden) ? e : byId[CODE2DOC[m.mod]]; }   // 条目被折叠时绕整份手册
@@ -945,8 +949,8 @@ $('btnWake').onclick = () => {
   comeOnline(m); say(`${m.name}：上线，开始游荡`);
 };
 $('btnMode').onclick = () => {
-  mode = LIVE ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
-  $('btnMode').textContent = { code: '代码模块模式', manual: '手册条目模式', git: 'git 树模式' }[mode];
+  mode = LIVE && !DOC_COLS.length && mode!=='manual' ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
+  $('btnMode').textContent = { code: '代码模块模式', manual: LIVE?'手册文件模式':'手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
   $('panel').classList.remove('on'); drawBoard(); renderTasks(); fitView();
   Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; });
@@ -971,7 +975,31 @@ if (!LIVE) {
 }
 
 // ---------- 初始化 ----------
-if (LIVE) window.PBLiveHooks = { M, TASKS, addMember, initAvatar, renderTasks, renderRanges, drawBoard, ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
+// ----2026-12-19 00:01 后续快照也更新模块、手册和 Git 树 BH-80s
+function updateLiveModules(mods) {
+  CODE_MODS.length=0;
+  for(const key of Object.keys(CODE_BY)) delete CODE_BY[key];
+  mods.forEach((m,i)=>{
+    const node={...m, files:[m.root,m.files]};
+    prepareCodeModule(node,i);
+    CODE_MODS.push(node); CODE_BY[m.id]=node;
+  });
+  autoLayout(CODE_MODS,CODE_EDGES);
+  const old={...ENTRY};
+  DOC_COLS.length=0;
+  for(const map of [ENTRY,CODE2DOC])for(const key of Object.keys(map))delete map[key];
+  for(const m of mods.filter(x=>x.kind==='doc')){
+    const col={id:'doc-'+m.id,name:m.name,kind:'col',hue:195,i:DOC_COLS.length};
+    CODE2DOC[m.id]=col.id;
+    col.items=m.files.map((title,i)=>{
+      const id=col.id+':'+title;
+      return ENTRY[id]={id,eid:String(i+1),col:col.id,title,body:m.root+title,open:old[id]?.open||false,kind:'entry'};
+    });
+    DOC_COLS.push(col);
+  }
+}
+// ----2026-12-19 00:01 后续快照也更新模块、手册和 Git 树 BH-80e
+if (LIVE) window.PBLiveHooks = { updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges, drawBoard, ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
 drawBoard(); renderTasks();
 fitView();
 window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });

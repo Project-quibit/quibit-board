@@ -206,5 +206,6 @@ def team(action: str, arg: str = "", kind: str = "", name: str = "") -> dict:
         return _res(*post("team.leave", arg=arg), keep=("rejoin_until",))
     if action == "link":
         kind = kind or "any"
-        return _res(*post("team.link", org=arg, kind=kind, name=name or "*"), keep=("kind", "name", "state", "install_url"))
+        return _res(*post("team.link", org=arg, kind=kind, name=name or "*"),
+                    keep=("kind", "name", "state", "install_url", "url", "head", "updated"))
     return {"ok": False, "error": "bad_action"}

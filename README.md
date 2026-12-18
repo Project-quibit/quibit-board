@@ -44,6 +44,10 @@
 
 其他团队命令：`pb team invite <团队 ID>` 生成邀请码；`pb team leave <团队 ID>` 退出团队，24 小时内可用原邀请码回来一次；`pb team link <团队 ID>` 给出 GitHub 安装链接，装在哪里就关联哪里（也可加 `--repo owner/仓库` 或 `--org 组织` 指定）。
 
+接入已有项目：在大屏点「复制给 agent」，把指令粘贴给 agent，它会执行 `pb init ... --pair <匹配号>`，用本机已登录的浏览器完成登记，不用填邮箱。父目录下并列 `code/`、`docs/` 两个仓库时，在父目录执行。
+
+公开仓（上游 / 资源仓）：`pb team link <团队 ID> --public <网址>` 关联 Hugging Face、GitHub、GitLab 的公开仓库；`pb upstream status|sync|rollback <网址> --into <目录>` 把它同步进项目，新的覆盖旧的，被覆盖的旧版存进 `refs/pb/upstream/<名>` 的备份提交，可以回滚。Hugging Face 需要 `python -m pip install huggingface_hub`。
+
 在官网账户面板点团队名即可打开团队的实时大屏（第一版只读）。
 
 ## 本地试用同步层

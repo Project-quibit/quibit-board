@@ -98,5 +98,19 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - 官网账号与团队（PB-69）：`web_login`（对应 `pb login <邮箱>` / `pb whoami` / `pb logout`）登录 quibit.work，Cookie 30 天有效，成功后自动登记本机。`start` 返回的发信说明必须原样转告操作员，由操作员本人发信；不要替人发邮件，也不要索要邮箱密码。
 - `team_manage`（对应 `pb team list|create|join|invite|leave|link`）：建队、凭邀请码入队、生成邀请码、退出团队、把团队关联到 GitHub（默认 `kind=any`：操作员在 GitHub 上装在哪里就关联哪里；也可指定 `kind=repo` 加 `owner/仓库` 或 `kind=org`）。退出前先向操作员确认；关联目前只记为「待 GitHub 验证」，返回的安装链接交给操作员打开。
 
+### 关联公开仓（上游 / 资源仓，PB-83）
+
+- 项目依赖别人的公开仓库（Hugging Face 数据集、模型、Space，GitHub 或 GitLab 公开仓）时，用 `pb team link <团队ID> --public <网址>`（MCP：`team_manage` 的 `action=link, kind=pub, name=<网址>`）登记。也接受 `hf:datasets/owner/name`、`gh:owner/repo`、`gl:group/project` 简写。只读引用，不需要是自己的仓库，立即生效。
+- 再执行一次同样的命令就刷新最新提交。`pb team list` 里每条公开仓关联带 `url`、`head`、`updated`：开工前对照本项目上次记下的 head，变了就告诉操作员上游有更新。
+- 把上游内容同步进项目用 `upstream`（CLI：`pb upstream status|sync|rollback <网址> [--into 目录]`，PB-84）。先 `status` 预览；`big=true`（超过 200 个文件或 1 GB）时把预览给操作员看，得到同意再 `sync`。规则是新覆盖旧：上游新的覆盖本地，覆盖、删除前的旧版本自动存进 `refs/pb/upstream/<名>` 的备份提交并记一步；本地较新的文件不动，只列出来。
+- 同步结果不对就 `rollback`（默认回到最近一次同步前，`--to` 指定备份提交）；回滚本身也有备份，可以再滚回来。
+- 往别人的公开仓推送不在这里做；自己能写的上游仓，按上面 GitHub 操作的规定先征得同意。
+
 ## PB-72 GitHub 协调（2026-12-18）
 核实团队模式、目标仓库、git status、git diff 和远程分支。GitHub 模式用 git fetch 后对照双方提交，本地验证合并，遇到冲突按双方协商流程处理。回滚用 git revert 追加记录。不要改写共享历史。每次 push、开 PR、远程设置修改或删除分支前，列明目标、内容和影响，等操作员明确答「是」并指示提交，再用 git 或 gh 操作。公开发布前检查隐私。CLI/MCP 的 link 只登记团队关联。
+
+## PB-80 粘贴接入
+若指令来自团队大屏，优先在目标 Git 工作树运行指令中的 init --pair。复用同机默认浏览器的登录会话，无需索要邮箱。勿记录匹配号、私钥或登录 Cookie。旧指令可用不带匹配号的 --pair，让操作员在网页核对设备。配对只授予当前区域设备访问权。成功后用 status 核对 online 和区域。未获确认不得把旧项目改动补传。
+
+## PB-82 双仓
+遇到 code/.git 和 docs/.git 并列时请在父目录执行 init 与所有 pb 命令。声明或提交步骤使用 code/… 和 docs/… 路径。docs 是手册。不要重复登记第二台设备。两个仓库各自提交 Git 历史。

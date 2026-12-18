@@ -47,6 +47,7 @@ class Session:
         self.account = None
         self.name = ""
         self.pub = b""
+        self.scope = None
         self.regions: dict = {}  # region -> {"patches", "tier", "buffer"}
         self.q: asyncio.Queue = asyncio.Queue()
         self.qbytes = 0
@@ -374,7 +375,10 @@ async def handshake(s: Session) -> bool:
         return False
     s.machine, s.account, s.name, s.pub = m["machine"], dev["account_id"], dev["name"], bytes(dev["pubkey"])
     hub.by_machine.setdefault(s.machine, set()).add(s)
+    s.scope=await hub.db(hub.store.scope,s.machine)
     regions = await hub.db(hub.store.regions_for_account, s.account)
+    if s.scope:
+        regions=[r for r in regions if r["id"]==s.scope]
     s.send({"t": "welcome", "session": s.sid, "regions": [{"id": r["id"], "tier": r["tier"]} for r in regions],
             "tiers": hub.cfg["tiers"], "time": time.time(), "server_pk": hub.server_pk,
             "lease_ttl": hub.cfg["lease_ttl"], "lease_renew": hub.cfg["lease_renew"]})
@@ -429,7 +433,7 @@ async def h_subscribe(s: Session, m: dict):
     hub = s.hub
     region = m.get("region")
     rid = m.get("id")
-    if not isinstance(region, str) or not await hub.db(hub.store.can_access, s.account, region):
+    if not isinstance(region, str) or s.scope not in (None,region) or not await hub.db(hub.store.can_access, s.account, region):
         s.send({"t": "res", "id": rid, "ok": False, "error": "no_access"})
         return
     reg = await hub.db(hub.store.region, region)
@@ -637,6 +641,29 @@ async def h_git_link(s: Session, m: dict):
         s.send({"t": "res", "id": m["id"], "ok": bool(region)})
 
 
+async def h_link_pub(s: Session, m: dict):
+    """PB-83-5：已登记的设备不用官网登录，也能给自己的团队登记公开仓。"""
+    from pbcore import pubrepo
+    from .store import StoreError
+    hub, region, rid = s.hub, m.get("region"), m.get("id")
+    if (not isinstance(region, str) or s.scope not in (None, region)
+            or not await hub.db(hub.store.can_access, s.account, region)):
+        s.send({"t": "res", "id": rid, "ok": False, "error": "no_access"})
+        return
+    try:
+        info = await asyncio.to_thread(pubrepo.check, str(m.get("name") or "")[:300])
+        org = await hub.db(hub.store._org_of, region)
+        out = await hub.db(hub.store.team_link_pub, org, s.account, info)
+    except pubrepo.PubRepoError as e:
+        s.send({"t": "res", "id": rid, "ok": False, "error": f"public repo: {e}"})
+        return
+    except StoreError as e:
+        s.send({"t": "res", "id": rid, "ok": False, "error": str(e)})
+        return
+    out.pop("link_state", None)
+    s.send({"t": "res", "id": rid, "ok": True, "org": org, **out})
+
+
 def _globs(v):
     if v is None:
         return None
@@ -692,7 +719,7 @@ HANDLERS = {
     "ping": h_ping, "subscribe": h_subscribe, "bundle.put": h_put, "pull": h_pull,
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
-    "conflict.list": h_conflict, "git.link": h_git_link, "area.set": h_area,
+    "conflict.list": h_conflict, "git.link": h_git_link, "area.set": h_area, "team.link_pub": h_link_pub,
 }
 
 

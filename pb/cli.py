@@ -25,7 +25,7 @@ def _out(res, as_json: bool, render=None):
 
 
 def cmd_init(a) -> int:
-    g = Git(a.repo)
+    g = Git(a.repo,create=True)
     try:
         if g.object_format() != "sha1":
             print("第一版只支持 SHA-1 对象格式的仓库（PBL-9-1）", file=sys.stderr)
@@ -35,15 +35,34 @@ def cmd_init(a) -> int:
             return 2
         os.makedirs(g.pb_dir, exist_ok=True)
         cfg = load_config(g.pb_dir)
+        if (cfg.get("paired") or a.pair is not None) and cfg.get("region") and (
+            cfg["region"]!=a.region or cfg.get("server")!=a.server or not cfg.get("paired")):
+            return _out({"ok":False,"error":"已有其他接入配置，已保留原配置"},a.json)
         cfg.update(server=a.server, region=a.region, name=a.name or cfg.get("name") or "", tier=a.tier)
+        if a.pair is not None:
+            import asyncio
+            from .pair import authorize
+            try:
+                priv=asyncio.run(authorize(g,cfg,a.pair))
+            except ValueError as e:
+                return _out({"ok":False,"error":str(e)},a.json)
+        else:
+            priv=load_or_create_key(g.pb_dir if cfg.get("paired") else None)
         write_json(os.path.join(g.pb_dir, "config.json"), cfg)
         st_path = os.path.join(g.pb_dir, "state.json")
         st = read_json(st_path, {}) or {}
         st.setdefault("last_head", g.head())
+        if g.children:
+            st.setdefault("repo_heads",{n:c.head() for n,c in g.children.items()})
+            idx=g.shadow_index(a.region,O.machine_id_from_pub(O.pub_bytes(priv)))
+            if not os.path.exists(idx):
+                g.shadow_init(idx)
+                g.shadow_add_all(idx,[])
         write_json(st_path, st)
-        priv = load_or_create_key()
         pub = O.pub_bytes(priv)
         res = {"ok": True, "machine": O.machine_id_from_pub(pub), "pubkey": pub.hex(), "region": a.region}
+        if a.pair is not None:
+            return _out(dict(res,registered=True),a.json)
         if a.json:
             return _out(res, True)
         print(f"已初始化：区域 {a.region}，机器 {res['machine']}")
@@ -148,6 +167,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("init")
     p.add_argument("--server", required=True)
     p.add_argument("--region", required=True)
+    p.add_argument("--pair",nargs="?",const="0"*32,help="用同机浏览器为本工作树配对")
     p.add_argument("--name", default="")
     p.add_argument("--tier", default="free", choices=["free", "paid"])
     p = sub.add_parser("declare")
@@ -191,12 +211,18 @@ def main(argv=None) -> int:
     p.add_argument("--name", default="", help="本机设备名，默认主机名")
     sub.add_parser("logout")
     sub.add_parser("whoami")
-    p = sub.add_parser("team", help="团队：list / create <名> / join <邀请码> / invite <团队ID> / leave <团队ID> / link <团队ID> --repo|--org")
+    p = sub.add_parser("upstream", help="公开仓同步（PB-84）：status / sync / rollback <网址> [--into 目录] [--to 备份]")
+    p.add_argument("action", choices=["status", "sync", "rollback"])
+    p.add_argument("target")
+    p.add_argument("--into", default=None)
+    p.add_argument("--to", default=None)
+    p = sub.add_parser("team", help="团队：list / create <名> / join <邀请码> / invite <团队ID> / leave <团队ID> / link <团队ID> --repo|--org|--public <网址>")
     p.add_argument("action", choices=["list", "create", "join", "invite", "link", "leave"])
     p.add_argument("arg", nargs="?", default="")
     g = p.add_mutually_exclusive_group()
-    g.add_argument("--repo", default="")
+    g.add_argument("--repo", dest="gh_repo", default="")   # 2026-12-19 01:55 改名：原先覆盖了全局 --repo（项目目录），PB-83
     g.add_argument("--org", default="")
+    g.add_argument("--public", default="", help="关联公开仓（PB-83）：Hugging Face / GitHub / GitLab 网址或 hf:/gh:/gl: 简写")
     a = ap.parse_args(argv)
 
     if a.cmd == "init":
@@ -221,9 +247,17 @@ def main(argv=None) -> int:
         elif a.cmd == "whoami":
             res = web.whoami()
         else:
-            kind = "repo" if a.repo else "org" if a.org else ("any" if a.action == "link" else "")   # WEB-50-1：不填就装哪关联哪
-            res = web.team(a.action, a.arg, kind, a.repo or a.org or ("*" if kind == "any" else ""))
+            kind = "repo" if a.gh_repo else "org" if a.org else "pub" if a.public else ("any" if a.action == "link" else "")   # WEB-50-1：不填就装哪关联哪
+            res = web.team(a.action, a.arg, kind, a.gh_repo or a.org or a.public or ("*" if kind == "any" else ""))
+            if kind == "pub" and res.get("error") == "not_logged_in":   # PB-83-5：没登录官网就用本项目的设备
+                from .upstream import link_public
+                res = link_public(a.repo, a.public)
         _out(res, a.json, _plain)
+        return 0 if res.get("ok") else 1
+    if a.cmd == "upstream":
+        from .upstream import run as up_run
+        res = up_run(a.repo, a.action, a.target, a.into, a.to)
+        _out(res, a.json, None)
         return 0 if res.get("ok") else 1
     if a.cmd == "mcp":
         from .mcp import serve

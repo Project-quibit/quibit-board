@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+from pathlib import Path
 import re
 import subprocess
 import threading
@@ -57,7 +58,7 @@ class CatFile:
 
     def _start(self):
         self.p = subprocess.Popen(
-            ["git", "-C", self.git.top, "cat-file", "--batch"], stdin=subprocess.PIPE,
+            ["git", "-C", self.git.git_root, "cat-file", "--batch"], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_base_env(), creationflags=_NO_WINDOW)
 
     def get(self, rev: str):
@@ -120,11 +121,30 @@ class HashObject:
 
 
 class Git:
-    def __init__(self, workdir: str):
+    def __init__(self, workdir: str, create=False):
+        root=Path(workdir).resolve()
+        self.children={}
+        if not (root/".git").exists() and all((root/n/".git").exists() for n in ("code","docs")):
+            mirror=root/".pb"/"workspace"
+            if mirror.resolve()!=mirror:
+                raise GitError("unsafe workspace path")
+            if not (mirror/".git").is_dir():
+                if not create:
+                    raise GitError("run pb init at the project root first")
+                self._run_raw(["git","init","-q","--object-format=sha1",str(mirror)],env=_base_env())
+            workdir=str(mirror)
+            for name in ("code","docs"):
+                child=Git(str(root/name))
+                if Path(child.top).resolve()!=root/name or child.object_format()!="sha1":
+                    raise GitError("expected independent SHA-1 repositories")
+                self.children[name]=child
         out = self._run_raw(["git", "-C", workdir, "rev-parse", "--path-format=absolute",
                              "--show-toplevel", "--git-dir", "--git-common-dir"], env=_base_env())
         top, gdir, common = out.decode("utf-8").splitlines()[:3]
         self.top = os.path.normpath(top)
+        self.git_root=self.top
+        if self.children:
+            self.top=str(root)
         self.git_dir = os.path.normpath(gdir)
         self.common_dir = os.path.normpath(common)
         self.pb_dir = os.path.join(self.git_dir, "pb")
@@ -145,17 +165,19 @@ class Git:
         env = _base_env()
         if index:
             env["GIT_INDEX_FILE"] = index
-        return self._run_raw(["git", "-C", self.top, *args], input=input, env=env, check=check)
+        return self._run_raw(["git", "-C", self.git_root, *args], input=input, env=env, check=check)
 
     def run_rc(self, *args, index: str | None = None) -> tuple:
         env = _base_env()
         if index:
             env["GIT_INDEX_FILE"] = index
-        p = subprocess.run(["git", "-C", self.top, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        p = subprocess.run(["git", "-C", self.git_root, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            env=env, creationflags=_NO_WINDOW)
         return p.returncode, p.stdout
 
     def close(self):
+        for child in self.children.values():
+            child.close()
         self.cat.close()
         self.hasher.close()
 
@@ -172,6 +194,8 @@ class Git:
 
     def head_marker(self):
         """HEAD 变化的廉价探测：reflog 文件的大小与修改时间（PBL-6-1）。"""
+        if self.children:
+            return tuple(g.head_marker() for g in self.children.values())
         p = os.path.join(self.git_dir, "logs", "HEAD")
         try:
             st = os.stat(p)
@@ -183,6 +207,13 @@ class Git:
 
     def hash_file(self, path: str) -> str:
         """把工作区文件按 git 过滤规则写成 blob，返回 ID。"""
+        if self.children:
+            name,_,rel=path.partition("/")
+            if name not in self.children or not rel:
+                raise GitError("outside project repositories")
+            child=self.children[name]
+            oid=child.hash_file(rel)
+            return self.write_blob(child.read_blob(oid))
         return self.hasher.hash_path(path)
 
     def write_blob(self, data: bytes) -> str:
@@ -280,9 +311,40 @@ class Git:
         return self.run("write-tree", index=index).decode().strip()
 
     def shadow_add_all(self, index: str, exclude: list) -> None:
+        if self.children:
+            self.workspace_scan(index,exclude)
+            return
         args = ["add", "-A", "--", "."]
         args += [f":(exclude,literal){p}" for p in exclude]
         self.run(*args, index=index)
+
+    def workspace_scan(self,index,exclude):
+        def listing(data):
+            files={}
+            for row in data.split(b"\0"):
+                if row:
+                    meta,path=row.split(b"\t",1)
+                    mode,oid,_=meta.decode().split()
+                    files[path.decode()]=(mode,oid)
+            return files
+        before=listing(self.run("ls-files","-sz",index=index))
+        after={}
+        for name,child in self.children.items():
+            if Path(child.top).resolve()!=Path(self.top)/name:
+                raise GitError("workspace moved")
+            scratch=index+"-"+name
+            child.run("read-tree",child.head() or "--empty",index=scratch)
+            child.shadow_add_all(scratch,[])
+            for rel,(mode,oid) in listing(child.run("ls-files","-sz",index=scratch)).items():
+                path=name+"/"+rel
+                if mode not in ("100644","100755") or path in exclude:
+                    continue
+                after[path]=(mode,oid)
+                if before.get(path)!=(mode,oid):
+                    self.write_blob(child.read_blob(oid))
+        updates=[("0",None,p) for p in before if p not in after and p not in exclude]
+        updates.extend((mode,oid,p) for p,(mode,oid) in after.items() if before.get(p)!=(mode,oid))
+        self.shadow_update(index,updates)
 
     def diff_trees(self, t1: str, t2: str, renames: bool = False) -> list:
         """返回 [{path, status, old_mode, new_mode, old, new, add, del, bin, from?}]。

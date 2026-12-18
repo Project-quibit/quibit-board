@@ -73,7 +73,7 @@ def capture_files(git: Git, snap: Snapshot, paths: list, with_patch: bool = Fals
     seen = set()
     for raw in paths:
         p = privacy.safe_rel_path(raw)
-        if p is None or p in seen:
+        if p is None or p in seen or (git.children and p.partition("/")[0] not in git.children):
             continue
         seen.add(p)
         full = os.path.join(git.top, *p.split("/"))

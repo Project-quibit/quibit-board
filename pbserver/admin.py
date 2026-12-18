@@ -103,9 +103,19 @@ def _web(st, args) -> int:
             out = st.team_leave(args.arg, args.account)
         elif args.op == "link":                       # PBS-26：--arg 团队 ID，--name repo:owner/name 或 org:name
             kind, _, name = args.name.partition(":")
-            out = st.team_link(args.arg, args.account, kind, name)
+            if kind == "pub":                         # PB-83：先在库外核对公开仓，再记账
+                from . import pubrepo
+                try:
+                    info = pubrepo.check(name)
+                except pubrepo.PubRepoError as e:
+                    raise StoreError(f"public repo: {e}")
+                out = st.team_link_pub(args.arg, args.account, info)
+            else:
+                out = st.team_link(args.arg, args.account, kind, name)
         elif args.op == "teams":
             out = {"teams": st.teams_of(args.account)}
+        elif args.op == "pair":
+            out=member.transact(st.db,st.pair,args.account,args.arg,args.name)
         elif args.op == "enroll":
             out = {"machine": st.enroll_web(bytes.fromhex(args.arg), args.account, args.name)}
         else:
@@ -150,7 +160,7 @@ def add_parser(sub):
     issue.add_argument("points",type=int)
     issue.add_argument("--days",type=int,default=30)
     wb = s2.add_parser("web")
-    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll", "link", "leave", "gh-bind","profile","role","preferences","accept","mode","kick","redeem","premium","contribute","plan","identity-start","identity-poll"])
+    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "pair", "enroll", "link", "leave", "gh-bind","profile","role","preferences","accept","mode","kick","redeem","premium","contribute","plan","identity-start","identity-poll"])
     wb.add_argument("--account", required=True)
     wb.add_argument("--arg", default="")
     wb.add_argument("--name", default="")

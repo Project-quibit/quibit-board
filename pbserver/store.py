@@ -24,6 +24,7 @@ DIR_SCHEMA = """
 CREATE TABLE IF NOT EXISTS org_members (
   org_id TEXT, account_id TEXT, PRIMARY KEY (org_id, account_id)
 );
+CREATE TABLE IF NOT EXISTS device_region(machine TEXT PRIMARY KEY, region TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (
   machine_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, pubkey BLOB NOT NULL,
   name TEXT NOT NULL, created_at REAL NOT NULL, revoked_at REAL
@@ -50,6 +51,10 @@ CREATE TABLE IF NOT EXISTS member_join (
 );
 CREATE TABLE IF NOT EXISTS member_left (
   org_id TEXT NOT NULL, account_id TEXT NOT NULL, code_hash TEXT, left_at REAL NOT NULL, blocked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS team_link_pub (
+  org_id TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, head TEXT NOT NULL, updated TEXT NOT NULL,
+  checked_at REAL NOT NULL, PRIMARY KEY (org_id, name)
 );
 CREATE TABLE IF NOT EXISTS team_links (
   org_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
@@ -187,6 +192,11 @@ class Store:
         self.root = None if self.memory else os.path.join(os.path.dirname(os.path.abspath(path)), "teams")
         self.db = _open(path)          # 目录库
         self.db.executescript(DIR_SCHEMA + member.SCHEMA + pools.SCHEMA)
+        # PB-85：补给以前没有形象的账号（每人各自随机）
+        for (acc,) in self.db.execute("SELECT account_id FROM devices UNION SELECT account_id FROM org_members "
+                                      "EXCEPT SELECT account FROM profiles WHERE hue IS NOT NULL").fetchall():
+            member.ensure_look(self.db, acc)
+        self.db.commit()
         self._teams: dict[str, sqlite3.Connection] = {}   # org_id -> 团队库连接
 
     def close(self):
@@ -280,6 +290,7 @@ class Store:
 
     def enroll(self, pubkey: bytes, account: str, name: str) -> str:
         from pbcore.objects import machine_id_from_pub
+        member.ensure_look(self.db, account)   # PB-85
         mid = machine_id_from_pub(pubkey)
         row = self.db.execute("SELECT pubkey FROM devices WHERE machine_id=?", (mid,)).fetchone()
         if row and bytes(row["pubkey"]) != pubkey:
@@ -329,6 +340,7 @@ class Store:
         return hashlib.sha256(code.strip().upper().encode()).hexdigest()
 
     def team_create(self, account: str, name: str) -> dict:
+        member.ensure_look(self.db, account)   # PB-85
         name = (name or "").strip()
         if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name):
             raise StoreError("bad team name")
@@ -371,6 +383,7 @@ class Store:
         return {"org": org, "left": True, "rejoin_until": time.time() + self.REJOIN_WINDOW if ok else None}
 
     def invite_redeem(self, account: str, code: str) -> dict | None:
+        member.ensure_look(self.db, account)   # PB-85
         now = time.time()
         ch = self._code_hash(code or "")
         if self.db.execute("SELECT 1 FROM member_left WHERE account_id=? AND code_hash=? AND blocked=1",
@@ -410,6 +423,11 @@ class Store:
         regs = [r["id"] for r in self.db.execute("SELECT id FROM region_index WHERE org_id=? ORDER BY id", (org,))]
         links = [dict(kind=r["kind"], name=r["name"], state=r["state"]) for r in
                  self.db.execute("SELECT kind, name, state FROM team_links WHERE org_id=? AND kind!='any' ORDER BY rowid", (org,))]
+        pub = {r["name"]: r for r in self.db.execute("SELECT * FROM team_link_pub WHERE org_id=?", (org,))}
+        for l in links:   # PB-83
+            if l["kind"] == "pub" and l["name"] in pub:
+                r = pub[l["name"]]
+                l.update(url=r["url"], head=r["head"], updated=r["updated"], checked_at=r["checked_at"])
         return {"org": org, "name": m["name"] if m else org, "members": n, "regions": regs, "links": links}
 
     LINK_RE = {"repo": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}", "org": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"}
@@ -436,6 +454,24 @@ class Store:
             self.db.execute("INSERT INTO team_links VALUES (?,?,?,?,?,?,?)", (org, kind, name, "pending", sh, account, time.time()))
         self.audit("team.link", detail=f"{account} {kind}:{name}")
         return {"kind": kind, "name": name, "state": old["state"] if old else "pending", "link_state": state}
+
+    def team_link_pub(self, org: str, account: str, info: dict) -> dict:
+        """PB-83：公开仓已由 pubrepo.check 核对过，直接记为已关联；重复关联即刷新。"""
+        if not self.is_member(org, account):
+            raise StoreError("not a member")
+        name = info["name"]
+        old = self.db.execute("SELECT 1 FROM team_links WHERE org_id=? AND kind='pub' AND name=?", (org, name)).fetchone()
+        n = self.db.execute("SELECT COUNT(*) FROM team_links WHERE org_id=?", (org,)).fetchone()[0]
+        if not old and n >= 20:
+            raise StoreError("link limit")
+        now = time.time()
+        if not old:
+            self.db.execute("INSERT INTO team_links VALUES (?,?,?,?,?,?,?)", (org, "pub", name, "linked", "", account, now))
+        self.db.execute("INSERT OR REPLACE INTO team_link_pub VALUES (?,?,?,?,?,?)",
+                        (org, name, info["url"], info["head"], info["updated"], now))
+        self.audit("team.link", detail=f"{account} pub:{name}")
+        return {"kind": "pub", "name": name, "state": "linked", "url": info["url"], "head": info["head"],
+                "updated": info["updated"], "link_state": ""}
 
     LINK_STATE_TTL = 3600   # PBS-26-5
 
@@ -502,6 +538,8 @@ class Store:
         members = []
         for d in devs:
             mid = d["machine_id"]
+            if self.scope(mid) not in (None,region):
+                continue
             last = t.execute("SELECT seq, t_server, steps FROM bundles_hot WHERE region_id=? AND machine_id=? ORDER BY seq DESC LIMIT 1",
                              (region, mid)).fetchone()
             files, intent, add, dele, last_t, seq = [], "", 0, 0, 0.0, 0
@@ -545,7 +583,13 @@ class Store:
                                       "WHERE region_id=? ORDER BY t DESC LIMIT 50", (region,))]
         reg = t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone()
         gift = self.db.execute("SELECT account,amount,at FROM journal WHERE org=? AND kind='contribute' ORDER BY rowid DESC LIMIT 1",(org,)).fetchone()
-        return {"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+        # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80s
+        smoke = {}
+        for module,latest,previous in t.execute("SELECT module,latest,previous FROM smoke_cache WHERE region=?",(region,)):
+            smoke[module]=[{k:v for k,v in json.loads(raw).items() if k in ("script","result","ms","time")}
+                           for raw in (latest,previous) if raw]
+        # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80e
+        return {"smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
                 "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits}
 
     def enroll_web(self, pubkey: bytes, account: str, name: str) -> str:
@@ -562,6 +606,26 @@ class Store:
         if not row and n >= self.DEVICE_MAX:
             raise StoreError("device limit")
         return self.enroll(pubkey, account, name)
+
+    def pair(self, account,region,payload):
+        from pbcore import objects as obj
+        if not self.can_access(account,region):
+            raise StoreError("not a member")
+        request,pub,sig=payload.split(".")
+        pk=bytes.fromhex(pub)
+        if len(pk)!=32 or not obj.verify(pk,bytes.fromhex(sig),f"quibit-pair-v1:{region}:{request}".encode()):
+            raise StoreError("invalid signature")
+        mid=obj.machine_id_from_pub(pk)
+        old=self.device(mid)
+        if old and (old["revoked_at"] is not None or old["account_id"]!=account or self.scope(mid)!=region):
+            raise StoreError("device unavailable")
+        self.enroll_web(pk,account,"pb-"+mid[:7])
+        self.db.execute("INSERT OR IGNORE INTO device_region VALUES(?,?)",(mid,region))
+        return {"machine":mid}
+
+    def scope(self,machine):
+        row=self.db.execute("SELECT region FROM device_region WHERE machine=?",(machine,)).fetchone()
+        return row[0] if row else None
 
     def device(self, machine: str):
         return self.db.execute("SELECT * FROM devices WHERE machine_id=?", (machine,)).fetchone()

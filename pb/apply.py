@@ -165,6 +165,8 @@ def drain(d):
                     "after"
                 )
             for path, pair in changes.items():
+                if d.git.children and (not isinstance(path,str) or path.partition("/")[0] not in d.git.children or "/" not in path):
+                    continue
                 if not isinstance(path, str) or path not in expected:
                     continue
                 try:
