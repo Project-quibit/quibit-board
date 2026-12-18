@@ -323,7 +323,7 @@ def test_board_snapshot_members_and_isolation(tmp_path):   # PB-68
     st.enroll_web(bytes(range(1, 33)), "b@x.com", "别家")
     snap = st.board_snapshot(a["region"], {mid})
     assert snap["schema"] == "pbb.1" and [m["name"] for m in snap["members"]] == ["台式机"]
-    assert snap["members"][0]["online"] and snap["members"][0]["account"] == "a"
+    assert snap["members"][0]["online"] and snap["members"][0]["account"] == __import__("pbserver.store", fromlist=["x"]).account_tag("a@x.com") != "a"
     assert [m["name"] for m in st.board_snapshot(b["region"], set())["members"]] == ["别家"]
     assert st.board_snapshot("nope", set()) is None
     st.close()

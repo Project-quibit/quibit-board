@@ -8,6 +8,7 @@
   const init = document.getElementById('pb-live-init');
   if (!init) return;
   const boot = JSON.parse(init.textContent);
+  const ME = boot.me || '';   // PBE-33：看板的人自己的账号（邮箱 @ 前部分）
   const snap0 = boot.snap, ORG = boot.org, TEAM = boot.team || '';
   const csrf = (document.querySelector('meta[name=csrf]') || {}).content || '';
   const REST_AFTER = 1800;   // 30 分钟没行动进休息区（PB-33-4 由页面计算）
@@ -125,7 +126,7 @@
     if (rel && !/[*?\[]/.test(p) && !rel.endsWith('/') && !g.files.includes(rel)) g.files.push(rel);
   });
   if (!groups.size) { groups.set('root', { id: 'root', name: '根目录（还没有改动）', kind: 'code', root: '', prefixes: [''], files: [], work: [], smoke: { state: 'none', runs: [] } }); owners = [['', 'root']]; }
-  (s.members || []).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push(['x' + m.id, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
+  people(s).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push([m.mine ? 'me' : m.key, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
   window.PB_MODULES = { mods: [...groups.values()], edges: edgesOf(s), docs: docsOf(s) };
     for(const [module,runs] of Object.entries(s.smoke||{})){
       const g=groups.get(module==='.'?modOf('x'):modOf(module+'/x'));
@@ -143,7 +144,10 @@
       const a = modOf(pa), b = modOf(pb); if (a === b || !groups.has(a) || !groups.has(b)) return;
       const k = a < b ? a + '\n' + b : b + '\n' + a; cnt.set(k, (cnt.get(k) || 0) + 1);
     });
-    return [...cnt].sort((x, y) => y[1] - x[1]).slice(0, 60).map(([k, n]) => { const [a, b] = k.split('\n');
+    const per = {}, keep = [];                                   // 每个模块只留引用最多的 3 条，一屏最多 40 条
+    [...cnt].sort((x, y) => y[1] - x[1]).forEach(e => { const [a, b] = e[0].split('\n');
+      if (keep.length < 40 && (per[a] || 0) < 3 && (per[b] || 0) < 3) { keep.push(e); per[a] = (per[a] || 0) + 1; per[b] = (per[b] || 0) + 1; } });
+    return keep.map(([k, n]) => { const [a, b] = k.split('\n');
       const doc = groups.get(a).kind === 'doc' || groups.get(b).kind === 'doc';
       return { a, b, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
   }
@@ -184,7 +188,7 @@
       if (!anyParents && i) parent = key(cs[i - 1], cs[i - 1].id);            // 旧数据没有父提交：按时间连
       return { h: key(c, c.id), parent, merge: ps[1] ? key(c, ps[1]) : null,
         msg: (c.subject || `${c.files} 个文件`) + ` · +${c.add} −${c.del}`,
-        author: c.author || 'x' + c.machine, when: new Date(c.t * 1000).toLocaleString(), files: {} };
+        author: c.author || keyOfMachine(s, c.machine), when: new Date(c.t * 1000).toLocaleString(), files: {} };
     });
     if (!commits.length) return { branches: { main: '0000000' }, commits: [{ h: '0000000', parent: null, msg: '还没有挂接的提交', author: '', when: '', files: {} }] };
     const repos = [...new Set(cs.map(c => c.repo || ''))].sort((a, b) => cs.filter(c => (c.repo || '') === b).length - cs.filter(c => (c.repo || '') === a).length);
@@ -203,15 +207,30 @@
   function want(m, s) {
     const idle = !m.last_action || now() - m.last_action > REST_AFTER;
     if (!m.online) return { state: 'rest' };
-    const tk = (s.tasks || []).find(t => machines(t).includes(m.id));
+    const tk = (s.tasks || []).find(t => machines(t).some(x => (m.ids || [m.id]).includes(x)));
     if (tk) return { state: 'box', task: tk.id, mod: modOf((tk.range || [])[0] || (m.files || [])[0]) };
     if (idle) return {state:'rest'};
     if ((m.files || []).length) return { state: 'orbit', mod: modOf(m.files[0]) };
     return { state: 'wander' };
   }
+  // ----2026-12-19 02:45 同一账号多台设备在大屏上出现多个形象 PBE-33s
+  function people(s) {
+    const by = new Map();
+    (s.members || []).forEach(m => { const k = m.account || m.id; if (!by.has(k)) by.set(k, []); by.get(k).push(m); });
+    return [...by].map(([acct, ds]) => {
+      ds.sort((a, b) => (b.online - a.online) || ((b.last_action || 0) - (a.last_action || 0)));
+      const rep = ds[0], uni = (f) => [...new Set(ds.flatMap(d => d[f] || []))];
+      const latest = [...ds].sort((a, b) => (b.seq || 0) - (a.seq || 0))[0];
+      return { ...rep, key: 'x' + (rep.account ? 'u-' + rep.account : rep.id), ids: ds.map(d => d.id), online: ds.some(d => d.online),
+        last_action: Math.max(...ds.map(d => d.last_action || 0)) || null, files: uni('files'), leases: uni('leases'), area: uni('area'),
+        intent: latest.intent || rep.intent, seq: Math.max(...ds.map(d => d.seq || 0)), mine: !!ME && rep.account === ME };
+    });
+  }
+  const keyOfMachine = (s, mid) => { const p = people(s).find(x => x.ids.includes(mid)); return p ? p.key : 'x' + mid; };
+  // ----2026-12-19 02:45 同一账号多台设备在大屏上出现多个形象 PBE-33e
   window.PBLiveInit = (M, addMember) => {
-    (snap0.members || []).forEach(m => {
-      const w = want(m, snap0), k = 'x' + m.id;
+    people(snap0).filter(m => !m.mine).forEach(m => {
+      const w = want(m, snap0), k = m.key;
       addMember(k, m.name, cfgOf(m), w.state === 'box' ? 'orbit' : w.state, { mod: groups.has(w.mod) ? w.mod : null, live: m });   // 任务在载入后由 apply 补上
     });
   };
@@ -224,15 +243,16 @@
       let x = T.find(y => y.id === t.id);
       if (!x) { x = { id: t.id }; T.push(x); }
       const range = [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];
-      Object.assign(x, { title: t.title, desc: t.desc || '', poster: 'x' + t.poster, claimer: machines(t)[0] ? 'x'+machines(t)[0] : null,
+      Object.assign(x, { title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
         state: (t.members || []).length ? 'claimed' : 'pending', range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
     });
     for (let i = T.length - 1; i >= 0; i--) if (!ids.has(T[i].id)) { if (T[i].el) T[i].el.remove(); T.splice(i, 1); }
   }
   function applyMembers(s) {
     const M = H.M, ids = new Set();
-    (s.members || []).forEach(m => {
-      const k = 'x' + m.id; ids.add(k);
+    people(s).forEach(m => {
+      if (m.mine) { const me = M.me; if (me) { me.live = m; me.tagText = m.intent ? m.intent.slice(0, 16) : ''; } return; }   // 自己账号的设备显示在「我」身上
+      const k = m.key; ids.add(k);
       if (!M[k]) { H.addMember(k, m.name, cfgOf(m), 'wander', { live: m }); H.initAvatar(M[k]); M[k].arrive = true; }
       const a = M[k], w = want(m, s);
       if(a.name!==m.name || JSON.stringify(a.live?.appearance)!==JSON.stringify(m.appearance)){
@@ -256,7 +276,7 @@
   function applyCommits(s) {
     (s.commits || []).slice().reverse().forEach(c => {
       if (seenCommits.has(c.id)) return; seenCommits.add(c.id);
-      const a = H.M['x' + c.machine];
+      const a = H.M[keyOfMachine(s, c.machine)];
       if (a && window.pbFloatStat) window.pbFloatStat({ add: c.add, del: c.del }, a.g);   // PB-62
     });
   }
@@ -264,7 +284,7 @@
     (s.conflicts || []).forEach(c => {
       const key = c.path + '|' + c.early + '|' + c.assignee;
       if (seenConf.has(key)) return; seenConf.add(key);
-      const a = H.M['x' + c.early], b = H.M['x' + c.assignee];
+      const a = H.M[keyOfMachine(s, c.early)], b = H.M[keyOfMachine(s, c.assignee)];
       H.toast(`冲突：${c.path}（${a ? a.name : '?'} 与 ${b ? b.name : '?'} 改到同一行，正在协商）`);
     });
   }
@@ -362,19 +382,21 @@
     if (push) scopeStack.push(scopes); scopes = next;
     graphKey = ''; apply(lastSnap); crumb();
   }
+  // ----2026-12-19 02:50 模块内导航放进顶部导航栏，不单独浮一块 PBE-27s
   function crumb() {
     let bar = document.getElementById('scopeBar');
-    if (!bar) { bar = document.createElement('nav'); bar.id = 'scopeBar';
-      bar.style.cssText = 'position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:80;display:flex;gap:8px;align-items:center;color:#c9ecff;background:#15283d;padding:6px 12px;border-radius:8px';
-      document.body.appendChild(bar); }
-    bar.style.display = scopeStack.length ? 'flex' : 'none'; bar.replaceChildren(); if (!scopeStack.length) return;
-    const back = document.createElement('button'); back.textContent = '← 上一级'; back.style.cssText = 'font:inherit;background:#b8ebfa;border:0;border-radius:6px;padding:2px 10px';
-    back.onclick = () => { if (!zooming) goBack(scopeStack.pop()); };
-    const all = document.createElement('button'); all.textContent = '整个项目'; all.style.cssText = back.style.cssText;
-    all.onclick = () => { scopeStack = []; setScope([''], false); };
-    const t = document.createElement('span'); t.textContent = '模块内：' + scopes.map(r => r.replace(/\/$/, '')).join(' + ');
-    bar.append(back, all, t);
+    if (!bar) { bar = document.createElement('span'); bar.id = 'scopeBar';
+      bar.style.cssText = 'display:none;gap:6px;align-items:center;margin-left:10px;color:#c9ecff;font-size:13px;white-space:nowrap';
+      const host = document.getElementById('btnMode')?.parentElement || document.querySelector('header') || document.body;
+      host.appendChild(bar); }
+    bar.style.display = scopeStack.length ? 'inline-flex' : 'none'; bar.replaceChildren(); if (!scopeStack.length) return;
+    const btn = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; b.style.whiteSpace = 'nowrap'; return b; };
+    const short = (r) => { const parts = r.replace(/\/$/, '').split('/'); return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : parts.join('/'); };
+    const t = document.createElement('span'); t.textContent = '模块内：' + scopes.map(short).join(' + ');
+    t.title = scopes.map(r => r.replace(/\/$/, '')).join(' + '); t.style.cssText = 'overflow:hidden;text-overflow:ellipsis;max-width:42vw';
+    bar.append(btn('← 上一级', () => { if (!zooming) goBack(scopeStack.pop()); }), btn('整个项目', () => { scopeStack = []; setScope([''], false); }), t);
   }
+  // ----2026-12-19 02:50 模块内导航放进顶部导航栏，不单独浮一块 PBE-27e
   // ----2026-12-19 02:20 双击时模块方框放大铺满大屏再画模块内部，返回时缩回 PBE-28s
   const modEl = (id) => document.querySelector(`#mods g.mod[data-id="${CSS.escape(id)}"]`);
   const stage = () => (document.getElementById('cv') || document.body).getBoundingClientRect();

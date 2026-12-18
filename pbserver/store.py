@@ -164,6 +164,12 @@ CREATE TABLE IF NOT EXISTS areas (
 """
 
 
+
+def account_tag(account):
+    """PBE-33：大屏按账号合并形象用的标记；邮箱前缀可能是 QQ 号，不能直接放进快照。"""
+    import hashlib
+    return hashlib.sha256(("pb-acct:" + (account or "").strip().lower()).encode()).hexdigest()[:12]
+
 class StoreError(Exception):
     pass
 
@@ -572,7 +578,7 @@ class Store:
                            (region, mid, now)).fetchall()
             acts = [last_t, ar["t"] if ar else 0, sl["last_bundle_at"] or 0 if sl else 0] + [x["acquired_at"] for x in ls]
             look = self.db.execute("SELECT hue,style FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
-            members.append({"appearance": dict(look) if look else None,"id": mid, "name": d["name"], "account": d["account_id"].split("@")[0][:24],
+            members.append({"appearance": dict(look) if look else None,"id": mid, "name": d["name"], "account": account_tag(d["account_id"]),   # PBE-33：不可逆标记，不露邮箱前缀
                             "online": mid in online, "last_action": max(acts) or None,
                             "area": json.loads(ar["globs"]) if ar else [], "slot": bool(sl),
                             "leases": [x["path"] for x in ls][:32], "files": files[:32],

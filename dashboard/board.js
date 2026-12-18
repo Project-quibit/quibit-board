@@ -135,6 +135,7 @@ function autoLayout(mods, edges) {
     let a = ns.length ? Math.atan2(ns.reduce((s, id) => s + Math.sin(ang[id]), 0), ns.reduce((s, id) => s + Math.cos(ang[id]), 0)) : 2 * Math.PI * k / other.length;
     ang[m.id] = a; place(m, a, r2);
   });
+  if (edges.some(e => by[e.a] && by[e.b])) refineLayout(mods.filter(m => nb[m.id].size || m === hub), edges.filter(e => by[e.a] && by[e.b]), by);   // PBE-34；没连线的另放（PBE-36）
   // 推开重叠：矩形两两检查，沿重叠较小的方向各让一半；中心模块不动
   const G = 36;
   for (let it = 0; it < 120; it++) {
@@ -150,9 +151,72 @@ function autoLayout(mods, edges) {
     }
     if (!moved) break;
   }
+  // ----2026-12-19 03:15 没连线的模块散在主图里 PBE-36s
+  const lone = mods.filter(m => !nb[m.id].size && m !== hub);
+  if (lone.length && lone.length < mods.length) {                     // 整齐码放在主图右侧
+    const main = mods.filter(m => !lone.includes(m));
+    const mx = Math.max(...main.map(m => m.x + (m.w || W))), my0 = Math.min(...main.map(m => m.y)), my1 = Math.max(...main.map(m => m.y + (m.h || H)));
+    const cw = Math.max(...lone.map(m => m.w || W)) + 24, ch = Math.max(...lone.map(m => m.h || H)) + 24;
+    const rows = Math.max(1, Math.floor((my1 - my0) / ch)), cols = Math.ceil(lone.length / rows);
+    lone.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'code' ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
+    lone.forEach((m, k) => { m.x = mx + 120 + Math.floor(k / rows) * cw; m.y = my0 + (k % rows) * ch; m.z = 0; m.lone = true; });
+    void cols;
+  }
+  // ----2026-12-19 03:15 没连线的模块散在主图里 PBE-36e
   const x0 = Math.min(...mods.map(m => m.x)), y0 = Math.min(...mods.map(m => m.y));
   mods.forEach(m => { m.x = Math.round(m.x - x0 + 40); m.y = Math.round(m.y - y0 + 40); });
 }
+// ----2026-12-19 03:00 按连线排版：力导向收拢 + 对换减少交叉 PBE-34s
+// PBE-35：排版按维数计算，现在画 2 维（LAYOUT_DIM=2），以后三维化只改成 3 并换渲染层；模块都带 z（2 维时为 0）
+const LAYOUT_DIM = 2;
+function refineLayout(mods, edges, by, dim = LAYOUT_DIM) {
+  const n = mods.length, idx = new Map(mods.map((m, i) => [m.id, i])), D = [...Array(dim).keys()];
+  const sq = (k) => Math.sin(k * 2.399963) * 40;                      // 第三维的确定性初值（黄金角），不用随机数
+  const P = mods.map((m, i) => D.map(d => d === 0 ? m.x + (m.w || W) / 2 : d === 1 ? m.y + (m.h || H) / 2 : (m.z ?? sq(i + d))));
+  const R = mods.map(m => Math.hypot(m.w || W, m.h || H) / 2);
+  const E = edges.map(e => [idx.get(e.a), idx.get(e.b), Math.log2(2 + (parseInt(e.label) || 1))]);
+  const gap = 70, deg = mods.map(() => 0); E.forEach(([a, b]) => { deg[a]++; deg[b]++; });
+  const sub = (a, b) => D.map(d => a[d] - b[d]), len = (v) => Math.hypot(...v) || 0.01;
+  const squash = D.map(d => d === 1 ? 1.3 : 1);                       // 屏幕偏宽：纵向收得更紧
+  for (let it = 0, T = 60; it < 300; it++, T *= 0.985) {
+    const F = P.map(() => D.map(() => 0));
+    const c = D.map(d => P.reduce((s, p) => s + p[d], 0) / n);
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {       // 只在近处互斥：按方框大小留出间距
+      const v = sub(P[i], P[j]), d = len(v), want = R[i] + R[j] + gap;
+      if (d > want * 1.6) continue;
+      const f = (want * 1.6 - d) * 0.22;
+      D.forEach(k => { F[i][k] += v[k] / d * f; F[j][k] -= v[k] / d * f; });
+    }
+    E.forEach(([a, b, w]) => {                                         // 连线吸引：越多引用拉得越紧
+      const v = sub(P[b], P[a]), d = len(v), f = (d - (R[a] + R[b] + gap)) * 0.04 * w;
+      D.forEach(k => { F[a][k] += v[k] / d * f; F[b][k] -= v[k] / d * f; });
+    });
+    for (let i = 0; i < n; i++) {                                      // 向中心的弱引力；没连线的收得更紧
+      const g = deg[i] ? 0.02 : 0.06;
+      D.forEach(k => { F[i][k] += (c[k] - P[i][k]) * g * squash[k]; });
+      const l = len(F[i]); if (l > T) D.forEach(k => { F[i][k] *= T / l; });
+      D.forEach(k => { P[i][k] += F[i][k]; });
+    }
+  }
+  // 交叉按屏幕上的投影算（前两维）
+  const cross = () => { let c = 0; const S = E.map(([a, b]) => [P[a], P[b], a, b]);
+    const ccw = (A, B, C) => (C[1] - A[1]) * (B[0] - A[0]) > (B[1] - A[1]) * (C[0] - A[0]);
+    for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) { const [p1, p2, a1, b1] = S[i], [p3, p4, a2, b2] = S[j];
+      if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue;
+      if (ccw(p1, p3, p4) !== ccw(p2, p3, p4) && ccw(p1, p2, p3) !== ccw(p1, p2, p4)) c++; }
+    return c; };
+  let best = cross();
+  for (let pass = 0; pass < 2 && best > 0; pass++) {                  // 对换大小相近的两块，交叉变少就留下
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      if (Math.abs(R[i] - R[j]) > 40) continue;
+      [P[i], P[j]] = [P[j], P[i]]; const c = cross();
+      if (c < best) best = c; else [P[i], P[j]] = [P[j], P[i]];
+    }
+  }
+  mods.forEach((m, i) => { m.x = P[i][0] - (m.w || W) / 2; m.y = P[i][1] - (m.h || H) / 2; m.z = dim > 2 ? P[i][2] : 0; });
+  return best;
+}
+// ----2026-12-19 03:00 按连线排版：力导向收拢 + 对换减少交叉 PBE-34e
 const TASKS_SEED = LIVE ? [] : [{ range: ['mocap', 'ui'], claimer: 'b' }, { range: ['poser', 'pkg'] }];   // 与下面 TASKS 的初始范围一致
 autoLayout(CODE_MODS, CODE_EDGES);
 const CODE2DOC = LIVE ? {} : { launch: 'PP', ui: 'UD', mocap: 'TQ', poser: 'CM', train: 'CM', up4: 'CM', tha3: 'TQ', pkg: 'AL', art: 'BH', docs: 'TQ', hf: 'AL' };
@@ -480,7 +544,13 @@ function drawGit() {
     let ox = -20; line.forEach(h => { const pp = pos[byH[h].parent], y = 90 - (bi - 1) * 60; pos[h] = pp ? [pp[0] + 120, y] : [ox += 110, y]; });
   });
   R.commits.forEach(c => { if (pos[c.h]) nodes.push({ id: 'c:' + c.h, kind: 'git', commit: c, x: pos[c.h][0] - 12, y: pos[c.h][1] - 12, w: 24, h: 24, parent: c.parent && 'c:' + c.parent, merge: c.merge && pos[c.merge] && 'c:' + c.merge }); });
+  // ----2026-12-19 02:45 git 树相邻提交说明过长时叠在一起 PBE-32s
+  { const rows = {}; nodes.filter(n => n.kind === 'git').forEach(n => (rows[n.y] = rows[n.y] || []).push(n));
+    Object.values(rows).forEach(r => { r.sort((a, b) => a.x - b.x); let prev = null;
+      r.forEach(n => { n.stagger = !!(prev && !prev.stagger && n.x - prev.x < 125); prev = n; }); }); }
+  // ----2026-12-19 02:45 git 树相邻提交说明过长时叠在一起 PBE-32e
   const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0];
+  gitHead = pos[R.branches.main];
   const working = Object.values(M).filter(m => (m.state === 'orbit' || m.state === 'box') && !m.offline);
   if (window.pbWebSteps && window.pbWebSteps() > 0 && !working.includes(M.me)) working.push(M.me);
   working.forEach((m, i) => nodes.push({ id: 'wip-' + m.k, kind: 'wip', who: m.k, x: hx + 170 - 12, y: 330 + i * 94 - 12, w: 24, h: 24, parent: head }));
@@ -512,8 +582,10 @@ function drawGit() {
     const g = mk('g', { class: 'gnode ' + n.kind, transform: `translate(${n.x + 12} ${n.y + 12})` }, $('mods')); n.el = g;
     mk('circle', { r: n.kind === 'task' ? 4 : n.kind === 'wip' ? 7 : 9 }, g);
     if (n.kind === 'git') {
-      mk('text', { y: -17, 'text-anchor': 'middle', class: 'gm' }, g).textContent = [...n.commit.msg].slice(0, 9).join('') + (n.commit.msg.length > 9 ? '…' : '');
-      mk('text', { y: 25, 'text-anchor': 'middle', class: 'gh' }, g).textContent = n.commit.h;
+      const hi = n.stagger ? 14 : 0;                                    // PBE-32：挤在一起时上下错开
+      const tm = mk('text', { y: -17 - hi, 'text-anchor': 'middle', class: 'gm' }, g); tm.textContent = [...n.commit.msg].slice(0, 9).join('') + (n.commit.msg.length > 9 ? '…' : '');
+      const full = mk('title', {}, tm); full.textContent = n.commit.msg;
+      mk('text', { y: 25 + hi, 'text-anchor': 'middle', class: 'gh' }, g).textContent = n.commit.h.length > 12 ? n.commit.h.slice(0, 7) : n.commit.h;
       const tip = Object.entries(R.branches).find(([, h]) => h === n.commit.h);
       if (tip) mk('text', { y: 39, 'text-anchor': 'middle', class: 'gb' }, g).textContent = '⎇ ' + tip[0];
       g.addEventListener('click', (ev) => { ev.stopPropagation(); window.openCommit(n.commit.h); });
@@ -543,6 +615,13 @@ function showGitPanel(n) {
 window.onWebSteps = () => { if (mode === 'git') drawBoard(); };
 
 // 切换模式时把内容整体放进视野
+// PBE-32：git 树一键转到最新，缩放到能看清最近约 10 个提交
+let gitHead = null;
+function gotoLatest() {
+  if (mode !== 'git' || !gitHead) return;
+  const r = cvr(); vs = Math.max(.3, Math.min(1.2, (r.width - 260) / 1150));
+  vx = r.width - 300 - gitHead[0] * vs; vy = r.height * 0.42 - gitHead[1] * vs; applyView();
+}
 function fitView() {
   const r = cvr(), xs = MODS.filter(m => m.kind !== 'entry');
   if (!xs.length) return;
@@ -961,11 +1040,14 @@ $('btnWake').onclick = () => {
   const m = Object.values(M).find(x => x.state === 'rest'); if (!m) return say('休息区没有人');
   comeOnline(m); say(`${m.name}：上线，开始游荡`);
 };
+const latestBtn = document.createElement('button'); latestBtn.id = 'btnLatest'; latestBtn.textContent = '转到最新'; latestBtn.style.display = 'none';
+latestBtn.onclick = gotoLatest; $('btnMode').after(latestBtn);
 $('btnMode').onclick = () => {
   mode = LIVE && !DOC_COLS.length && mode!=='manual' ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
   $('btnMode').textContent = { code: '代码模块模式', manual: LIVE?'手册文件模式':'手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
   $('panel').classList.remove('on'); drawBoard(); renderTasks(); fitView();
+  latestBtn.style.display = mode === 'git' ? '' : 'none';
   Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; });
   prevView = [vx, vy, vs];
   say({ code: '代码模块模式：手册不在这里显示，默认是所有范围的共同部分', manual: '手册条目模式：横排列出手册，点条目展开', git: 'git 树模式：点提交看 diff；这个模式不画范围' }[mode]);
