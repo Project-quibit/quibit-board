@@ -139,16 +139,18 @@
   // ----2026-12-19 02:20 实时大屏没有连线、手册只到文件 PBE-29s
   // PBE-29：文件之间的引用（快照 refs，PBS-32）汇总成模块之间的连线，一屏最多 60 条
   function edgesOf(s) {
-    const P = s.paths || [], cnt = new Map();
+    const P = s.paths || [], cnt = new Map(), dir = new Map();
     (s.refs || []).forEach(([i, j]) => {
       const pa = P[i], pb = P[j]; if (pa == null || pb == null || !inScope(pa) || !inScope(pb)) return;
       const a = modOf(pa), b = modOf(pb); if (a === b || !groups.has(a) || !groups.has(b)) return;
       const k = a < b ? a + '\n' + b : b + '\n' + a; cnt.set(k, (cnt.get(k) || 0) + 1);
+      const d = a + '\n' + b; dir.set(d, (dir.get(d) || 0) + 1);                  // PBE-41：a 文件引用 b 文件
     });
     const keep = [...cnt].sort((x, y) => y[1] - x[1]);           // PBE-29（2026-12-19 03:20 改）：有引用就连，不限条数
     return keep.map(([k, n]) => { const [a, b] = k.split('\n');
       const doc = groups.get(a).kind === 'doc' || groups.get(b).kind === 'doc';
-      return { a, b, n, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
+      const ab = dir.get(a + '\n' + b) || 0, ba = dir.get(b + '\n' + a) || 0;
+      return { a, b, n, ab, ba, src: ab >= ba ? a : b, label: `${n} 处引用`, kind: doc ? 'doc' : 'code' }; });
   }
   // PBE-30：一份手册文件一列，列里是条目；没有标题的手册文件并成「其他文档」
   function docsOf(s) {

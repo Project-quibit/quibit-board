@@ -360,9 +360,52 @@ function colEdge(A, B) {
   return { d: `M${ax} ${L.y}C${ax} ${top} ${bx} ${top} ${bx} ${R.y}`, mx: (ax + bx) / 2, my: L.y - 4 - gap * 16, short: false };
 }
 const edgeEls = [];
+// ----2026-12-19 10:20 连线同色、没有层次，又乱又读不出信息 PBE-41s
+// 按目录层级捆绑（Holten 2006）：来源 → 各级父目录的中心 → 共同上级 → 目标，捆绑强度 BUNDLE
+const BUNDLE = 0.8;
+const dirsOf = (root) => { const parts = String(root || '').replace(/\/$/, '').split('/'), out = []; for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join('/') + '/'); return out; };
+function bundlePts(S, T, cen) {
+  const a = center(S), b = center(T), as = dirsOf(S.root), at = dirsOf(T.root);
+  let k = 0; while (k < as.length && k < at.length && as[k] === at[k]) k++;
+  const via = [...as.slice(k).reverse(), ...(k ? [as[k - 1]] : []), ...at.slice(k)].map(d => cen(d)).filter(Boolean);
+  if (!via.length) { const r = edgePath(S, T, null); if (r.short) return [a, b];
+    return [a, [2 * r.mx - (a[0] + b[0]) / 2, 2 * r.my - (a[1] + b[1]) / 2], b]; }
+  const P = [a, ...via, b], N = P.length - 1;
+  return P.map((p, i) => [BUNDLE * p[0] + (1 - BUNDLE) * (a[0] + (b[0] - a[0]) * i / N), BUNDLE * p[1] + (1 - BUNDLE) * (a[1] + (b[1] - a[1]) * i / N)]);
+}
+function sampleSpline(P) {                                         // 二次 B 样条（中点法），返回折线点
+  if (P.length === 2) return [P[0], P[1]];
+  const mid = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2], out = [P[0]];
+  let s = P[0];
+  for (let i = 1; i < P.length - 1; i++) {
+    const c = P[i], e = i === P.length - 2 ? P[P.length - 1] : mid(P[i], P[i + 1]);
+    for (let t = 1; t <= 8; t++) { const u = t / 8; out.push([(1 - u) * (1 - u) * s[0] + 2 * u * (1 - u) * c[0] + u * u * e[0], (1 - u) * (1 - u) * s[1] + 2 * u * (1 - u) * c[1] + u * u * e[1]]); }
+    s = e;
+  }
+  return out;
+}
+function taperPath(Q, w0) {                                        // 起点 w0、终点约三分之一的锥形
+  if (Q.length === 2) Q = [Q[0], [(Q[0][0] + Q[1][0]) / 2, (Q[0][1] + Q[1][1]) / 2], Q[1]];
+  const K = Q.length - 1, L = [], R = [];
+  Q.forEach((q, k) => { const p0 = Q[Math.max(0, k - 1)], p1 = Q[Math.min(K, k + 1)], dx = p1[0] - p0[0], dy = p1[1] - p0[1], l = Math.hypot(dx, dy) || 1;
+    const w = Math.max(0.6, w0 * (1 - 0.65 * k / K)) / 2, nx = -dy / l * w, ny = dx / l * w;
+    L.push([q[0] + nx, q[1] + ny]); R.push([q[0] - nx, q[1] - ny]); });
+  const f = (p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+  return 'M' + L.map(f).join('L') + 'L' + R.reverse().map(f).join('L') + 'Z';
+}
+// ----2026-12-19 10:20 连线同色、没有层次 PBE-41e
 function layoutEdges() {
+  const cache = {}, cen = (d) => { if (d in cache) return cache[d];
+    const ms = MODS.filter(m => m.kind !== 'entry' && String(m.root || '').startsWith(d));
+    return (cache[d] = ms.length ? [ms.reduce((s, m) => s + center(m)[0], 0) / ms.length, ms.reduce((s, m) => s + center(m)[1], 0) / ms.length] : null); };
   edgeEls.forEach(({ e, p, tx }) => {
     const A = byId[e.a], B = byId[e.b];
+    if (mode === 'code' && e.n && A && B) {                         // PBE-41：捆绑 + 锥形
+      const [S, T] = e.src === e.b ? [B, A] : [A, B], Q = sampleSpline(bundlePts(S, T, cen)), q = Q[Math.floor(Q.length / 2)];
+      p.setAttribute('d', taperPath(Q, e.w0 || 2)); p.parentNode.classList.remove('short');
+      if (tx) { tx.setAttribute('x', q[0]); tx.setAttribute('y', q[1] - 6); }
+      return;
+    }
     const r = mode === 'manual' ? colEdge(A, B) : edgePath(A, B, null);
     p.setAttribute('d', r.d); p.parentNode.classList.toggle('short', r.short);
     if (tx) { tx.setAttribute('x', r.mx); tx.setAttribute('y', r.my - 6); }
@@ -423,9 +466,13 @@ function drawBoard0() {
   MODS = CODE_MODS; EDGES = CODE_EDGES; byId = Object.fromEntries(MODS.map(m => [m.id, m]));
   // PBE-40：线宽按引用数（对数刻度，0.8–18 px）；没有引用数的线保持原宽
   const nOf = (e) => e.n || parseInt(e.label) || 0, nMax = Math.max(1, ...EDGES.map(nOf));
-  EDGES.forEach(e => {
-    const g = mk('g', { class: `edge ${e.kind}${e.hot ? ' hot' : ''}` }, $('edges'));
-    if (nOf(e)) g.style.setProperty('--ew', (0.8 + 17.2 * Math.log1p(nOf(e)) / Math.log1p(nMax)).toFixed(2) + 'px');
+  // PBE-41：少的先画、多的后画；按名次分强 / 中 / 弱三层；线用来源模块的颜色、画成锥形
+  const order = [...EDGES].sort((x, y) => nOf(x) - nOf(y)), rank = new Map(order.map((e, i) => [e, i / Math.max(1, order.length - 1)]));
+  order.forEach(e => {
+    const tier = e.n ? (rank.get(e) >= 0.85 ? ' strong' : rank.get(e) < 0.5 ? ' weak' : ' mid') : '';
+    const g = mk('g', { class: `edge ${e.kind}${e.hot ? ' hot' : ''}${e.n ? ' taper' : ''}${tier}` }, $('edges'));
+    if (nOf(e)) { e.w0 = 0.8 + 17.2 * Math.log1p(nOf(e)) / Math.log1p(nMax); g.style.setProperty('--ew', e.w0.toFixed(2) + 'px'); }
+    if (e.n) { const s = byId[e.src || e.a]; g.style.setProperty('--ec', `hsl(${s ? s.hue : 200} 62% 62%)`); }
     const p = mk('path', {}, g), tx = mk('text', { 'text-anchor': 'middle' }, g);
     tx.textContent = e.label + (e.hot ? `　${e.hot.map(k => M[k].name).join(' + ')} 同时在调` : '');
     edgeEls.push({ e, p, tx });
@@ -856,12 +903,28 @@ function freeGoal(m, t) {
     return [m.wt[0], m.wt[1], inside ? 30 : 150];
   }
   if (m.tow) { const o = m.tow; return [o.x - 56, o.y - 34, 600]; }   // 拖别人时，我的形象靠过去发牵引光束
-  // 游荡：目标存世界坐标，平移协作板时跟着走
+  // ----2026-12-19 10:35 空闲形象在模块上乱飘，挡住内容 PBE-42s
+  // 游荡：只在画布四周的边带里、避开模块和休息区；目标存屏幕坐标
   const r = cvr();
-  const near = m.ww && Math.hypot(w2c(...m.ww)[0] - m.ax, w2c(...m.ww)[1] - m.ay) < 6;
-  if (!m.ww || near || t > m.wn) { m.ww = c2w(r.left + 50 + Math.random() * (r.width - 100), r.top + 120 + Math.random() * (r.height - 190)); m.wn = t + 3 + Math.random() * 4; }
-  const [gx, gy] = w2c(...m.ww); return [gx, gy, 40];
+  const near = m.ww && Math.hypot(m.ww[0] - m.ax, m.ww[1] - m.ay) < 6;
+  if (!m.ww || near || t > m.wn || m.ww.length !== 3) { m.ww = edgeSpot(r); m.wn = t + 3 + Math.random() * 4; }
+  return [m.ww[0], m.ww[1], 40];
 }
+function edgeSpot(r) {
+  const band = 90, top = r.top + 64, bot = r.bottom - 40, L = r.left + 14, R = r.right - 14;
+  const boxes = MODS.filter(x => x.kind !== 'entry' && x.x != null).map(x => { const [a, b] = w2c(x.x, x.y), [c, d] = w2c(x.x + (x.w || W), x.y + (x.h || H)); return [a - 24, b - 24, c + 24, d + 24]; });
+  const rest = document.querySelector('.rest, #rest, .lounge'); if (rest) { const q = rest.getBoundingClientRect(); boxes.push([q.left - 10, q.top - 10, q.right + 10, q.bottom + 10]); }
+  const free = (x, y) => !boxes.some(([a, b, c, d]) => x > a && x < c && y > b && y < d);
+  let best = null;
+  for (let i = 0; i < 16; i++) {
+    const side = Math.floor(Math.random() * 4), u = Math.random(), v = Math.random() * band;
+    const p = side === 0 ? [L + u * (R - L), top + v] : side === 1 ? [R - v, top + u * (bot - top)] : side === 2 ? [L + u * (R - L), bot - v] : [L + v, top + u * (bot - top)];
+    if (free(p[0], p[1])) return [p[0], p[1], 1];
+    if (!best) best = p;
+  }
+  return [best[0], best[1], 1];                                       // 四周都被占了：停在边上
+}
+// ----2026-12-19 10:35 空闲形象在模块上乱飘 PBE-42e
 function drawRect(a, e, m) {
   const r = $('fxDraw');
   r.setAttribute('x', Math.min(a[0], e[0])); r.setAttribute('y', Math.min(a[1], e[1]));
@@ -1062,14 +1125,40 @@ $('btnWake').onclick = () => {
   const m = Object.values(M).find(x => x.state === 'rest'); if (!m) return say('休息区没有人');
   comeOnline(m); say(`${m.name}：上线，开始游荡`);
 };
+// PBE-41：顶栏「显示全部连线」「依赖矩阵」（只在实时代码模块模式、有引用数时出现）
+const allBtn = document.createElement('button'), mxBtn = document.createElement('button');
+allBtn.id = 'btnAllEdges'; allBtn.textContent = '显示全部连线'; mxBtn.id = 'btnMatrix'; mxBtn.textContent = '依赖矩阵';
+allBtn.onclick = () => { const on = document.body.classList.toggle('alledges'); allBtn.textContent = on ? '只突出主要连线' : '显示全部连线'; };
+mxBtn.onclick = () => openMatrix();
+function edgeBtns() { const on = mode === 'code' && CODE_EDGES.some(e => e.n); allBtn.style.display = mxBtn.style.display = on ? '' : 'none'; }
+function openMatrix() {
+  document.getElementById('mx')?.remove();
+  const ms = CODE_MODS.filter(m => m.kind !== 'entry').sort((a, b) => String(a.root).localeCompare(String(b.root))), ix = new Map(ms.map((m, i) => [m.id, i]));
+  const cell = {}; let max = 1;
+  CODE_EDGES.filter(e => e.n).forEach(e => { [[e.a, e.b, e.ab], [e.b, e.a, e.ba]].forEach(([s, t, n]) => { if (n) { cell[s + '\n' + t] = n; max = Math.max(max, n); } }); });
+  const box = document.createElement('div'); box.id = 'mx';
+  const h = document.createElement('h4'); h.textContent = '依赖矩阵：行引用列，颜色越深引用越多'; const x = document.createElement('button'); x.className = 'x'; x.textContent = '关闭'; x.onclick = () => box.remove(); h.appendChild(x); box.appendChild(h);
+  const S = 16, lab = 200, n = ms.length, NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('width', lab + n * S + 8); svg.setAttribute('height', lab + n * S + 8);
+  const add = (tag, at, txt) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+  const nm = (m) => { const t = String(m.name || m.id); return t.length > 26 ? '…' + t.slice(-25) : t; };
+  ms.forEach((m, i) => { add('text', { x: lab - 6, y: lab + i * S + 12, 'text-anchor': 'end' }, nm(m)); add('text', { x: 0, y: 0, transform: `translate(${lab + i * S + 11} ${lab - 6}) rotate(-60)` }, nm(m)); });
+  ms.forEach((a, i) => ms.forEach((b, j) => {
+    const v = cell[a.id + '\n' + b.id], r = add('rect', { x: lab + j * S, y: lab + i * S, width: S - 1, height: S - 1, rx: 2, class: v ? 'c' : '',
+      fill: v ? `hsl(${a.hue} 65% ${70 - 45 * Math.log1p(v) / Math.log1p(max)}%)` : (i === j ? '#2a2630' : '#17131c') });
+    if (v) { add('title', {}, `${a.name} 引用 ${b.name}：${v} 处`); r.appendChild(svg.lastChild);
+      r.onclick = () => { box.remove(); const m = byId[a.id]; if (m && m.el) { showPanel(m, true); } }; }
+  }));
+  box.appendChild(svg); document.body.appendChild(box);
+}
 const latestBtn = document.createElement('button'); latestBtn.id = 'btnLatest'; latestBtn.textContent = '转到最新'; latestBtn.style.display = 'none';
-latestBtn.onclick = gotoLatest; $('btnMode').after(latestBtn);
+latestBtn.onclick = gotoLatest; $('btnMode').after(latestBtn); latestBtn.after(allBtn); allBtn.after(mxBtn); edgeBtns();
 $('btnMode').onclick = () => {
   mode = LIVE && !DOC_COLS.length && mode!=='manual' ? { code: 'git', git: 'code' }[mode] : { code: 'manual', manual: 'git', git: 'code' }[mode];
   $('btnMode').textContent = { code: '代码模块模式', manual: LIVE?'手册文件模式':'手册条目模式', git: 'git 树模式' }[mode];
   $('lg1').textContent = { code: '代码接口', manual: '条目引用', git: '提交 / 虚线 = 机器影子链 wip' }[mode];
   $('panel').classList.remove('on'); focusId = null; drawBoard(); renderTasks(); fitView();
-  latestBtn.style.display = mode === 'git' ? '' : 'none';
+  latestBtn.style.display = mode === 'git' ? '' : 'none'; edgeBtns(); document.getElementById('mx')?.remove();
   Object.values(M).forEach(m => { m.wt = null; m.ww = null; if (!m.dragging && !m.script.length) m.arrive = true; });
   prevView = [vx, vy, vs];
   say({ code: '代码模块模式：手册不在这里显示，默认是所有范围的共同部分', manual: '手册条目模式：横排列出手册，点条目展开', git: 'git 树模式：点提交看 diff；这个模式不画范围' }[mode]);
@@ -1102,6 +1191,7 @@ function updateLiveModules(mods, edges, docs) {
     CODE_MODS.push(node); CODE_BY[m.id]=node;
   });
   CODE_EDGES.length=0; (edges||[]).forEach(e=>{ if(CODE_BY[e.a]&&CODE_BY[e.b]) CODE_EDGES.push(e); });   // PBE-29
+  try { edgeBtns(); } catch (err) {}   // PBE-41：按钮在载入后才建好
   autoLayout(CODE_MODS,CODE_EDGES);
   const old={...ENTRY};
   DOC_COLS.length=0; MAN_EDGES.length=0;

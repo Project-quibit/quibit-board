@@ -60,6 +60,14 @@ h2{font-size:13px;color:var(--fg3);font-weight:600;margin:0 0 10px;letter-spacin
 .edge text{fill:var(--fg3);font-size:10px;user-select:none}
 .edge.hot path{stroke:var(--warn);stroke-width:calc(var(--ew,1.4px) + .8px)}
 .edge.hot text{fill:var(--warn)}
+/* PBE-41 连线辨识度：锥形、来源色、分层 */
+.edge.taper path{stroke:none;fill:var(--ec,#4a5560)}.edge.taper.hot path{fill:var(--warn)}
+.edge.taper.weak{opacity:.15}.edge.taper.mid{opacity:.5}.edge.taper.strong{opacity:.9}
+.edge.taper text{display:none}.edge.taper.strong text{display:block;fill:var(--ec)}
+body.alledges .edge.taper.weak{opacity:.5}
+#world.focusing .edge.taper.lit path{stroke:none;fill:var(--ec)}#world.focusing .edge.taper.lit text{display:block}
+#mx{position:fixed;inset:64px 24px 48px 24px;z-index:60;background:#0c0a0fe8;border:1px solid var(--line2);border-radius:12px;overflow:auto;padding:14px}
+#mx h4{margin:0 0 8px;font-weight:500}#mx .x{float:right}#mx svg text{fill:var(--fg2);font-size:10px}#mx rect.c{cursor:pointer}#mx rect.c:hover{stroke:var(--accent)}
 /* PBE-37 单击模块高亮连线 */
 #world.focusing .edge{opacity:.12;transition:opacity .2s}#world.focusing .edge.lit{opacity:1}#world.focusing .edge.lit path{stroke:var(--accent);stroke-width:calc(var(--ew,1.4px) + 1.2px);stroke-dasharray:none}#world.focusing .edge.lit text{fill:var(--accent);font-size:12px}
 #world.focusing g.mod{opacity:.3;transition:opacity .2s}#world.focusing g.mod.lit,#world.focusing g.mod.sel{opacity:1}
