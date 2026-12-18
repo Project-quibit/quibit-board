@@ -431,8 +431,12 @@ class Store:
 
     def link_by_state(self, state: str, account: str) -> dict:
         import hashlib
-        sh = hashlib.sha256((state or "").encode()).hexdigest()
-        r = self.db.execute("SELECT org_id, kind, name, created_at FROM team_links WHERE state_hash=?", (sh,)).fetchone()
+        if state:
+            sh = hashlib.sha256(state.encode()).hexdigest()
+            r = self.db.execute("SELECT org_id, kind, name, created_at FROM team_links WHERE state_hash=?", (sh,)).fetchone()
+        else:   # GitHub 没把 state 带回来时：用本账号 1 小时内最近一次发起、尚未关联的那条
+            r = self.db.execute("SELECT org_id, kind, name, created_at FROM team_links WHERE created_by=? AND state='pending' "
+                                "AND state_hash NOT LIKE 'used:%' ORDER BY created_at DESC LIMIT 1", (account,)).fetchone()
         if not r or time.time() - r["created_at"] > self.LINK_STATE_TTL:
             raise StoreError("link state invalid")
         if not self.is_member(r["org_id"], account):

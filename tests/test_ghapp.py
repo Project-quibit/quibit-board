@@ -74,4 +74,8 @@ def test_link_state_and_bind(tmp_path):
     st.db.execute("UPDATE team_links SET created_at=created_at-4000")
     with pytest.raises(StoreError):
         st.link_by_state(s3, "b@x.com")                              # 超过 1 小时
+    s4 = st.team_link(b, "b@x.com", "org", "late-org")["link_state"]
+    assert st.link_by_state("", "b@x.com")["name"] == "late-org"     # 没带 state：取本人最近一条
+    with pytest.raises(StoreError):
+        st.link_by_state("", "c@x.com")
     st.close()
