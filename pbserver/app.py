@@ -761,6 +761,17 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
             return PlainTextResponse("", status_code=404)
         return JSONResponse(snap)
 
+    async def local_doc(request):   # PBS-34：同 local_board，只给本机主页进程
+        h = request.headers
+        if (request.client is None or request.client.host not in ("127.0.0.1", "::1")
+                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor"))):
+            return PlainTextResponse("", status_code=404)
+        loop = asyncio.get_running_loop()
+        text = await loop.run_in_executor(hub.dbx, hub.store.doc_text, request.path_params["region"], request.query_params.get("path", ""))
+        if text is None:
+            return PlainTextResponse("", status_code=404)
+        return JSONResponse({"text": text})
+
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -769,6 +780,6 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         yield
         await hub.shutdown()
 
-    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board)], lifespan=lifespan)
+    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc)], lifespan=lifespan)
     app.state.hub = hub
     return app

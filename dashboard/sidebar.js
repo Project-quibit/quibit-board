@@ -54,6 +54,14 @@ function renderEntry(k, id) {
   p.replaceChildren(backLink(v.title, () => renderManualDoc(k)), node('div', 'ph', `${e.id} ${e.title}`));
   const body = node('div', 'md'); body.innerHTML = md(e.body); p.appendChild(body); p.scrollTop = 0;
 }
+// PBE-38：实时大屏读到的手册正文（note=true 时是一句说明，不按 Markdown 渲染）
+window.openDocText = (file, head, text, note) => {
+  showPane('manual'); const p = $('p-manual');
+  p.replaceChildren(node('div', 'ph', file), node('div', 'ph', head));
+  if (note) p.appendChild(node('div', 'note', text)); else { const body = node('div', 'md'); body.innerHTML = md(text); p.appendChild(body); }
+  p.scrollTop = 0;
+  if (document.body.classList.contains('fold')) { document.body.classList.remove('fold'); dispatchEvent(new Event('resize')); }   // 侧栏收起时展开
+};
 window.openEntry = (k, id) => { if (MAN[k] && MAN[k].entries.some(e => e.id === id)) { renderEntry(k, id); return true; } return false; };
 function inline(s) {
   return esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/~~(.+?)~~/g, '<s>$1</s>').replace(/`([^`]+)`/g, '<code>$1</code>')

@@ -245,6 +245,12 @@ class Store:
         for c in ("repo", "parents", "subject"):      # PBS-33：往期历史
             if c not in cols:
                 t.execute(f"ALTER TABLE git_links ADD COLUMN {c} TEXT")
+        t.execute("CREATE TABLE IF NOT EXISTS index_ver (v INTEGER)")   # PBS-32：识别规则变了就清掉索引，按新规则补建
+        v = t.execute("SELECT v FROM index_ver").fetchone()
+        if not v or v[0] != refidx.INDEX_VER:
+            t.execute("DELETE FROM file_index"); t.execute("DELETE FROM index_state"); t.execute("DELETE FROM index_ver")
+            t.execute("INSERT INTO index_ver VALUES (?)", (refidx.INDEX_VER,)); t.commit()
+            Store._ref_cache.clear()
         self._teams[org] = t
         return t
 
@@ -1420,6 +1426,37 @@ class Store:
         t.commit()
 
     _ref_cache: dict = {}
+    _doc_cache: dict = {}
+
+    def doc_text(self, region: str, path: str) -> str | None:
+        """PBS-34：区域里这份 .md 最新的内容；没有、已删除、太大返回 None。"""
+        if not isinstance(path, str) or not path.lower().endswith((".md", ".markdown")) or len(path) > 400:
+            return None
+        t = self._t(region)
+        if t is None:
+            return None
+        head = (t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone() or [0])[0]
+        key = (region, head, path)
+        if key in Store._doc_cache:
+            return Store._doc_cache[key]
+        out = None
+        for r in t.execute("SELECT patch FROM bundles_hot WHERE region_id=? ORDER BY seq DESC", (region,)):
+            if not r["patch"]:
+                continue
+            try:
+                files = content.decode(bytes(r["patch"]))
+            except Exception:
+                continue
+            if path in files:
+                pair = files[path]
+                new = pair[1] if isinstance(pair, (list, tuple)) and len(pair) > 1 else None
+                if new is not None and len(new) <= refidx.MAX_BYTES:
+                    out = bytes(new).decode("utf-8", "replace")
+                break
+        if len(Store._doc_cache) > 64:
+            Store._doc_cache.clear()
+        Store._doc_cache[key] = out
+        return out
 
     def _index_view(self, t, region: str, paths: list, head: int) -> dict:
         key = (region, head, len(paths))

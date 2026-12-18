@@ -13,7 +13,10 @@ def test_index_and_resolve():
     ix = refs.index_file("a/b.py", b"from .c import x\nimport os, a.d\n")
     assert ix["refs"] == [".c", "os", "a.d"]
     md = refs.index_file("docs/x.md", "# 标题\n## PB-12 条目\n见 WEB-3、[链接](../a/b.py)\n## 其他\n".encode())
-    assert md["heads"][1][:2] == ["PB-12", "条目"] and md["xref"] == ["PB", "WEB"]
+    assert md["heads"] == [["PB-12", "条目", 2]] and md["xref"] == ["PB", "WEB"]      # PBE-30 改严：文档标题、无编号小节不算
+    md = refs.index_file("d.md", "## PB-1 一\n```\n## PB-9 代码块里\n```\n## PB-1 重复\n## PB-2：二\n# PB-3 一级不算\n## PB-4条\n".encode())
+    assert [h[0] for h in md["heads"]] == ["PB-1", "PB-2"]
+    assert refs.index_file("n.md", "# 说明\n## 安装\n".encode())["heads"] == []
     assert refs.index_file("x.bin", b"\0\1") is None
     P = ["a/b.py", "a/c.py", "a/d.py", "docs/x.md", "scripts/ui/foo.nut", "s/x.nut"]
     got = refs.resolve_all(P, {"a/b.py": ["os", ".c", "a.d"], "docs/x.md": ["../a/b.py"], "s/x.nut": ["%scripts/ui/foo.nut"]})
@@ -60,4 +63,13 @@ def test_snapshot_refs_heads_history(tmp_path):
     t.execute("DELETE FROM file_index"); t.execute("DELETE FROM index_state"); t.commit()
     Store._ref_cache.clear()
     assert st.board_snapshot(region, set())["heads"]["docs/m.md"]
+    # PBS-34：手册最新正文；不是 .md、没有的文件读不到
+    assert st.doc_text(region, "docs/m.md").startswith("## PB-1 一")
+    assert st.doc_text(region, "code/a.py") is None and st.doc_text(region, "docs/none.md") is None
+    # PBS-32：识别规则版本变了，重开时清掉索引、按新规则补建
+    t.execute("UPDATE index_ver SET v=0"); t.commit(); st._teams.clear()
+    t = st.team_db(region)
+    assert t.execute("SELECT v FROM index_ver").fetchone()[0] == refs.INDEX_VER
+    assert st.board_snapshot(region, set())["heads"]["docs/m.md"]
     st.close()
+

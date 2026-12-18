@@ -22,7 +22,11 @@ _CODE = [
 ]
 _MD_LINK = re.compile(r"\]\(\s*<?([^)\s>#?]{1,200})")
 _HEAD = re.compile(r"^(#{1,4})\s+(.{1,160}?)\s*#*\s*$", re.M)
-_EID = re.compile(r"^([A-Z][A-Z0-9]{0,7}-(?:\d+(?:[-.,]\d+)*))\b\s*[:：.、]?\s*(.*)$")
+# ----2026-12-19 02:50 条目识别太松：文档标题、代码块里的 # 行、没编号的小节都算成条目 PBE-30s
+INDEX_VER = 2                      # 识别规则变了就加一，服务器会按新规则重建索引
+_EID = re.compile(r"^([A-Z][A-Z0-9]{0,7}-\d+(?:-\d+)*)(?=[\s:：、.（(]|$)[\s:：、.]*(.*)$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+# ----2026-12-19 02:50 条目识别太松 PBE-30e
 _XREF = re.compile(r"\b([A-Z][A-Z0-9]{0,7})-\d+")
 
 
@@ -37,16 +41,23 @@ def index_file(path: str, data: bytes | None) -> dict | None:
     out = {"heads": [], "refs": [], "xref": []}
     low = path.lower()
     if low.endswith((".md", ".markdown")):
-        n = 0
-        for m in _HEAD.finditer(text):
-            title = m.group(2).strip()
-            e = _EID.match(title)
-            if e:
-                eid, rest = e.group(1), e.group(2).strip()
-            else:
-                n += 1
-                eid, rest = str(n), title
-            out["heads"].append([eid[:40], (rest or title)[:120], len(m.group(1))])
+        # PBE-30（2026-12-19 02:50 改严）：条目 = 二到四级标题、标题以 XX-n 编号开头；代码块里的行不算；
+        # 同一编号只记第一次；一个编号条目都没有的文件不算手册（大屏放进「其他文档」）
+        fence, seen = False, set()
+        for line in text.split("\n"):
+            if _FENCE.match(line):
+                fence = not fence
+                continue
+            if fence:
+                continue
+            m = _HEAD.match(line.rstrip("\r"))
+            if not m or len(m.group(1)) < 2:
+                continue
+            e = _EID.match(m.group(2).strip())
+            if not e or e.group(1) in seen:
+                continue
+            seen.add(e.group(1))
+            out["heads"].append([e.group(1)[:40], (e.group(2).strip() or e.group(1))[:120], len(m.group(1))])
             if len(out["heads"]) >= MAX_HEADS:
                 break
         out["xref"] = sorted({x for x in _XREF.findall(text)})[:60]

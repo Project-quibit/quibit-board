@@ -157,9 +157,9 @@
     Object.entries(heads).filter(([p]) => inScope(p) && (isDoc(p) || /(^|\/)(readme|goal|bug hotspot|handoff)[^/]*\.md$/i.test(p)))
       .sort((x, y) => y[1].length - x[1].length).slice(0, 40)
       .forEach(([p, hs]) => cols.push({ id: 'doc-' + encodeURIComponent(p), name: p.split('/').slice(-2).join('/').replace(/\.md$/i, ''), path: p,
-        items: hs.map(([eid, title]) => ({ eid, title, body: p })) }));
+        items: hs.map(([eid, title, level]) => ({ eid, title, body: p, level: level || 2 })) }));
     const rest = (s.paths || []).filter(p => inScope(p) && isDoc(p) && !heads[p]);
-    if (rest.length && cols.length < 41) cols.push({ id: 'doc-other', name: '其他文档', path: '', items: rest.slice(0, 200).map((p, i) => ({ eid: String(i + 1), title: p.split('/').pop(), body: p })) });
+    if (rest.length && cols.length < 41) cols.push({ id: 'doc-other', name: '其他文档', path: '', items: rest.slice(0, 200).map((p, i) => ({ eid: String(i + 1), title: p.split('/').pop(), body: p, whole: true })) });
     // 手册之间：条目编号前缀属于哪一列（这一列多数条目用这个前缀），xref 引用到它就连线
     const owner = {};
     cols.forEach(c => { const n = {}; c.items.forEach(e => { const m = /^([A-Z][A-Z0-9]*)-/.exec(e.eid); if (m) n[m[1]] = (n[m[1]] || 0) + 1; });
@@ -175,6 +175,36 @@
   const machines=t=>(t.members||[]).map(x=>typeof x==='string'?x:x.machine).filter(Boolean);
   // ----2026-12-19 00:01 重新生成快照中的模块和冒烟状态 BH-80e
   window.PB_MANUALS = {};
+  // ----2026-12-19 02:50 实时大屏条目「在侧栏打开」没反应（快照没有正文） PBE-38s
+  const docCache = {};
+  function section(text, e) {
+    if (e.whole) return text;
+    const lines = text.split(/\r?\n/), esc = e.eid.replace(/[-.]/g, '\\$&'), hd = new RegExp('^(#{2,4})\\s+' + esc + '(?=[\\s:：、.（(]|$)');
+    let fence = false, start = -1, lv = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*(```|~~~)/.test(lines[i])) { fence = !fence; continue; }
+      if (fence) continue;
+      const h = /^(#{1,6})\s/.exec(lines[i]);
+      if (start < 0) { const m = hd.exec(lines[i]); if (m) { start = i; lv = m[1].length; } }
+      else if (h && h[1].length <= lv) return lines.slice(start, i).join('\n');
+    }
+    return start < 0 ? null : lines.slice(start).join('\n');
+  }
+  window.PBOpenDocEntry = async (e) => {
+    const path = e.body, name = path.split('/').slice(-2).join('/');
+    window.openDocText(name, e.whole ? path : `${e.eid} ${e.title}`, '正在读取…');
+    try {
+      if (docCache[path] == null) {
+        const r = await fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'board.doc', org: ORG, path }) });
+        if (!r.ok) return window.openDocText(name, e.title, r.status === 404 ? '服务器上还没有这份文件的内容（还没同步，或已删除）。' : '暂时读不到，稍后再试。', true);
+        docCache[path] = (await r.json()).text || '';
+      }
+      const body = section(docCache[path], e);
+      window.openDocText(name, e.whole ? path : `${e.eid} ${e.title}`, body == null ? '文件里找不到这一条（可能刚改过编号）。' : body, body == null);
+    } catch (err) { window.openDocText(name, e.title, '暂时读不到，稍后再试。', true); }
+  };
+  // ----2026-12-19 02:50 实时大屏条目「在侧栏打开」没反应 PBE-38e
 
   // ---------- git 树：往期历史 + 挂接的提交（PBE-31） ----------
   // ----2026-12-19 02:20 git 树只有接入后的提交，而且按时间连成一条线 PBE-31s

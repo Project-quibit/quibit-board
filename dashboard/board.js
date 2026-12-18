@@ -477,7 +477,7 @@ function drawManual() {
       if (e.open) {
         snippet(e).forEach((l, i) => { mk('text', { x: 8, y: 36 + i * 15, class: 'esn' }, eg).textContent = l; });
         const a = mk('text', { x: 8, y: e.h - 8, class: 'eopen' }, eg); a.textContent = '在侧栏打开 →';
-        a.addEventListener('click', (ev) => { ev.stopPropagation(); if (!window.openEntry(e.col, e.eid)) say('这一条没有正文'); });
+        a.addEventListener('click', (ev) => { ev.stopPropagation(); if (window.openEntry(e.col, e.eid)) return; if (LIVE && window.PBOpenDocEntry) return window.PBOpenDocEntry(e); say('这一条没有正文'); });   // PBE-38
       }
       eg.addEventListener('click', (ev) => { ev.stopPropagation(); e.open = !e.open; drawBoard(); });
     });
@@ -1100,7 +1100,7 @@ function updateLiveModules(mods, edges, docs) {
   ((docs&&docs.cols)||[]).forEach(c=>{
     const col={id:c.id,name:c.name,kind:'col',hue:Math.round((195+DOC_COLS.length*137.508)%360),i:DOC_COLS.length};
     col.items=c.items.map((e,i)=>{ const id=col.id+':'+e.eid+':'+i;
-      return ENTRY[id]={id,eid:e.eid,col:col.id,title:e.title,body:e.body,open:old[id]?.open||false,kind:'entry'}; });
+      return ENTRY[id]={id,eid:e.eid,col:col.id,title:e.title,body:e.body,level:e.level,whole:e.whole,open:old[id]?.open||false,kind:'entry'}; });
     DOC_COLS.push(col);
     const mod=mods.find(m=>m.kind==='doc'&&c.path&&(m.prefixes||[m.root]).some(r=>c.path.startsWith(r)));
     if(mod&&!CODE2DOC[mod.id])CODE2DOC[mod.id]=col.id;
