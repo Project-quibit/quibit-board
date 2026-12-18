@@ -67,6 +67,16 @@ def _web(st, args) -> int:
             out = st.invite_redeem(args.account, args.arg)
             if out is None:
                 out = {"error": "invalid"}
+        elif args.op == "gh-bind":                    # PBS-26-5：--arg state，--name 安装 ID
+            from . import ghapp
+            if not args.name.isdigit():
+                raise StoreError("bad installation")
+            ln = st.link_by_state(args.arg, args.account)
+            try:
+                info = ghapp.verify(int(args.name), ln["kind"], ln["name"])
+            except ghapp.GhError as e:
+                raise StoreError(str(e)) from None
+            out = st.link_bind(ln["org"], ln["kind"], ln["name"], int(args.name), info["account"], args.account)
         elif args.op == "leave":                      # WEB-48：--arg 团队 ID
             out = st.team_leave(args.arg, args.account)
         elif args.op == "link":                       # PBS-26：--arg 团队 ID，--name repo:owner/name 或 org:name
@@ -111,7 +121,7 @@ def add_parser(sub):
     ex.add_argument("org")
     ex.add_argument("out")
     wb = s2.add_parser("web")
-    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll", "link", "leave"])
+    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "enroll", "link", "leave", "gh-bind"])
     wb.add_argument("--account", required=True)
     wb.add_argument("--arg", default="")
     wb.add_argument("--name", default="")

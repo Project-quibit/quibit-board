@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE TABLE IF NOT EXISTS team_meta (
   org_id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS team_link_install (
+  installation_id INTEGER PRIMARY KEY, org_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
+  account_login TEXT NOT NULL, bound_by TEXT NOT NULL, bound_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS member_join (
   org_id TEXT NOT NULL, account_id TEXT NOT NULL, code_hash TEXT, rejoined INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org_id, account_id)
 );
@@ -422,6 +426,31 @@ class Store:
             self.db.execute("INSERT INTO team_links VALUES (?,?,?,?,?,?,?)", (org, kind, name, "pending", sh, account, time.time()))
         self.audit("team.link", detail=f"{account} {kind}:{name}")
         return {"kind": kind, "name": name, "state": old["state"] if old else "pending", "link_state": state}
+
+    LINK_STATE_TTL = 3600   # PBS-26-5
+
+    def link_by_state(self, state: str, account: str) -> dict:
+        import hashlib
+        sh = hashlib.sha256((state or "").encode()).hexdigest()
+        r = self.db.execute("SELECT org_id, kind, name, created_at FROM team_links WHERE state_hash=?", (sh,)).fetchone()
+        if not r or time.time() - r["created_at"] > self.LINK_STATE_TTL:
+            raise StoreError("link state invalid")
+        if not self.is_member(r["org_id"], account):
+            raise StoreError("not a member")
+        return {"org": r["org_id"], "kind": r["kind"], "name": r["name"]}
+
+    def link_bind(self, org: str, kind: str, name: str, installation_id: int, login: str, account: str) -> dict:
+        """核对通过后绑定；一个安装只能绑定一个团队（PBS-14-3）。state 用过即作废。"""
+        b = self.db.execute("SELECT org_id FROM team_link_install WHERE installation_id=?", (int(installation_id),)).fetchone()
+        if b and b["org_id"] != org:
+            raise StoreError("installation in use")
+        if not b:
+            self.db.execute("INSERT INTO team_link_install VALUES (?,?,?,?,?,?,?)",
+                            (int(installation_id), org, kind, name, login, account, time.time()))
+        self.db.execute("UPDATE team_links SET state='linked', state_hash=? WHERE org_id=? AND kind=? AND name=?",
+                        ("used:" + os.urandom(8).hex(), org, kind, name))
+        self.audit("team.link.bind", detail=f"{account} {kind}:{name} inst={int(installation_id)}")
+        return {"org": org, "kind": kind, "name": name, "state": "linked", "team": self.team_info(org)["name"]}
 
     def teams_of(self, account: str) -> list:
         orgs = [r["org_id"] for r in self.db.execute("SELECT org_id FROM org_members WHERE account_id=? ORDER BY org_id", (account,))]
