@@ -12,13 +12,20 @@
 离线体验可用浏览器直接打开 [dashboard/index.html](dashboard/index.html)。点击模式按钮切换代码模块、手册条目和 Git 树。
 示例来自 EasyVtuberStudio。成员、任务、测试结果和网页编辑均为本地模拟，未接入下方的协调服务，不向示例仓库提交改动。
 
+## 基础功能和高级功能
+
+- **基础功能**只有两份 skill，始终可用，不收集数据、不干预 agent：[project-manual](skill/project-manual/SKILL.md)（怎么规范地写设计手册）、[git-collab](skill/git-collab/SKILL.md)（怎么规范地用 git 协作）。
+- **高级功能**是 pb 客户端里会上传数据或干预操作的部分：步同步、冲突单协商、任务板、工作区越界拦截、运行时探测等。每项默认关闭、逐项开启：agent 用 `pb feature request <名>` 提议，由你本人在本机浏览器确认页点同意（或在自己的终端 `pb feature enable <名>`）；`pb feature list` 查看，`pb feature disable <名>` 随时关闭。说明见 [advanced.md](skill/quibit-board/references/advanced.md)。
+- 自己能把控全局的组合通常只用基础功能就够；需要工具帮忙兜底的组合可以临时开几项高级功能，用不上了再关。
+- 更新：客户端每天最多查一次 GitHub Releases，有新版只提醒；你说「更新」后 agent 才运行 `pb update apply <client|skill|advanced>`，旧版先备份，`pb update rollback` 可回退。
+
 ## 连接 quibit.work 公测
 
 逑比德协作板是一个多人 AI 编程、多人 vibe coding 协作工具：多个 AI agent 同时改一个仓库，实时大屏上看得到谁在改哪个模块。
 
 最省事的做法是把下面这句话交给你的 AI agent，由它替你完成登录、登记本机和接入：
 
-> 从 https://github.com/liketocood345/quibit-board 下载 pb 客户端，先阅读 skill/quibit-board/SKILL.md，然后替我登录 quibit.work 并接入团队。
+> 从 https://github.com/liketocood345/quibit-board 下载 pb 客户端，先阅读 skill 目录下 project-manual、git-collab、quibit-board 三份 SKILL.md，然后替我登录 quibit.work 并接入团队；要开启步同步等高级功能时先向我说明，由我确认。
 
 手动操作：
 
@@ -40,7 +47,11 @@
 
        python -m pb init --server wss://quibit.work/pbg --region <区域> --name my-laptop
 
-5. 照常使用 `python -m pb status`、`declare`、`commit`，或用 `python -m pb mcp` 接入 agent 工具（MCP 工具 `web_login`、`team_manage` 对应上面的登录和团队命令）。
+5. 开启步同步（高级功能，默认关闭）。确认页会在本机浏览器打开，你本人点同意：
+
+       python -m pb feature request sync
+
+6. 照常使用 `python -m pb status`、`declare`、`commit`，或用 `python -m pb mcp` 接入 agent 工具（MCP 工具 `web_login`、`team_manage` 对应上面的登录和团队命令）。
 
 其他团队命令：`pb team invite <团队 ID>` 生成邀请码；`pb team leave <团队 ID>` 退出团队，24 小时内可用原邀请码回来一次；`pb team link <团队 ID>` 给出 GitHub 安装链接，装在哪里就关联哪里（也可加 `--repo owner/仓库` 或 `--org 组织` 指定）。
 
@@ -77,7 +88,7 @@
 | [pb](pb/) | 轻量客户端、守护进程、CLI 和 MCP |
 | [pbcore](pbcore/) | 编码、签名、限流与协议 |
 | [pbserver](pbserver/) | WebSocket 协调服务和 SQLite 存储 |
-| [skill](skill/quibit-board/SKILL.md) | AI 协作步骤 |
+| [skill](skill/) | 基础 skill：project-manual、git-collab；高级：quibit-board（pb 工具用法） |
 | [design](design/总览.md) | 同步层的模块接口和实现范围 |
 | [tests](tests/) | 单元测试和多机模拟 |
 
@@ -90,4 +101,4 @@
 
 所有档位都可在步与步之间用 `pb pull` 或 `sync_pull` 写入已验签的文本改动。加入前请确认信任团队，保留独立备份。拉取可能修改脚本和项目指令。签名只能确认来源。遇到重叠变更会保留本地文件，查看 changes 和冲突单。二进制、超限或疑似含密钥的内容可能仅有元数据。
 
-管理员可在账户面板选择本站同步、只同步手册或 GitHub 协调。后两种仅传手册正文，管理员可在仓库根目录的 `.pb/manual` 每行追加一个 glob，重连生效。GitHub 操作遵循 [协作指南](skill/quibit-board/SKILL.md)，另附 [项目手册整理指南](skill/project-manual/SKILL.md)。
+管理员可在账户面板选择本站同步、只同步手册或 GitHub 协调。后两种仅传手册正文，管理员可在仓库根目录的 `.pb/manual` 每行追加一个 glob，重连生效。GitHub 操作遵循 [git 协作建议](skill/git-collab/SKILL.md)，另附 [项目手册规范](skill/project-manual/SKILL.md)。

@@ -88,6 +88,20 @@ def test_chain_lock_one_worktree_per_region(tmp_path):
     b.release()
 
 
+def test_skills_follow_wording_rules():
+    """PB-93：三份 skill 正文不超过 60 行，标题不用手册编号，附录只隔一层。"""
+    import os
+    import re
+    root = os.path.join(os.path.dirname(__file__), "..", "skill")
+    for name in ("project-manual", "git-collab", "quibit-board"):
+        text = open(os.path.join(root, name, "SKILL.md"), encoding="utf-8").read()
+        body = text.split("-->\n", 1)[1]
+        assert len(body.strip().splitlines()) <= 60, name
+        assert not re.search(r"^#+ [A-Z]+-\d", body, re.M), name
+        for link in re.findall(r"\]\((references/[^)]+)\)", body):
+            assert os.path.isfile(os.path.join(root, name, link)), (name, link)
+
+
 def test_skill_mentions_every_mcp_tool():
     """随客户端分发的 skill（PB-54）要覆盖 MCP 暴露的每个工具，工具改名时这里提醒同步改 skill。"""
     import os
@@ -97,8 +111,9 @@ def test_skill_mentions_every_mcp_tool():
     assert text.startswith("---\nname: quibit-board\n")
     for t in mcp.TOOLS:
         assert t["name"] in text, t["name"]
-    for k in ("goal.md", "bug hotspot.md", "handoff.md", "TD-月,日,时,分,n,编号", "XX-n"):
-        assert k in text
+    manual = open(os.path.join(os.path.dirname(p), "..", "project-manual", "SKILL.md"), encoding="utf-8").read()
+    for k in ("goal.md", "bug hotspot.md", "handoff.md", "TD-月,日,时,分,n,编号", "XX-n"):   # PB-93：手册规范只在 project-manual
+        assert k in manual
 
 
 def test_cli_covers_every_mcp_tool():

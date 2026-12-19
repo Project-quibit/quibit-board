@@ -34,6 +34,7 @@ def cmd_init(a) -> int:
             print("区域 ID 只能用小写字母、数字、- 和 _", file=sys.stderr)
             return 2
         os.makedirs(g.pb_dir, exist_ok=True)
+        fresh = not os.path.exists(os.path.join(g.pb_dir, "config.json"))
         cfg = load_config(g.pb_dir)
         if (cfg.get("paired") or a.pair is not None) and cfg.get("region") and (
             cfg["region"]!=a.region or cfg.get("server")!=a.server or not cfg.get("paired")):
@@ -48,6 +49,9 @@ def cmd_init(a) -> int:
                 return _out({"ok":False,"error":str(e)},a.json)
         else:
             priv=load_or_create_key(g.pb_dir if cfg.get("paired") else None)
+        if fresh and not os.path.exists(os.path.join(g.pb_dir, "features.json")):
+            from . import features   # PB-91：新接入的项目，高级功能全部关闭
+            features.save(g.pb_dir, {"on": {}, "log": [{"act": "init"}]})
         write_json(os.path.join(g.pb_dir, "config.json"), cfg)
         st_path = os.path.join(g.pb_dir, "state.json")
         st = read_json(st_path, {}) or {}
@@ -61,11 +65,17 @@ def cmd_init(a) -> int:
         write_json(st_path, st)
         pub = O.pub_bytes(priv)
         res = {"ok": True, "machine": O.machine_id_from_pub(pub), "pubkey": pub.hex(), "region": a.region}
+        from . import features
+        if not features.is_on(features.load(g.pb_dir), "sync"):
+            res["next"] = ("步同步属于高级功能，默认关闭（PB-91）。先向操作员说明会上传什么，"
+                           "操作员同意后运行 pb feature request sync，由操作员在浏览器里点同意")
         if a.pair is not None:
             return _out(dict(res,registered=True),a.json)
         if a.json:
             return _out(res, True)
         print(f"已初始化：区域 {a.region}，机器 {res['machine']}")
+        if res.get("next"):
+            print(res["next"])
         print("请让服务器管理员登记本机公钥（PBC-4）：")
         print(f"  python -m pbserver admin --db <库> enroll {res['pubkey']} --account <账号> --name {a.name or '<显示名>'}")
         return 0
@@ -124,6 +134,15 @@ def r_status(res):
         print(f"  已冻结上传：{res['frozen']}")
     for n in res.get("notices", []):
         print(f"  提醒：{n['text']}")
+    ft = res.get("features") or {}
+    if ft:
+        print(f"已开启的高级功能：{ft['count']} / 共 {ft['total']} 项" + (f"：{'、'.join(ft['on'])}" if ft["on"] else ""))
+        if ft.get("reconfirm"):
+            print(f"  数据范围变了、需重新确认：{'、'.join(ft['reconfirm'])}")
+        if ft.get("migrated"):
+            print(f"  从旧版沿用（请操作员核对）：{'、'.join(ft['migrated'])}")
+    if res.get("update"):
+        print(f"  {res['update']['text']}")
 
 
 def r_pull(res):
@@ -164,6 +183,14 @@ def _probe(a, c) -> int:
     import time as _t
     from pbcore import probe
     offs = os.path.join(a.repo, "work", "state", "probe-offsets.json")
+    from . import features
+    g = Git(a.repo)
+    try:
+        on = features.is_on(features.load(g.pb_dir), "probe")
+    finally:
+        g.close()
+    if not on:   # PB-91：运行时探测是高级功能
+        return _out(features.off_reply("probe"), a.json, lambda r: print(r["message"]))
 
     def push(path, since):
         agg = probe.parse_lines(probe.read_new(path, offs if since else None))
@@ -202,6 +229,66 @@ def _probe(a, c) -> int:
     res = push(out, False) if os.path.isfile(out) else {"ok": False, "error": "no_trace"}
     _out(res, a.json, lambda r: print(f"程序退出码 {code}；上报 {r.get('pairs', 0)} 对文件之间的调用"))
     return code or (0 if res.get("ok") else 1)
+
+
+def _feature(a) -> int:
+    """PB-91：pb feature list / request / enable / disable。"""
+    from . import features
+    g = Git(a.repo)
+    try:
+        pb_dir = g.pb_dir
+    finally:
+        g.close()
+    if a.action == "list":
+        d = features.load(pb_dir)
+        res = {"ok": True, "features": features.listing(d), **features.summary(d)}
+
+        def show(r):
+            print(f"已开启的高级功能：{r['count']} / 共 {r['total']} 项（基础功能只有 skill，始终可用）")
+            for f in r["features"]:
+                st = {"on": "开", "off": "关", "design": "设计阶段"}[f["state"]]
+                dep = f"，依赖 {'、'.join(f['deps'])}" if f["deps"] else ""
+                via = f"（{f['via']}）" if f["on"] and f["via"] else ""
+                print(f"  {f['name']:<13}{f['title']:<10}{st}{via}{dep}")
+        return _out(res, a.json, show)
+    if not a.name:
+        print("用法：pb feature request|enable|disable <名>"); return 2
+    if a.name not in features.REGISTRY:
+        return _out({"ok": False, "error": "unknown_feature", "known": list(features.REGISTRY)}, a.json)
+    if a.action == "disable":
+        res = features.disable(pb_dir, a.name)
+        return _out(res, a.json, lambda r: print(f"已关闭：{'、'.join(r['disabled']) or '（本来就关着）'}"
+                                                 + (f"（连带关闭 {'、'.join(r['cascaded'])}）" if r["cascaded"] else "")))
+    if a.action == "enable":
+        res = features.confirm_tty(pb_dir, a.name)
+    else:
+        if not a.json:
+            print(features.proposal(a.name))
+        res = features.serve_confirm(pb_dir, a.name, timeout=a.timeout,
+                                     on_url=lambda u: None if a.json else print(f"已在浏览器打开确认页（10 分钟内有效）：{u}"))
+    return _out(res, a.json, lambda r: print(f"已开启：{'、'.join(r.get('enabled') or [a.name])}" if r.get("ok")
+                                             else f"没有开启：{r.get('message') or r.get('error')}"))
+
+
+def _update(a) -> int:
+    """PB-92：pb update status / check / subscribe / unsubscribe / apply / rollback。"""
+    from . import update as U
+    if a.action in ("status", "check"):
+        res = U.check(force=a.action == "check")
+
+        def show(r):
+            print(f"当前 {r['current']}，发布源最新 {r.get('latest') or '未知'}" + ("（有更新）" if r["newer"] else ""))
+            if r.get("error"):
+                print(f"  上次检查失败：{r['error']}（离线时跳过）")
+            print("  订阅：" + "，".join(f"{U.KINDS[k]} {'提醒' if v == 'notify' else '不提醒'}" for k, v in r["subs"].items()))
+        return _out(res, a.json, show)
+    if a.action in ("subscribe", "unsubscribe"):
+        return _out(U.subscribe(a.kind, a.action == "subscribe"), a.json, None)
+    if a.action == "apply":
+        res = U.apply(a.kind, a.version or None, a.into, a.overwrite)
+    else:
+        res = U.rollback(a.kind or None)
+    return _out(res, a.json, None)
 
 
 def main(argv=None) -> int:
@@ -251,6 +338,16 @@ def main(argv=None) -> int:
     p.add_argument("cid")
     p.add_argument("note", nargs="?", default="")
     sub.add_parser("status")
+    p = sub.add_parser("feature", help="高级功能（PB-91）：list / request <名> / enable <名>（只限交互式终端）/ disable <名>")
+    p.add_argument("action", choices=["list", "request", "enable", "disable"])
+    p.add_argument("name", nargs="?", default="")
+    p.add_argument("--timeout", type=float, default=600.0)
+    p = sub.add_parser("update", help="订阅更新（PB-92）：status / check / subscribe|unsubscribe <类> / apply <类> [版本] / rollback [备份]")
+    p.add_argument("action", choices=["status", "check", "subscribe", "unsubscribe", "apply", "rollback"])
+    p.add_argument("kind", nargs="?", default="", help="client / skill / advanced；rollback 时是备份名")
+    p.add_argument("version", nargs="?", default="")
+    p.add_argument("--into", default=None, help="skill 装在哪个目录")
+    p.add_argument("--overwrite", action="store_true", help="覆盖本地改过的 skill 文件（先备份）")
     p = sub.add_parser("area", help="工作区：不带参数查看；带范围就是声明工作区变化（整组替换），例如 pb area 'src/**' lib/a.py")
     p.add_argument("globs", nargs="*")
     sub.add_parser("pull")
@@ -284,6 +381,10 @@ def main(argv=None) -> int:
 
     if a.cmd == "init":
         return cmd_init(a)
+    if a.cmd == "feature":
+        return _feature(a)
+    if a.cmd == "update":
+        return _update(a)
     if a.cmd == "daemon":
         from .daemon import main as dmain
 

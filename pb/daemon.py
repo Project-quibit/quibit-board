@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pbcore import cbor, globs, objects as O, privacy, proto
 from pbcore.ratelimit import TokenBucket
 
-from . import codeowners, secretscan, stepcap
+from . import codeowners, features, secretscan, stepcap, update
 from .chain import Chain, Entry
 from .chainlock import ChainLock
 from .gitlayer import Git
@@ -71,6 +71,10 @@ class Daemon:
             if g:
                 self.state["area"] = {"globs": g, "last_change": 0.0, "synced": False, "from": "CODEOWNERS"}
         self.areas = {}   # 区域里其他机器的工作区（PB-50）
+        self.feat = features.Watch(self.pb_dir)   # PB-91：高级功能逐项开关
+        self._feat_t = 0.0
+        self._feat_on = tuple(features.summary(self.feat.get())["on"])
+        self._feat_migr = bool(features.summary(self.feat.get()).get("migrated"))
         self.local_ignore_rules()
         if "last_head" not in self.state:
             self.state["last_head"] = self.git.head()
@@ -208,6 +212,10 @@ class Daemon:
 
     async def net_loop(self):
         while True:
+            if not self.feat.on("sync"):   # PB-91：步同步没开就不连协调服务，步只记在本机
+                self.conn_state = "sync_off"
+                await asyncio.sleep(1)
+                continue
             self.conn_state = "connecting"
             conn = Conn(self.cfg["server"], self.priv, self.on_message)
             try:
@@ -241,6 +249,8 @@ class Daemon:
             self.conn_state = "offline"
             self.sent.clear()
             self.need_token |= {e.mseq for e in self.outbox}
+            if not self.feat.on("sync"):
+                continue
             delay = self.backoff * random.uniform(0.8, 1.2)
             self.backoff = min(self.backoff * 2, self.cfg["backoff_max"])
             await asyncio.sleep(delay)
@@ -608,6 +618,9 @@ class Daemon:
 
     async def tick(self):
         now = time.monotonic()
+        if now - self._feat_t >= 1.0:
+            self._feat_t = now
+            await self.check_features()
         scan_due = now - self.last_scan >= float(self.cfg["scan_interval"])
         if self.work_lock.locked():
             return
@@ -643,6 +656,32 @@ class Daemon:
             self.head_marker = marker
             self.last_head_poll = now
             await self.link_head()
+
+    async def check_features(self):
+        """PB-91：开关变了就提醒；步同步关掉时断开连接。PB-92：每天最多查一次更新。"""
+        on = tuple(features.summary(self.feat.get())["on"])
+        if self._feat_migr:
+            self._feat_migr = False
+            self.notice("features", "0.5.0 起步同步等属于高级功能；本项目此前已接入，已在用的功能沿用开启。"
+                                    "请操作员用 pb feature list 核对，不需要的用 pb feature disable <名> 关闭")
+        if on != self._feat_on:
+            self._feat_on = on
+            self.notice("features", f"高级功能已变更，现在开启：{'、'.join(on) or '无'}")
+        if self.conn is not None and "sync" not in on:
+            await self.conn.close()
+        if update.due():
+            loop = asyncio.get_running_loop()
+            fut = loop.run_in_executor(None, update.check)
+            fut.add_done_callback(lambda f: self._update_notice(f))
+
+    def _update_notice(self, f):
+        try:
+            res = f.result()
+        except Exception:
+            return
+        text = update.reminder_once(res)
+        if text:
+            self.notice("update", text)
 
     async def flush(self, scan: bool, token: bool):
         self.flushing = True
@@ -718,8 +757,8 @@ class Daemon:
             total = sum(len(v or b"") for v in (old_b,new_b))
             if total + size > content.LIMIT - 131072:
                 continue
-            if secretscan.name_hit(path) or any(rule.search((v or b"").decode("utf8","replace"))
-                    for _,rule in secretscan.CONTENT_RULES for v in (old_b,new_b)):
+            if self.feat.on("secretscan") and (secretscan.name_hit(path) or any(rule.search((v or b"").decode("utf8","replace"))
+                    for _,rule in secretscan.CONTENT_RULES for v in (old_b,new_b))):
                 self.notice("secret", f"{path} 疑似含密钥，只同步元数据", path=path)
                 continue
             size += total
@@ -850,7 +889,9 @@ class Daemon:
         paths = [p for p in (privacy.safe_rel_path(x) for x in files) if p]
         local_conf, granted, remote, also = [], [], [], []
         outside = [p for p in paths if not self.in_area(p)]
-        paths = [p for p in paths if p not in outside]
+        guard = self.feat.on("area_guard")   # PB-91：越界拦截关闭时只提醒
+        if guard:
+            paths = [p for p in paths if p not in outside]
         for p in paths:
             holders = {ln: md for ln, md in self.local_leases.get(p, {}).items() if ln != lane}
             clash = [ln for ln, md in holders.items() if md == "exclusive" or mode == "exclusive"]
@@ -864,7 +905,10 @@ class Daemon:
             remote += self.remote_hits(p)
         res = {"ok": True, "lane": lane, "granted": granted, "local_conflicts": local_conf,
                "remote_conflicts": remote, "also_editing": also, "state": self.conn_state}
-        if outside:
+        if outside and not guard:
+            res["out_of_area"] = {"files": outside, "area": self.active_area(), "guard": False,
+                                  "suggest": "这些文件不在你的工作区里（越界拦截没开，照常申请了租约）；改之前确认确实属于这一步"}
+        elif outside:
             res["out_of_area"] = {"files": outside, "area": self.active_area(),
                                   "suggest": "这些文件不在你的工作区里，没有为它们申请租约。确实要改，先用 "
                                              "area_declare 声明工作区变化把它们包含进来，改完再声明一次改回去；"
@@ -949,6 +993,8 @@ class Daemon:
         return await self.op_commit(lane, intent or "首次导入代码与手册", files=paths)
 
     async def collab_request(self, kind, args):
+        if not self.feat.on("sync"):
+            return features.off_reply("sync")
         if not self.online:
             return {"ok":False,"error":"offline","retry":True}
         try:
@@ -960,18 +1006,24 @@ class Daemon:
         return await self.collab_request("smoke.report",dict(module=module,script=script,result=result,ms=ms,cmd=cmd))
 
     async def op_task(self, lane, action, task="", title="", desc="", range=None, **_):
+        if not self.feat.on("tasks"):
+            return features.off_reply("tasks")
         req = dict(action=action, task=task, title=title, desc=desc)
         if range is not None:
             req["range"] = list(range)
         return await self.collab_request("task.update", req)
 
     async def op_probe(self, lane, pairs=None, **_):        # PBD-31 / PBS-35：运行时探测
+        if not self.feat.on("probe"):
+            return features.off_reply("probe")
         return await self.collab_request("probe.report", dict(pairs=list(pairs or [])[:2000]))
 
     async def op_smoke_list(self, lane, module="", **_):     # PB-65：每个代码块最新两条冒烟记录
         return await self.collab_request("smoke.list", dict(module=module))
 
     async def op_negotiate(self, lane, cid, action, note="", **_):
+        if not self.feat.on("negotiate"):
+            return features.off_reply("negotiate")
         return await self.collab_request("conflict.negotiate",dict(cid=cid,action=action,note=note))
 
     def local_ignore_rules(self) -> dict:
@@ -1040,6 +1092,8 @@ class Daemon:
             "ignore_local": self.local_ignore_rules(),
             "offline_since": None if self.online else self.offline_since,
             "inbox": self.take_inbox(lane),
+            "features": features.summary(self.feat.get()),
+            "update": update.status_line(),
         }
         res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         return res

@@ -17,7 +17,7 @@ from pbcore import objects as O, proto
 from pbserver.store import Store
 from pb.ipc import Client, spawn_daemon
 
-from helpers import ROOT, Server, TEST_CFG
+from helpers import ROOT, Server, TEST_CFG, enable_features
 from test_gitlayer import mkrepo, sh, user_state
 
 REGION = "team-a"
@@ -43,6 +43,7 @@ class Machine:
         cfg = json.load(open(cfgp, encoding="utf-8"))
         cfg.update(LOCAL)
         json.dump(cfg, open(cfgp, "w", encoding="utf-8"))
+        enable_features(os.path.dirname(cfgp))
         self.before = user_state(self.repo)
         self.proc = None
 
@@ -336,7 +337,7 @@ def test_mcp_entry(world):
     try:
         assert rpc(1, "initialize", {"protocolVersion": "2025-06-18"})["result"]["serverInfo"]["name"] == "pb"
         names = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
-        assert names == ["intent_declare", "step_commit", "sync_pull", "area_declare", "smoke_report", "smoke_list", "task_update", "conflict_negotiate", "status", "web_login", "team_manage", "upstream"]
+        assert names == ["intent_declare", "step_commit", "sync_pull", "area_declare", "smoke_report", "smoke_list", "task_update", "conflict_negotiate", "status", "web_login", "team_manage", "upstream", "feature_manage", "client_update"]
         assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", n) for n in names)
         r = rpc(3, "tools/call", {"name": "intent_declare", "arguments": {"intent": "经 MCP", "files": ["mc/mcp.txt"]}})
         body = json.loads(r["result"]["content"][0]["text"])

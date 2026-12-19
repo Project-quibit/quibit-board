@@ -15,7 +15,7 @@ from pbcore import objects as O, proto
 from pbserver.store import Store, StoreError
 from pb.ipc import Client, spawn_daemon
 
-from helpers import ROOT, Server, TEST_CFG
+from helpers import ROOT, Server, TEST_CFG, enable_features
 from test_gitlayer import mkrepo, sh
 
 
@@ -64,6 +64,8 @@ def test_dual_repo_project(tmp_path):
                           "--region", region, "--name", "d"], cwd=ROOT, env=env, check=True,
                          stdout=subprocess.PIPE).stdout
     info = json.loads(out)
+    from pb.gitlayer import Git
+    _g = Git(str(proj)); enable_features(_g.pb_dir); _g.close()
     st = Store(srv.db, proto.server_config(TEST_CFG))
     st.enroll(bytes.fromhex(info["pubkey"]), "acc", "d")
     st.close()

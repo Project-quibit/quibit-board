@@ -26,6 +26,14 @@ TEST_CFG = {
 }
 
 
+def enable_features(pb_dir, names=None):
+    """测试里代替操作员确认：开启已实现的高级功能（PB-91）。"""
+    from pb import features
+    names = names or features.MIGRATED
+    features.save(pb_dir, {"on": {n: {"at": 0, "via": "test", "ver": features.REGISTRY[n]["ver"]} for n in names},
+                           "log": []})
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))

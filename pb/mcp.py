@@ -79,6 +79,16 @@ TOOLS = [
          "into": {"type": "string", "description": "项目里的目标目录，第一次必填，之后沿用"},
          "to": {"type": "string", "description": "rollback 用：备份提交，省略为最近一次"},
          "follow_links": {"type": "boolean", "description": "穿过目录连接写到另一头，操作员同意后才用（PB-84-9）"}}, "required": ["action"]}},
+    {"name": "feature_manage", "description": "高级功能逐项开关（PB-91）。list 查看；request 向操作员提议开启某一项："
+                                          "返回提议内容和本机确认页地址，把提议原样转告操作员，由操作员本人在浏览器里点同意；"
+                                          "disable 关闭（随时可以，不需要确认）。没有开启动作：只有操作员能开。一次只提议一项。",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["list", "request", "disable"]},
+         "name": {"type": "string", "description": "功能名，如 sync、tasks、probe"}}, "required": ["action"]}},
+    {"name": "client_update", "description": "订阅更新（PB-92）：status 查看，check 立即检查发布源。有更新时原样转告操作员；"
+                                           "只有操作员明确说「更新」时才在命令行执行 pb update apply。",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["status", "check"]}}, "required": ["action"]}},
 ]
 
 # 工具名只用字母、数字和下划线（PBA-8-4，2026-12-18 14:30 定）：OpenAI 的工具名不允许点号，Cursor 会过滤掉带点号的工具。
@@ -111,6 +121,11 @@ def handle(req: dict, client: Client, lane: str):
             else:
                 res = up_run(client.repo, g.get("action") or "", g.get("name") or "", g.get("into"), g.get("to"), g.get("follow_links"))
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": not res.get("ok")}
+        if p.get("name") in ("feature_manage", "client_update"):   # PB-91 / PB-92：本机文件，不经守护进程
+            g = dict(p.get("arguments") or {})
+            res = _local_tool(p["name"], g, client.repo)
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
+                    "isError": not res.get("ok", True)}
         if p.get("name") in ("web_login", "team_manage"):   # PB-69：直接调官网，不经守护进程
             from . import web
             g = dict(p.get("arguments") or {})
@@ -143,6 +158,51 @@ def handle(req: dict, client: Client, lane: str):
         return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
                 "isError": not res.get("ok", True)}
     raise LookupError(method)
+
+
+_PENDING = {}   # 功能名 -> 确认页地址（确认页在本进程的线程里等操作员）
+
+
+def _local_tool(name: str, g: dict, repo: str) -> dict:
+    if name == "client_update":
+        from . import update as U
+        return U.check(force=g.get("action") == "check")
+    import threading
+    from . import features
+    from .gitlayer import Git
+    gg = Git(repo)
+    try:
+        pb_dir = gg.pb_dir
+    finally:
+        gg.close()
+    act, n = g.get("action"), g.get("name") or ""
+    if act == "list":
+        d = features.load(pb_dir)
+        return {"ok": True, "features": features.listing(d), **features.summary(d)}
+    if n not in features.REGISTRY:
+        return {"ok": False, "error": "unknown_feature", "known": list(features.REGISTRY)}
+    if act == "disable":
+        return features.disable(pb_dir, n)
+    if act != "request":
+        return {"ok": False, "error": "bad_action"}
+    r = features.check_enable(features.load(pb_dir), n)
+    if r is not None:
+        return r
+    if n in _PENDING:
+        return {"ok": True, "pending": True, "url": _PENDING[n], "proposal": features.proposal(n)}
+    got = threading.Event()
+
+    def run():
+        try:
+            features.serve_confirm(pb_dir, n, on_url=lambda u: (_PENDING.__setitem__(n, u), got.set()))
+        finally:
+            _PENDING.pop(n, None)
+            got.set()
+    threading.Thread(target=run, daemon=True).start()
+    got.wait(5)
+    return {"ok": True, "pending": True, "url": _PENDING.get(n), "proposal": features.proposal(n),
+            "agent_message": "把 proposal 原样转告操作员；确认页已在本机浏览器打开，10 分钟内由操作员本人点同意。"
+                             "之后用 action=list 查看是否已开启。"}
 
 
 def serve(repo: str, stdin=None, stdout=None) -> int:
