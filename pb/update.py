@@ -103,6 +103,8 @@ def fetchable(version: str) -> bool:
 
 
 def due() -> bool:
+    if os.environ.get("PB_UPDATE_CHECK") == "0":      # 测试和离线环境：守护进程不访问发布源
+        return False
     d = load()
     if auto_on(d) and incomplete() and time.time() - d.get("repair_at", 0) >= 3600:
         return True
@@ -482,7 +484,6 @@ def welcome(seen: dict) -> str | None:
     d = load()
     j = d.get("just")
     if j and j["to"] == __version__ and seen.get("updated_to") != j["to"]:
-        seen["updated_to"] = j["to"]
         return (f"客户端已自动更新：{j['from']} → {j['to']}。请转告操作员。更新说明：{j['notes'].strip()[:200]}……"
                 f"不合适可以 pb update rollback 回退，pb update auto off 关闭自动更新。"
                 f"重开 agent 会话后才看得到新工具；skill 没有自动换，需要时 pb update apply skill|advanced --into <目录>")
@@ -490,10 +491,19 @@ def welcome(seen: dict) -> str | None:
     if miss and not auto_on(d) and not dev_checkout():
         return (f"客户端文件不全（缺 {'、'.join(miss)}），点对点协作时当不了主持。请转告操作员，答应后执行 pb update apply client 补齐")
     if auto_on(d) and not d.get("auto_told"):
-        d["auto_told"] = True
-        save(d)
         return "客户端自动更新默认开启：每天检查一次，有新版在空闲时自动安装，旧版会备份。请转告操作员；不想要就 pb update auto off"
     return None
+
+
+def welcomed(seen: dict) -> None:
+    """welcome 的内容送到 agent 手里后才记下，守护进程在这之前重启也不会漏说。"""
+    d = load()
+    j = d.get("just")
+    if j and j["to"] == __version__ and seen.get("updated_to") != j["to"]:
+        seen["updated_to"] = j["to"]
+    elif not incomplete() and auto_on(d) and not d.get("auto_told"):
+        d["auto_told"] = True
+        save(d)
 
 
 def backups() -> list:

@@ -191,6 +191,8 @@ class Daemon:
         if self.hello:                            # 刚更新或第一次启动时的说明，交给第一个来的 agent
             self.inbox[lane].append({"t": round(time.time(), 3), "kind": "update", "text": self.hello})
             self.hello = None
+            update.welcomed(self.state.setdefault("seen", {}))
+            self.save_state()
         msgs, self.inbox[lane] = self.inbox[lane], []
         return msgs
 

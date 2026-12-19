@@ -49,6 +49,7 @@ def release(version, data, sig=True):
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("PB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PB_UPDATE_CHECK", "1")
     monkeypatch.setattr(U, "RELEASE_PK", O.pub_bytes(KEY).hex())
     root = tmp_path / "client"
     for d in U.CLIENT_DIRS:
@@ -151,7 +152,15 @@ def test_repair_missing_dir(home):
     U.set_auto(False)
     assert "pbserver" in U.welcome({})
     U.set_auto(True)
+    seen = {}
+    d = U.load()
+    d.pop("auto_told")
+    U.save(d)
+    assert "默认开启" in U.welcome(seen) and "默认开启" in U.welcome(seen)      # 没送到就还会再说
     assert U.stage(fetch=get)["staged"] == cur and U.swap()["ok"]
+    assert "默认开启" in U.welcome(seen)
+    U.welcomed(seen)
+    assert U.welcome(seen) is None
     assert not U.incomplete() and not U.due() and "just" not in U.load()
 
 
@@ -186,7 +195,7 @@ def test_daemon_updates_itself_when_idle(tmp_path):
                   "body": f"新功能\n客户端包 SHA-256：{r['sha256']}\n客户端包签名：{r['sig']}\n",
                   "assets": [{"name": "c.zip", "browser_download_url": base + "/c.zip", "size": len(z)}]}
     repo = str(mkrepo(tmp_path / "repo"))
-    env = dict(os.environ, PB_HOME=str(tmp_path / "home"), PYTHONPATH=str(root))
+    env = dict(os.environ, PB_HOME=str(tmp_path / "home"), PYTHONPATH=str(root), PB_UPDATE_CHECK="1")
     subprocess.run([sys.executable, "-m", "pb", "--repo", repo, "--json", "init", "--server", "ws://127.0.0.1:9",
                     "--region", "r", "--name", "m"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
     cp = os.path.join(repo, ".git", "pb", "config.json")
