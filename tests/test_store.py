@@ -1,6 +1,8 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
+import os
+
 from pbcore import objects as O, proto
 from pbserver.store import Store
 
@@ -279,6 +281,7 @@ def test_backup_fsck_delete_export_case_and_rename(tmp_path):
     # 备份、自检
     made = st.backup(str(tmp_path / "bk"), keep=14)
     assert made[0] == "directory.db" and len(made) == 2
+    assert os.path.normpath(made[1]).startswith(os.path.normpath(st.sandbox("org").path("backup")))   # PBS-39-3
     assert st.fsck() == []
     # 导出、注销
     ex = st.team_export("org")
@@ -307,10 +310,57 @@ def test_web_team_invite_enroll(tmp_path):   # WEB-45
     with pytest.raises(StoreError):
         st.enroll_web(bytes(range(32)), "a@x.com", "抢")
     assert st.device(mid)["account_id"] == "b@x.com"
-    for i in range(4):
-        st.team_create("a@x.com", f"t{i}")
+    st.team_create("a@x.com", "t1")                      # PB-97：普通会员 2 个
     with pytest.raises(StoreError):
         st.team_create("a@x.com", "too many")
+    st.close()
+
+
+def test_team_limit_by_tier_and_unlimited_join(tmp_path):   # PB-97
+    import time
+    import pytest
+    from pbcore import proto
+    from pbserver.store import Store, StoreError
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    for i in range(2):
+        st.team_create("m@x.com", f"m{i}")
+    with pytest.raises(StoreError, match="team limit"):
+        st.team_create("m@x.com", "m2")
+    st.db.execute("UPDATE profiles SET premium=? WHERE account=?", (time.time() + 86400, "m@x.com"))
+    for i in range(2, 10):
+        st.team_create("m@x.com", f"m{i}")
+    with pytest.raises(StoreError, match="team limit"):
+        st.team_create("m@x.com", "m10")
+    st.db.execute("UPDATE profiles SET premium=? WHERE account=?", (time.time() - 1, "m@x.com"))
+    assert st.team_limit("m@x.com") == 2 and len(st.teams_of("m@x.com")) == 10   # 到期后已建的不受影响
+    orgs = [r["org_id"] for r in st.db.execute("SELECT org_id FROM team_meta WHERE owner='m@x.com'")]
+    for org in orgs:                                       # 加入不限
+        st.member_add(org, "j@x.com")
+    assert len(st.teams_of("j@x.com")) == 10
+    st.close()
+
+
+def test_board_sandbox_confines_team_db(tmp_path):   # PB-96
+    import sqlite3
+    import pytest
+    from pbcore import proto
+    from pbserver.store import Store
+    from pbserver.sandbox import SandboxError
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    a, b = st.team_create("a@x.com", "A"), st.team_create("b@x.com", "B")
+    ta, sa, sb = st._t(a["region"]), st.sandbox(a["org"]), st.sandbox(b["org"])
+    assert os.path.dirname(sa.path("team.db")) != os.path.dirname(sb.path("team.db"))
+    with pytest.raises(sqlite3.DatabaseError):
+        ta.execute("ATTACH DATABASE ? AS other", (sb.path("team.db"),))
+    with pytest.raises(sqlite3.DatabaseError):
+        ta.execute("VACUUM INTO ?", (str(tmp_path / "leak.db"),))
+    for bad in ("../x", "/etc/passwd", "C:/x", "", "a/../../b"):
+        with pytest.raises(SandboxError):
+            sa.path(bad)
+    out = sa.backup(ta, "20261220-012500", keep=1); sa.backup(ta, "20261220-012600", keep=1)
+    assert not os.path.exists(out) and os.listdir(sa.path("backup")) == ["20261220-012600.db"]
+    u = {x["org"]: x for x in st.sandboxes()}
+    assert u[a["org"]]["db"] > 0 and u[a["org"]]["backups"] == 1
     st.close()
 
 

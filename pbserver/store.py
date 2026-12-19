@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 
@@ -17,6 +18,7 @@ from . import member, pools
 
 from pbcore import cbor, globs, privacy
 from pbcore import linemap, refs as refidx, content
+from .sandbox import Sandbox, confine
 from pbcore.objects import ZERO32, CheckedBundle, conflict_id, file_cell, file_items, log_hash, touched_cells
 
 # 目录库：只放跨团队必须共享的东西——设备、成员关系、团队与区域的索引（PB-47-1）
@@ -235,10 +237,9 @@ class Store:
             dir_id = row["dir_id"]
         if self.memory:
             t = _open(":memory:")
+            confine(t)
         else:
-            d = os.path.join(self.root, dir_id)
-            os.makedirs(d, exist_ok=True)
-            t = _open(os.path.join(d, "team.db"))
+            t = Sandbox(self.root, dir_id).open_db(_open)   # PB-96：每个板一个沙箱，库连接只能碰自己的文件
         t.executescript(SCHEMA)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
             t.execute("ALTER TABLE conflicts ADD COLUMN discussion TEXT")
@@ -267,6 +268,14 @@ class Store:
         org = self._org_of(region)
         return self._team_by_org(org) if org else None
 
+    def change_mark(self, region: str) -> tuple:
+        """PBS-36：快照版本号的原料。本连接的写入看 total_changes，别的进程（管理命令）提交的看 data_version。"""
+        t = self._t(region)
+        m = (self.db.total_changes, self.db.execute("PRAGMA data_version").fetchone()[0])
+        if t is not None:
+            m += (t.total_changes, t.execute("PRAGMA data_version").fetchone()[0])
+        return m
+
     def team_db(self, region: str):
         """测试与管理命令用：区域所属团队的库连接。"""
         return self._t(region)
@@ -279,6 +288,19 @@ class Store:
     def team_dir(self, org: str):
         r = self.db.execute("SELECT dir_id FROM teams WHERE org_id=?", (org,)).fetchone()
         return r["dir_id"] if r else None
+
+    def sandbox(self, org: str) -> Sandbox | None:
+        d = self.team_dir(org)
+        return Sandbox(self.root, d) if d and self.root else None
+
+    def sandboxes(self) -> list:
+        """PBS-39-4：每个板沙箱的占用。"""
+        out = []
+        for r in self.db.execute("SELECT t.org_id, m.name FROM teams t LEFT JOIN team_meta m ON m.org_id=t.org_id").fetchall():
+            sb = self.sandbox(r["org_id"])
+            if sb:
+                out.append(dict(sb.usage(), org=r["org_id"], name=r["name"] or ""))
+        return out
 
     # ------------------------------------------------------------ 事务
 
@@ -357,7 +379,14 @@ class Store:
     # ------------------------------------------------------------ 网站建队与邀请码（WEB-45，PB-19-2）
 
     INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 去掉 0/O/1/I
-    TEAM_MAX, DEVICE_MAX = 5, 10
+    DEVICE_MAX = 10
+    TEAM_MAX = {"member": 2, "premium": 10}   # PB-97：建板上限按会员等级；加入不限
+
+    def team_limit(self, account: str, now: float | None = None) -> int:
+        r = self.db.execute("SELECT role, premium FROM profiles WHERE account=?", (account,)).fetchone()
+        now = time.time() if now is None else now
+        high = bool(r) and (r["role"] in ("premium", "admin") or (r["premium"] or 0) > now)
+        return self.TEAM_MAX["premium" if high else "member"]
 
     @staticmethod
     def _code_hash(code: str) -> str:
@@ -370,7 +399,7 @@ class Store:
         if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name):
             raise StoreError("bad team name")
         n = self.db.execute("SELECT COUNT(*) FROM team_meta WHERE owner=?", (account,)).fetchone()[0]
-        if n >= self.TEAM_MAX:
+        if n >= self.team_limit(account):
             raise StoreError("team limit")
         org = "t" + os.urandom(6).hex()
         region = org + "-main"
@@ -1361,10 +1390,13 @@ class Store:
         made.append("directory.db")
         for org in [r["org_id"] for r in self.db.execute("SELECT org_id FROM teams").fetchall()]:
             t = self._team_by_org(org)
-            name = f"team-{self.team_dir(org)}.db"
-            t.execute("VACUUM INTO ?", (os.path.join(d, name),))
-            made.append(name)
-        olds = sorted(x for x in os.listdir(out_dir) if os.path.isdir(os.path.join(out_dir, x)))
+            sb = self.sandbox(org)   # PBS-39-3：团队库备份写进各自的沙箱，按板各留 keep 份
+            if sb:
+                made.append(sb.backup(t, day, keep))
+        # ----2026-12-20 01:15 非日期目录（before-<提交>）按名字排在最后，永远占着一个保留名额 PBS-38s
+        olds = sorted(x for x in os.listdir(out_dir) if os.path.isdir(os.path.join(out_dir, x))
+                      and re.fullmatch(r"\d{8}-\d{6}", x))
+        # ----2026-12-20 01:15 非日期目录（before-<提交>）按名字排在最后，永远占着一个保留名额 PBS-38e
         for x in olds[:-keep] if keep > 0 else []:
             p = os.path.join(out_dir, x)
             for fn in os.listdir(p):

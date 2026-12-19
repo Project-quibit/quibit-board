@@ -462,3 +462,30 @@ def test_push_hint_in_status_and_commit(world):
     got = [h for h in hints if h]
     assert got and "上游 hf:datasets/o/n 本地改了 1 个文件" in got[0]["text"]
     assert len(got) == 1
+
+
+def test_board_snapshot_version_cache(world):
+    """PBS-36：版本号不变时用缓存，since=ver 返回 304；有新步上报后版本号变。"""
+    import urllib.error
+    import urllib.request
+    srv, ms = world
+    base = f"http://127.0.0.1:{srv.port}/local/board/{REGION}"
+
+    def get(q=""):
+        try:
+            with urllib.request.urlopen(base + q, timeout=10) as r:
+                return r.status, r.headers.get("X-PB-Ver"), json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("X-PB-Ver"), None
+    s1, v1, snap = get()
+    assert s1 == 200 and v1 and snap["region"] == REGION
+    s2, v2, _ = get()
+    assert s2 == 200 and v2 == v1
+    assert get(f"?since={v1}")[0] == 304
+    m = ms[0]
+    m.write(f"{m.name}/ver.txt", f"{time.time()}\n")
+    assert m.call("commit", lane="v", intent="版本号测试", files=[f"{m.name}/ver.txt"])["ok"]
+    deadline = time.time() + 15
+    while time.time() < deadline and get()[1] == v1:
+        time.sleep(0.3)
+    assert get()[1] != v1

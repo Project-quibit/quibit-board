@@ -423,7 +423,7 @@
     const st = document.getElementById('liveState'); if (st) st.textContent = `${n} 台在线 · ${new Date(s.t * 1000).toLocaleTimeString()} 更新`;
   }
   // ----2026-12-19 04:40 双击模块打开模块内大屏 PBE-27s
-  let lastSnap = snap0;
+  let lastSnap = snap0, lastVer = boot.ver || '';   // WEB-60：带上版本号，服务器只回变化
   function setScope(next, push) {
     if (push) scopeStack.push(scopes); scopes = next;
     graphKey = ''; apply(lastSnap); crumb();
@@ -481,14 +481,23 @@
     if (stopped) return;
     try {
       const r = await fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'board.live', org: ORG }) });
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'board.live', org: ORG, ver: lastVer }) });
       // ----2026-12-19 04:10 偶发一次 403（读账户信息失败）就永久停止轮询，大屏不再更新 PBE-25s
       if (r.status === 404) { stopped = true; H.say('不再是团队成员，请回官网'); return; }
       if (r.status === 401 || r.status === 403) { if (++denied >= 30) { stopped = true; H.say('登录已失效，请回官网重新登录'); return; }
         H.say('暂时读不到账户信息，稍后重试…'); setTimeout(poll, 10000); return; }
       denied = 0;
       // ----2026-12-19 04:10 偶发一次 403（读账户信息失败）就永久停止轮询，大屏不再更新 PBE-25e
-      if (r.ok) { const j = await r.json(); if (j.snap) { lastSnap = j.snap; apply(j.snap); } }
+      if (r.ok) { const j = await r.json();
+        if (j.snap) { lastSnap = j.snap; lastVer = j.ver || ''; apply(j.snap); }
+        else if (j.same) { lastSnap.t = j.t; }                                // 没变：不重画
+        else if (j.set && j.base === lastVer) {                              // 增量：整项替换、删除、列表末尾追加
+          const s = Object.assign({}, lastSnap, j.set, { t: j.t });
+          (j.del || []).forEach(k => { delete s[k]; });
+          Object.entries(j.app || {}).forEach(([k, tail]) => { s[k] = (lastSnap[k] || []).concat(tail); });
+          lastSnap = s; lastVer = j.ver; apply(s);
+        } else lastVer = '';                                                  // 对不上就下次要整份
+      }
       else H.say('连接中断，正在重试…');
     } catch (e) { const st=document.getElementById('liveState'); if(st)st.textContent='更新中断 · 重试中'; H.say('连接中断，正在重试…'); }
     setTimeout(poll, 2000);

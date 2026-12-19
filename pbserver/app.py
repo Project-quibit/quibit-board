@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import time
@@ -109,6 +110,7 @@ class Hub:
         self.tasks: list = []
         self.started = time.time()
         self.revoke_check = time.time()
+        self.snap_cache: dict = {}  # PBS-36：region -> (ver, snap, 生成时间)
 
     async def db(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self.dbx, fn, *args)
@@ -756,10 +758,21 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         region = request.path_params["region"]
         online = {m for m, ss in hub.by_machine.items() if any(region in getattr(x, "regions", {}) for x in ss)}   # 只算连着这个区域的
         loop = asyncio.get_running_loop()
-        snap = await loop.run_in_executor(hub.dbx, hub.store.board_snapshot, region, online)
-        if snap is None:
-            return PlainTextResponse("", status_code=404)
-        return JSONResponse(snap)
+        # PBS-36：版本号没变就用缓存，不再每次花 250 ms 在数据库线程里重新生成
+        vof = lambda m: hashlib.sha256(repr((m, sorted(online))).encode()).hexdigest()[:16]
+        ver = vof(await loop.run_in_executor(hub.dbx, hub.store.change_mark, region))
+        c = hub.snap_cache.get(region)
+        if c and c[0] == ver and time.monotonic() - c[2] < 30:
+            snap = c[1]
+        else:
+            snap = await loop.run_in_executor(hub.dbx, hub.store.board_snapshot, region, online)
+            if snap is None:
+                return PlainTextResponse("", status_code=404)
+            ver = vof(await loop.run_in_executor(hub.dbx, hub.store.change_mark, region))   # 生成快照本身可能写库（流量池结算）
+            hub.snap_cache[region] = (ver, snap, time.monotonic())
+        if request.query_params.get("since") == ver:
+            return PlainTextResponse("", status_code=304, headers={"X-PB-Ver": ver})
+        return JSONResponse(dict(snap, t=time.time()), headers={"X-PB-Ver": ver})
 
     async def local_doc(request):   # PBS-34：同 local_board，只给本机主页进程
         h = request.headers

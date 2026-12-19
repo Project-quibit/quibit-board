@@ -40,6 +40,9 @@ def run(args) -> int:
             print(f"revoked {args.machine}")
         elif args.cmd == "backup":                     # PBG-33-12：每天由计划任务调用
             print("\n".join(st.backup(args.out, args.keep)))
+        elif args.cmd == "sandboxes":                  # PBS-39-4：每个板沙箱的占用
+            import json as _j
+            print(_j.dumps(st.sandboxes(), ensure_ascii=False, indent=1))
         elif args.cmd == "fsck":                       # PBG-33-13
             bad = st.fsck()
             print("\n".join(bad) or "ok")
@@ -147,6 +150,7 @@ def add_parser(sub):
     b.add_argument("out")
     b.add_argument("--keep", type=int, default=14)
     s2.add_parser("fsck")
+    s2.add_parser("sandboxes")
     ad = s2.add_parser("account-delete")
     ad.add_argument("account")
     ex = s2.add_parser("export")
