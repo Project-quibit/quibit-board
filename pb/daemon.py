@@ -19,6 +19,7 @@ from pbcore.ratelimit import TokenBucket
 
 from . import codeowners, features, pushhint, secretscan, stepcap, update
 from .chain import Chain, Entry
+from .chat import Chat
 from .chainlock import ChainLock
 from .gitlayer import Git
 from .localstore import RecordFile, load_config, load_or_create_key, read_json, write_json
@@ -160,6 +161,7 @@ class Daemon:
         self.idle_after = time.monotonic()+2
         self.auto_changes=[]
         self.syncer = Syncer(self)                # PB-102
+        self.chat = Chat(self)                    # PB-105
         self._paths: dict = {}                    # 批 -> 它改的文件
         self.flushing = False
         self.stop_event = None
@@ -370,6 +372,8 @@ class Daemon:
             self.add_conflict(m["conflict"], "server")
         elif t == "task.notice" and self.star:
             self.notice("task", m["text"])
+        elif t == "chat.msg":
+            self.chat.on_msg(m)
         elif t == "bye" and m.get("reason") == "revoked":
             self.frozen = "revoked"
 
@@ -523,6 +527,7 @@ class Daemon:
         await self.send_links()
         self.save_state()
         self.syncer.all_due()
+        self.chat.kick()
         self.pump()
         self.maybe_pull()
 
@@ -561,6 +566,8 @@ class Daemon:
             self.add_conflict(m["conflict"])
         elif t == "task.notice" and m["region"] == self.region:
             self.notice("task",m["text"])
+        elif t == "chat.msg" and m["region"] == self.region and not self.star:   # 聊天只信协调服务，不收主持转来的
+            self.chat.on_msg(m)
         elif t == "p2p.peer" and m.get("region") == self.region and m.get("machine") != self.machine:   # PB-99-4
             self.on_peer_p2p(m)
         elif t == "area" and m.get("machine") != self.machine:
@@ -1548,6 +1555,8 @@ class Daemon:
                 for c in q.get("conflicts", []) if self.star else []:
                     self.add_conflict(c, "server")
                 await self.send_links()
+                if self.board_ok:
+                    self.chat.kick()
             elif not want and self.board_ok:
                 asyncio.get_running_loop().call_later(0.5, lambda: asyncio.ensure_future(conn.close()))   # 重连后不再订阅
         except Exception as e:
@@ -1596,6 +1605,7 @@ class Daemon:
             "update": update.status_line(),
             "push": self.push_cached(),
             "sync": self.syncer.count(),
+            "chat": self.chat.status(),
         }
         if self.p2p_on():   # PB-99-13
             h = self.node.hub if self.node is not None else None
@@ -1717,6 +1727,12 @@ class Daemon:
         return {"ok": False, "pending": len(self.pending), "outbox": len(self.outbox),
                 "applied_seq": self.state["applied_seq"], "state": self.conn_state}
 
+    async def op_chat(self, action: str = "status", mode: str = "", **_):
+        """PBC-12：聊天接收选项。"""
+        if action == "mode":
+            return self.chat.set_mode(mode)
+        return {"ok": True, **self.chat.status()} if action == "status" else {"ok": False, "error": "bad_action"}
+
     async def op_ping(self, **_):
         return {"ok": True, "machine": self.machine, "pid": os.getpid()}
 
@@ -1794,14 +1810,16 @@ class Daemon:
     OPS = {"area": op_area, "declare": op_declare, "commit": op_commit, "release": op_release, "status": op_status,
            "pull": op_pull, "log": op_log, "sync_wait": op_sync_wait, "ping": op_ping, "shutdown": op_shutdown,
            "smoke": op_smoke, "task": op_task, "negotiate": op_negotiate,
-           "smoke_list": op_smoke_list, "seed": op_seed, "probe": op_probe, "p2p": op_p2p, "sync": op_sync}
+           "smoke_list": op_smoke_list, "seed": op_seed, "probe": op_probe, "p2p": op_p2p, "sync": op_sync, "chat": op_chat}
 
     async def ipc_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        box = None
         try:
             while True:
                 line = await reader.readline()
                 if not line:
                     break
+                box = None
                 try:
                     req = json.loads(line)
                     if not secrets.compare_digest(str(req.get("token", "")), self.token):
@@ -1824,14 +1842,22 @@ class Daemon:
                             else:
                                 res = await fn(self, **args)
                             # ----2026-12-18 23:39 断线登记和查询不排在 Git 后面 BH-75e
+                            box = self.chat.peek() if req.get("chat") and isinstance(res, dict) else None
+                            if box:                   # PBD-36-4：写给操作员的话，交给最先来的 agent
+                                res["chat_for_operator"] = box
                 except Exception as e:
                     log.exception("ipc op failed")
                     res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
                 writer.write((json.dumps(res, ensure_ascii=False, default=_jsonable) + "\n").encode("utf-8"))
                 await writer.drain()
+                if box:
+                    self.chat.taken(box)
+                    box = None
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
+            if box:
+                self.chat.giveback(box)               # 没送到：留给下一个来的
             writer.close()
 
 

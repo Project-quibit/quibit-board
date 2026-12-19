@@ -39,6 +39,7 @@ class Client:
         self.sock = None
         self.f = None
         self.token = None
+        self.chat = False      # 由 agent 或操作员读返回时才设：顺带取大屏聊天（PBD-36-4）
 
     def _info(self):
         try:
@@ -80,7 +81,8 @@ class Client:
 
     def call(self, op: str, **args):
         self.connect()
-        self.f.write((json.dumps({"token": self.token, "op": op, "args": args}, ensure_ascii=False) + "\n")
+        self.f.write((json.dumps({"token": self.token, "op": op, "args": args, **({"chat": True} if self.chat else {})},
+                                 ensure_ascii=False) + "\n")
                      .encode("utf-8"))
         self.f.flush()
         line = self.f.readline()

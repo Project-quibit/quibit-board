@@ -120,8 +120,10 @@ body.alledges .edge.taper.weak{opacity:.5}
 body.bm #taskbar{display:flex}
 body.left #taskbar{right:auto;left:0;border-left:0;border-right:1px solid var(--line2)}
 #taskbar .hd{padding:8px 16px 8px;border-bottom:1px solid var(--line)}
-.snav{display:flex;gap:4px;padding:10px 10px 8px;border-bottom:1px solid var(--line);flex:none}
-.snav button{padding:4px 8px;white-space:nowrap}.snav #expand{margin-left:auto}
+.snav{display:flex;gap:3px;padding:10px 6px 8px;border-bottom:1px solid var(--line);flex:none}
+.snav button{padding:4px 5px;font-size:12px;white-space:nowrap;position:relative}
+.snav [data-n]::after{content:attr(data-n);position:absolute;top:-7px;right:-4px;min-width:15px;padding:0 4px;border-radius:999px;background:var(--warn);color:#140d09;font-size:10px;line-height:15px;text-align:center;z-index:1}
+.snav #expand{margin-left:auto}
 #taskbar .pane{display:none;flex:1;min-height:0;flex-direction:column}
 #taskbar .pane.on{display:flex}
 #taskbar .pane.scroll{overflow:auto;padding:10px 12px;display:none}#taskbar .pane.scroll.on{display:block}
@@ -154,6 +156,27 @@ body.left #taskbar{right:auto;left:0;border-left:0;border-right:1px solid var(--
 .dh{padding:6px 10px;border-bottom:1px solid var(--line2);background:#120f16;display:flex;justify-content:space-between;gap:8px}.dh .stat{color:var(--fg3)}
 .hrow{display:flex;gap:8px;align-items:center;padding:7px 6px;border-top:1px solid var(--line);cursor:pointer}
 .hrow .ht{flex:1;min-width:0}.hrow .ht b{display:block;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hrow .ht small{color:var(--fg3);font-size:11px}.hrow .hh{font-size:11px;color:var(--fg3)}
+/* 聊天框（PBE-49） */
+.cch{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);max-height:34%;overflow:auto;flex:none}
+.cc{border-radius:10px;padding:5px 9px;text-align:left;max-width:100%;display:grid;grid-template-columns:minmax(0,auto) auto auto;gap:0 6px;align-items:center;justify-content:start}
+.cc b{font-weight:500;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc i,.cc em{font-style:normal;font-size:10.5px;border-radius:999px;padding:0 6px;white-space:nowrap}
+.cc i{color:var(--accent);border:1px solid var(--accent)}.cc em{background:var(--warn);color:#140d09}
+.cc small{grid-column:1/-1;color:var(--fg3);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc.mine{border-color:var(--accent);background:rgba(127,224,208,.08)}
+.cc.on{background:#1d1823;border-color:var(--fg2)}.cc.on.mine{background:rgba(127,224,208,.18);border-color:var(--accent)}
+.cms{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:9px;min-height:0}
+.cm{max-width:88%;align-self:flex-start}.cm.me{align-self:flex-end;text-align:right}
+.cm small{color:var(--fg3);font-size:11px}
+.ct{border:1px solid var(--line2);border-radius:12px;padding:6px 10px;background:var(--bg2);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;margin:2px 0}
+.cm.me .ct{background:rgba(127,224,208,.12);border-color:rgba(127,224,208,.35)}
+.cin{border-top:1px solid var(--line);padding:10px 12px;flex:none}
+.cin textarea{width:100%;resize:none;background:var(--bg2);color:var(--fg);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:13px/1.5 inherit;font-family:inherit}
+.cin textarea:focus-visible,.cc:focus-visible,.crow button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.crow{display:flex;gap:8px;align-items:center;margin-top:6px}.crow button{flex:none;white-space:nowrap}
+.crow button:disabled{opacity:.45;cursor:default}.csend{border-color:var(--accent);color:var(--accent)}
+.cmic.rec{border-color:var(--warn);color:var(--warn)}
+.ctip{flex:1;font-size:11px;line-height:1.4;color:var(--fg3)}.ctip.bad{color:var(--warn)}
 /* 轻量编辑器：侧栏完全展开（PB-36） */
 body.ex #taskbar{width:100vw;left:0;right:0;z-index:var(--z-sheet)}   /* 展开后整页编辑器在形象层之上 */
 body.bm.ex #fx{display:none}
@@ -323,12 +346,13 @@ body:not(.bm) #toasts{display:none}
 </section>
 
 <aside id="taskbar">
-  <nav class="snav"><button data-p="tasks" class="on">任务</button><button data-p="manual">手册</button><button data-p="files">文件</button><button data-p="hist">历史</button><button data-p="friends">好友</button><button id="fold" title="收起侧栏">»</button><button id="expand" title="展开为轻量编辑器">⤢</button></nav>
+  <nav class="snav"><button data-p="tasks" class="on">任务</button><button data-p="manual">手册</button><button data-p="files">文件</button><button data-p="hist">历史</button><button data-p="chat">聊天</button><button data-p="friends">好友</button><button id="fold" title="收起侧栏">»</button><button id="expand" title="展开为轻量编辑器">⤢</button></nav>
   <div class="pane on" id="p-tasks"><div class="hd"><small>单击详情 · 双击领取、加入或退出</small></div><div id="tasks"></div></div>
   <div class="pane scroll" id="p-manual"></div>
   <div class="pane scroll" id="p-files"></div>
   <div class="pane scroll" id="p-hist"></div>
   <div class="pane scroll" id="p-friends"></div>
+  <div class="pane" id="p-chat"></div>
   <div class="pane" id="p-editor">
     <div class="etree" id="etree"></div>
     <div class="emain">
@@ -349,5 +373,6 @@ body:not(.bm) #toasts{display:none}
 <script src="board.js?v=1219b"></script>
 <script src="hive-bg.js?v=1218i"></script>
 <script src="sidebar.js?v=1218i"></script>
+<script src="chat.js?v=1220a"></script>
 </body>
 </html>

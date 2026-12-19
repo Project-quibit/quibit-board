@@ -38,3 +38,8 @@ Copyright (c) 2024-2026 EasyVtuberStudio authors。其原创内容采用 BSD 3-C
 ## C. 设计参考
 
 研究协作流程时参考了 MCP Agent Mail 的租约、GitButler 的多分支工作区、Jujutsu 的冲突记录和 Beads 的任务编号。本仓库没有分发这些项目的代码。
+
+## 官网服务器上使用、不随客户端分发
+
+- 语音转文字模型 SenseVoice Small（FunAudioLLM / FunASR，阿里巴巴集团），按 FunASR Model Open Source License Agreement 1.1 使用：https://github.com/FunAudioLLM/SenseVoice
+- 语音识别引擎 sherpa-onnx（k2-fsa），Apache-2.0：https://github.com/k2-fsa/sherpa-onnx

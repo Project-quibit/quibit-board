@@ -413,6 +413,7 @@
     if(s.gift && now()-s.gift[2]<60) notices.push(s.gift[0]+' 往团队资金池贡献 '+s.gift[1]+' 积分');
     badge.textContent=notices.join(' · '); badge.hidden=!notices.length;
     emptyHint(s);
+    if (window.PBChat) window.PBChat.update(s.chat, chatLock(s));
     applyTasks(s); applyMembers(s); applyCommits(s); applyConflicts(s);
     if(H.mode==='git'?gitChanged:graphChanged){
       H.drawBoard();
@@ -477,6 +478,8 @@
   addEventListener('keydown', e => { if (e.key === 'Escape' && scopeStack.length && !zooming) goBack(scopeStack.pop()); });
   // ----2026-12-19 02:20 双击时模块方框放大铺满大屏再画模块内部，返回时缩回 PBE-28e
   // ----2026-12-19 04:40 双击模块打开模块内大屏 PBE-27e
+  const chatLock = (s) => s.self_host && s.self_host.effective ? '组织启用了自主持协作，大屏不能发言' : '';   // PB-105-9
+  const chatRes = (r) => r.ok ? r.json() : { error: r.status === 429 ? 'rate' : r.status === 401 || r.status === 403 ? 'login' : r.status === 404 ? 'not_member' : 'off' };
   let stopped = false, denied = 0;
   async function poll() {
     if (stopped) return;
@@ -508,13 +511,18 @@
     ['btnPostR', 'btnPost', 'btnClaim', 'btnIdle', 'btnWake', 'esave', 'ecommit'].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = 'none'; });
     const lg = document.querySelector('.legend');
     if (lg) { const keep = [...lg.children].filter(x => x.querySelector('#lg1') || x.querySelector('i.r'));
-      const help = document.createElement('span'); help.textContent = '滚轮缩放 · 中键拖动平移 · 只读：领取、改范围、指派请用轻量客户端';
+      const help = document.createElement('span'); help.textContent = '滚轮缩放 · 中键拖动平移 · 领取、改范围、指派请用轻量客户端';
       lg.replaceChildren(...keep, help); }
     const fr = document.querySelector('.snav [data-p=friends]'); if (fr) fr.style.display = 'none';
     const info = document.querySelector('.preview-info');
     if (info) { info.replaceChildren(); const b = document.createElement('strong'); b.textContent = '实时大屏';
-      const sp = document.createElement('span'); sp.textContent = `${TEAM} · 第一版只读`; const st = document.createElement('span'); st.id = 'liveState';
+      const sp = document.createElement('span'); sp.textContent = `${TEAM} · 除聊天外只读`; const st = document.createElement('span'); st.id = 'liveState';
       info.append(b, sp, st); }
+    if (window.PBChat) PBChat.init({ me: ME, store: 'pb-chat-' + ORG, chat: snap0.chat, locked: chatLock(snap0), api: {   // PB-105
+      send: (ch, text, voice) => fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ op: 'board.chat', org: ORG, ch, text, voice }) }).then(chatRes),
+      stt: (wav) => fetch('/board/stt?org=' + encodeURIComponent(ORG), { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'audio/wav', 'X-CSRF-Token': csrf }, body: wav }).then(chatRes) } });
     apply(snap0); finishPair(); setTimeout(poll, 2000);
   });
 })();

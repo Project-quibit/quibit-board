@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import time
@@ -21,7 +22,7 @@ from pbcore import objects as O, proto, content, cbor
 from pbcore.ratelimit import TokenBucket
 
 from .store import Store, StoreError
-from . import member, ghapp, pools
+from . import chat, member, ghapp, pools
 
 log = logging.getLogger("pbserver")
 
@@ -54,6 +55,7 @@ class Session:
         self.qbytes = 0
         self.gap_sent = False
         self.traffic = {}
+        self.chat: set = set()   # 报告过聊天接收选项的区域（PBS-44-3）
         self.closed = False
 
     def send(self, msg: dict, droppable: bool = False, region=None, seq=None) -> bool:
@@ -291,6 +293,7 @@ class Hub:
         while True:
             try:
                 await self.db(renew)
+                await self.db(chat.purge, self.store)   # PBS-44-1
             except (ValueError, sqlite3.Error):
                 log.exception("renewal failed")
             path=await self.db(owners)
@@ -897,6 +900,24 @@ async def h_collab(s, m):
                 peer.send({"t":"task.notice","region":region,"text":res["agent_message"]})
 
 
+async def h_chat(s, m):
+    """PBS-44-3、PBS-44-5：设备报告接收选项，补送漏掉的；agent 取走后回执。"""
+    hub, region = s.hub, _region_ok(s, m)
+    if not region or hub.host_mode:
+        s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "no_chat" if region else "not_subscribed"})
+        return
+    if m["t"] == "chat.got":
+        await hub.db(chat.got, hub.store, region, s.machine, m.get("ids"))
+        s.send({"t": "res", "id": m.get("id"), "ok": True})
+        return
+    r = await hub.db(chat.sync, hub.store, region, s.machine, m.get("mode"), m.get("after"))
+    s.chat.add(region)                            # 查完立刻登记：数据库线程只有一条，之前发的已在补送里，之后发的走推送
+    missed = r.pop("missed", [])
+    s.send({"t": "res", "id": m.get("id"), **r})
+    for x in missed:
+        s.send({"t": "chat.msg", "region": region, **x})
+
+
 class Feeder:
     """主持把服务器来的批和本机存的原始批灌进组内日志（PB-99-13）。对 Hub 来说像一条连接。"""
 
@@ -929,7 +950,7 @@ HANDLERS = {
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
     "bundle.relay": h_relay, "p2p.state": h_p2p, "p2p.key_put": h_p2p, "p2p.key_get": h_p2p, "p2p.elect": h_p2p, "p2p.host": h_p2p, "p2p.reelect": h_p2p,
-    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "team.link_pub": h_link_pub,
+    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "team.link_pub": h_link_pub,
 }
 
 
@@ -979,6 +1000,28 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
             return PlainTextResponse("", status_code=404)
         return JSONResponse({"text": text})
 
+    async def local_chat(request):   # PBS-44-2：只给本机主页进程；自定义头让浏览器里的网页没法直接调用
+        h = request.headers
+        if (request.client is None or request.client.host not in ("127.0.0.1", "::1") or h.get("x-pb-local") != "1"
+                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor", "origin"))):
+            return PlainTextResponse("", status_code=404)
+        try:
+            if int(h.get("content-length") or 0) > 8192:
+                raise ValueError
+            b = json.loads(await request.body())
+            region, account, ch = request.path_params["region"], b["account"], b["ch"]
+            if not isinstance(account, str) or not isinstance(ch, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+        r = await hub.db(chat.post, hub.store, region, account, ch, b.get("text"), b.get("voice") is True)
+        msg = r.pop("msg", None)
+        for mid in r.pop("dst", []):
+            for s in list(hub.by_machine.get(mid, ())):
+                if region in s.chat:
+                    s.send({"t": "chat.msg", "region": region, **msg})
+        return JSONResponse(r)
+
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -991,6 +1034,6 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint)], lifespan=lifespan)
         app.state.hub = hub
         return app
-    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc)], lifespan=lifespan)
+    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"])], lifespan=lifespan)
     app.state.hub = hub
     return app

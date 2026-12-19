@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 
-from . import member, pools
+from . import chat, member, pools
 
 from pbcore import cbor, globs, privacy
 from pbcore import linemap, refs as refidx, content
@@ -248,7 +248,7 @@ class Store:
             confine(t)
         else:
             t = Sandbox(self.root, dir_id).open_db(_open)   # PB-96：每个板一个沙箱，库连接只能碰自己的文件
-        t.executescript(SCHEMA)
+        t.executescript(SCHEMA + chat.SCHEMA)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
             t.execute("ALTER TABLE conflicts ADD COLUMN discussion TEXT")
         cols = {r[1] for r in t.execute("PRAGMA table_info(board_tasks)")}
@@ -661,7 +661,7 @@ class Store:
         # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80e
         sh = member.self_host_state(self.db, org)   # PB-99-7
         sh["history"] = bool(reg and reg["head_seq"])
-        return {"self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+        return {"chat": chat.snapshot(self, region, account_tag, now), "self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
                 "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits, **view}
 
     # ---------------------------------------------------------------- 点对点协作（PB-99、PBS-41）
@@ -1590,6 +1590,7 @@ class Store:
         now = time.time()
         self.db.execute("UPDATE devices SET name='已注销成员', account_id='deleted:' || machine_id, "
                         "revoked_at=COALESCE(revoked_at, ?) WHERE account_id=?", (now, account))
+        chat.forget(self, account)
         self.db.execute("DELETE FROM org_members WHERE account_id=?", (account,))
         self.audit("account_delete", detail=f"{len(rows)} devices")
         return len(rows)

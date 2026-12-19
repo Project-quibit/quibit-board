@@ -21,6 +21,11 @@ def _out(res, as_json: bool, render=None):
         print(json.dumps(res, ensure_ascii=False, indent=1))
     else:
         render(res)
+        box = res.get("chat_for_operator") if isinstance(res, dict) else None
+        if box:                                       # PB-105
+            print(f"大屏来消息了（{box['note']}）" + (f"；另有 {box['dropped']} 条太旧已丢弃" if box.get("dropped") else ""))
+            for m in box["messages"]:
+                print(f"  [{m['time']} · {m['channel']}] {m['from']}：{m['text']}")
     return 0 if res.get("ok", True) else 1
 
 
@@ -86,7 +91,9 @@ def cmd_init(a) -> int:
 def client(a):
     from .ipc import Client
 
-    return Client(a.repo)
+    c = Client(a.repo)
+    c.chat = True
+    return c
 
 
 def r_declare(res):
@@ -443,6 +450,9 @@ def main(argv=None) -> int:
     p.add_argument("args", nargs="*")
     p.add_argument("--note", default="")
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
+    p = sub.add_parser("chat", help="大屏聊天的接收选项（PB-105）：pb chat 查看；pb chat mode off|area|all|global")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "mode"])
+    p.add_argument("mode", nargs="?", default="")
     p = sub.add_parser("log")
     p.add_argument("-n", type=int, default=20)
     p = sub.add_parser("p2p", help="点对点协作（PB-99）：status / server off|on（关闭或打开与服务器数据交换）")
@@ -587,6 +597,10 @@ def main(argv=None) -> int:
             return _out(c.call("negotiate", lane=a.lane, action=a.action, cid=a.cid, note=a.note), a.json, _plain)
         if a.cmd == "area":
             return _out(c.call("area", lane=a.lane, globs=a.globs or None), a.json, r_area)
+        if a.cmd == "chat":
+            return _out(c.call("chat", lane=a.lane, action=a.action, mode=a.mode), a.json,
+                        lambda r: print(f"聊天频道：{r['mode_name']}；还有 {r['waiting']} 条等转达" if r.get("ok")
+                                        else "可选：off 不接收、area 只接收工作区内消息、all 接收工作区与全局消息、global 只接收全局消息"))
         if a.cmd == "sync":
             res = c.call("sync", lane=a.lane, action=a.action, mode=a.args[0] if a.action == "mode" and a.args else "",
                          ids=a.args, note=a.note, confirmed=a.yes)
