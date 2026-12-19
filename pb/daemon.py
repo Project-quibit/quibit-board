@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pbcore import cbor, globs, objects as O, privacy, proto
 from pbcore.ratelimit import TokenBucket
 
-from . import codeowners, features, secretscan, stepcap, update
+from . import codeowners, features, pushhint, secretscan, stepcap, update
 from .chain import Chain, Entry
 from .chainlock import ChainLock
 from .gitlayer import Git
@@ -72,6 +72,8 @@ class Daemon:
                 self.state["area"] = {"globs": g, "last_change": 0.0, "synced": False, "from": "CODEOWNERS"}
         self.areas = {}   # 区域里其他机器的工作区（PB-50）
         self.feat = features.Watch(self.pb_dir)   # PB-91：高级功能逐项开关
+        self._push = (0.0, None)                  # PBD-33：待推送检查缓存（时间, 结果）
+        self._push_hinted = ("", 0.0)             # 上次在 step_commit 里提醒的内容和时间
         self._feat_t = 0.0
         self._feat_on = tuple(features.summary(self.feat.get())["on"])
         self._feat_migr = bool(features.summary(self.feat.get()).get("migrated"))
@@ -973,11 +975,13 @@ class Daemon:
         self.pending_file.append(rec)
         if done:
             self.release_lane(lane, paths or None)
+        hint = await self.push_hint() if done else None
         return {"ok": True, "step": O.step_id(sb).hex(), "files": [{k: f[k] for k in ("path", "op", "add", "del",
                                                                                        "mod")} for f in fl],
                 "pending": len(self.pending), "state": self.conn_state, "inbox": self.take_inbox(lane),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
-                **({"out_of_area": {"files": outside, "area": self.active_area()}} if outside else {})}
+                **({"out_of_area": {"files": outside, "area": self.active_area()}} if outside else {}),
+                **({"push_hint": hint} if hint else {})}
 
     async def op_seed(self, lane: str = "seed", files=(), intent: str = "", **_):
         """PB-87：首次导入。把这些文件当成新增文件提交一步，补丁带完整内容（改前为空）。
@@ -1073,6 +1077,38 @@ class Daemon:
         self.release_lane(lane, paths)
         return {"ok": True}
 
+    async def push_state(self, max_age: float = 20.0) -> dict:
+        """PBD-33：本机算待推送，缓存 20 秒；在读线程池里跑，不占 git 写锁。"""
+        t, r = self._push
+        if r is None or time.monotonic() - t > max_age:
+            try:
+                r = await self.in_read(pushhint.check, self.git.top, self.pb_dir)
+            except Exception as e:
+                r = {"pending": False, "line": f"待推送：检查失败（{e}）", "remotes": [], "upstreams": [], "dirty": 0}
+            self._push = (time.monotonic(), r)
+        return r
+
+    def push_cached(self, max_age: float = 20.0) -> dict:
+        """不让 status、step_commit 等 git：过期就在后台刷新，这次先用上次的结果。"""
+        t, r = self._push
+        if r is None or time.monotonic() - t > max_age:
+            if not getattr(self, "_push_task", None) or self._push_task.done():
+                self._push_task = asyncio.ensure_future(self.push_state(0))
+        return r or {"pending": False, "line": "待推送：正在检查，稍后再看 status 或运行 pb push-hint",
+                     "remotes": [], "upstreams": [], "dirty": 0}
+
+    async def push_hint(self) -> dict | None:
+        """PB-94-3：有待推送内容时提醒；同样的内容 30 分钟内只提醒一次。"""
+        r = self.push_cached(0)   # 每步都在后台重算，这次先用上次的结果
+        if not r.get("pending"):
+            return None
+        k, t = self._push_hinted
+        if k == pushhint.key(r) and time.monotonic() - t < 1800:
+            return None
+        self._push_hinted = (pushhint.key(r), time.monotonic())
+        return {"text": r["line"], "remotes": r["remotes"], "upstreams": [u for u in r["upstreams"] if u.get("changed")],
+                "dirty": r["dirty"], "note": "任务收尾时转告操作员，推送前按 git-collab 先列清单等操作员说「是」"}
+
     async def op_status(self, lane: str = "cli", **_):
         t0 = time.perf_counter()
         res = {
@@ -1094,6 +1130,7 @@ class Daemon:
             "inbox": self.take_inbox(lane),
             "features": features.summary(self.feat.get()),
             "update": update.status_line(),
+            "push": self.push_cached(),
         }
         res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         return res

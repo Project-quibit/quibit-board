@@ -249,8 +249,10 @@ DOC_COLS.forEach(c => {
 });
 const FOLD = 12;
 function layoutManual() {
+  const P = portrait(); let py = 10;                                  // PBE-47：竖屏时各本手册从上往下叠放
   DOC_COLS.forEach(c => {
-    c.x = 40 + c.i * 280; c.y = 10; c.w = 252; let y = c.y + 46;
+    if (P) { c.x = 40; c.y = py; } else { c.x = 40 + c.i * 280; c.y = 10; }
+    c.w = 252; let y = c.y + 46;
     c.items.forEach((e, n) => {
       e.hidden = !c.more && n >= FOLD && !e.open;          // 长手册先显示前 FOLD 条，其余折叠
       if (e.hidden) return;
@@ -258,6 +260,7 @@ function layoutManual() {
     });
     c.foldY = y; if (c.items.length > FOLD) y += 26;
     c.h = y - c.y + 6;
+    if (P) py = c.y + c.h + 70;
   });
 }
 function snippet(e) {
@@ -316,6 +319,7 @@ let mode = 'code', MODS = CODE_MODS, EDGES = CODE_EDGES, byId = {};
 let vx = 20, vy = 110, vs = 1;
 const applyView = () => $('world').setAttribute('transform', `translate(${vx} ${vy}) scale(${vs})`);
 const cvr = () => $('cv').getBoundingClientRect();
+const portrait = () => { const r = cvr(); return r.height > r.width; };   // PBE-47：画布高大于宽算竖屏
 const w2c = (wx, wy) => { const r = cvr(); return [r.left + vx + wx * vs, r.top + vy + wy * vs]; };
 const c2w = (cx, cy) => { const r = cvr(); return [(cx - r.left - vx) / vs, (cy - r.top - vy) / vs]; };
 const viewIds = (ids) => mode === 'manual' ? [...new Set(ids.map(c => CODE2DOC[c]).filter(Boolean))] : ids;
@@ -359,6 +363,12 @@ function edgePath(A, B, shortHint) {
 // 手册列之间：从列顶部出发；相邻两列画直虚线，隔得远的从上方绕弧线
 function colEdge(A, B) {
   const [L, R] = A.i < B.i ? [A, B] : [B, A], gap = R.i - L.i;
+  if (portrait()) {                                                  // PBE-47：上下叠放时，相邻的连底边和顶边，隔开的从左侧绕行
+    const cx = L.x + L.w / 2;
+    if (gap === 1) { const y0 = L.y + L.h, y1 = R.y; return { d: `M${cx} ${y0}L${cx} ${y1}`, mx: cx + 56, my: (y0 + y1) / 2 + 10, short: true }; }
+    const lx = L.x - 18 - gap * 16, ya = L.y + 22, yb = R.y + 22;
+    return { d: `M${L.x} ${ya}C${lx} ${ya} ${lx} ${yb} ${R.x} ${yb}`, mx: lx - 6, my: (ya + yb) / 2, short: false };
+  }
   if (gap === 1) { const y = L.y + 22; return { d: `M${L.x + L.w} ${y}L${R.x} ${y}`, mx: (L.x + L.w + R.x) / 2, my: y + 16, short: true }; }
   const ax = L.x + L.w / 2, bx = R.x + R.w / 2, top = L.y - 30 - gap * 22;
   return { d: `M${ax} ${L.y}C${ax} ${top} ${bx} ${top} ${bx} ${R.y}`, mx: (ax + bx) / 2, my: L.y - 4 - gap * 16, short: false };
@@ -704,51 +714,58 @@ function drawGit() {
     // PBE-31：双仓项目的第二条主干从左边起画，不一定挂在 main 上
     let ox = -20; line.forEach(h => { const pp = pos[byH[h].parent], y = 90 - (bi - 1) * 60; pos[h] = pp ? [pp[0] + 120, y] : [ox += 110, y]; });
   });
-  R.commits.forEach(c => { if (pos[c.h]) nodes.push({ id: 'c:' + c.h, kind: 'git', commit: c, x: pos[c.h][0] - 12, y: pos[c.h][1] - 12, w: 24, h: 24, parent: c.parent && 'c:' + c.parent, merge: c.merge && pos[c.merge] && 'c:' + c.merge }); });
   // ----2026-12-19 02:45 git 树相邻提交说明过长时叠在一起 PBE-32s
-  { const rows = {}; nodes.filter(n => n.kind === 'git').forEach(n => (rows[n.y] = rows[n.y] || []).push(n));
+  const pushCommits = () => R.commits.forEach(c => { if (pos[c.h]) nodes.push({ id: 'c:' + c.h, kind: 'git', commit: c, x: pos[c.h][0] - 12, y: pos[c.h][1] - 12, w: 24, h: 24, parent: c.parent && 'c:' + c.parent, merge: c.merge && pos[c.merge] && 'c:' + c.merge }); });
+  const stagger = () => { const rows = {}; nodes.filter(n => n.kind === 'git').forEach(n => (rows[n.y] = rows[n.y] || []).push(n));
     Object.values(rows).forEach(r => { r.sort((a, b) => a.x - b.x); let prev = null;
-      r.forEach(n => { n.stagger = !!(prev && !prev.stagger && n.x - prev.x < 125); prev = n; }); }); }
+      r.forEach(n => { n.stagger = !!(prev && !prev.stagger && n.x - prev.x < 125); prev = n; }); }); };
   // ----2026-12-19 02:45 git 树相邻提交说明过长时叠在一起 PBE-32e
-  const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0];
+  const P = portrait();                                                // PBE-47：竖屏时时间从上往下走，行变成列
+  if (P) Object.keys(pos).forEach(h => { const [x, y] = pos[h]; pos[h] = [y * 1.6, x]; });
+  const gc = (ax, ay, bx, by) => { if (P) { const my = (ay + by) / 2; return `M${ax} ${ay}C${ax} ${my} ${bx} ${my} ${bx} ${by}`; } const mx = (ax + bx) / 2; return `M${ax} ${ay}C${mx} ${ay} ${mx} ${by} ${bx} ${by}`; };
+  const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0], hy = pos[R.branches.main][1];
+  const nTask = TASKS.filter(t => !t.unlisted && !(t.state === 'claimed' && t.claimer)).length;
   gitHead = pos[R.branches.main];
   const working = Object.values(M).filter(m => (m.state === 'orbit' || m.state === 'box') && !m.offline);
   if (window.pbWebSteps && window.pbWebSteps() > 0 && !working.includes(M.me)) working.push(M.me);
-  working.forEach((m, i) => nodes.push({ id: 'wip-' + m.k, kind: 'wip', who: m.k, x: hx + 170 - 12, y: 330 + i * 94 - 12, w: 24, h: 24, parent: head }));
+  pushCommits(); if (!P) stagger();
+  working.forEach((m, i) => nodes.push({ id: 'wip-' + m.k, kind: 'wip', who: m.k, w: 24, h: 24, parent: head,
+    ...(P ? { x: hx + 120 - 12, y: hy + 80 + nTask * 34 + 40 + i * 60 - 12 } : { x: hx + 170 - 12, y: 330 + i * 94 - 12 }) }));
   // PB-52-12：git 树里任务不画框：还没开始的是从主干头拉出的灰线，进行中的是领取人那条虚线分叉
   const tx0 = hx + 12;
   TASKS.filter(t => !t.unlisted).forEach((t, i) => {
     const w = t.claimer && byId_wip(t.claimer);
     if (t.state === 'claimed' && w) { w.task = t; return; }
-    nodes.push({ id: 'task-' + t.id, kind: 'task', task: t, x: tx0 + 150, y: 120 - i * 34 - 12, w: 24, h: 24, parent: head });
+    nodes.push({ id: 'task-' + t.id, kind: 'task', task: t, w: 24, h: 24, parent: head,
+      ...(P ? { x: hx - 140 - 12, y: hy + 80 + i * 34 - 12 } : { x: tx0 + 150, y: 120 - i * 34 - 12 }) });
   });
   function byId_wip(k) { return nodes.find(n => n.id === 'wip-' + k); }
   MODS = nodes; byId = Object.fromEntries(nodes.map(n => [n.id, n]));
   nodes.filter(n => n.kind === 'task').forEach(n => {
-    const P = byId[n.parent], ax = P.x + 12, ay = P.y + 12, bx = n.x + 12, by = n.y + 12, mx = (ax + bx) / 2;
-    mk('path', { d: `M${ax} ${ay}C${mx} ${ay} ${mx} ${by} ${bx} ${by}`, class: 'gl todo' }, $('edges'));
+    const Pn = byId[n.parent], ax = Pn.x + 12, ay = Pn.y + 12, bx = n.x + 12, by = n.y + 12;
+    mk('path', { d: gc(ax, ay, bx, by), class: 'gl todo' }, $('edges'));
     mk('text', { x: bx + 8, y: by + 4, class: 'gtask' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（还没开始）`;
   });
   nodes.filter(n => n.kind === 'wip' && n.task).forEach(n => {
-    mk('text', { x: n.x + 12 + 14, y: n.y + 12 - 10, class: 'gtask on' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（进行中）`;
+    mk('text', { x: n.x + 12 + 14, y: n.y + 12 + (P ? 20 : -10), class: 'gtask on' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（进行中）`;
   });
   nodes.forEach(n => {
     // ----2026-12-18 17:15 区分未领取任务与成员分支，避免 Git 树中断 BH-8s
-    if (!n.parent || n.kind === 'task') return; const P = byId[n.parent];
-    const ax = P.x + 12, ay = P.y + 12, bx = n.x + 12, by = n.y + 12, mx = (ax + bx) / 2;
-    mk('path', { d: `M${ax} ${ay}C${mx} ${ay} ${mx} ${by} ${bx} ${by}`, class: 'gl' + (n.kind === 'wip' ? ' wip' : '') }, $('edges'));
-    if (n.merge) { const Q = byId[n.merge], qx = Q.x + 12, qy = Q.y + 12, m2 = (qx + bx) / 2; mk('path', { d: `M${qx} ${qy}C${m2} ${qy} ${m2} ${by} ${bx} ${by}`, class: 'gl' }, $('edges')); }
+    if (!n.parent || n.kind === 'task') return; const Pn = byId[n.parent];
+    const ax = Pn.x + 12, ay = Pn.y + 12, bx = n.x + 12, by = n.y + 12;
+    mk('path', { d: gc(ax, ay, bx, by), class: 'gl' + (n.kind === 'wip' ? ' wip' : '') }, $('edges'));
+    if (n.merge) { const Q = byId[n.merge]; mk('path', { d: gc(Q.x + 12, Q.y + 12, bx, by), class: 'gl' }, $('edges')); }
   });
   nodes.forEach(n => {
     const g = mk('g', { class: 'gnode ' + n.kind, transform: `translate(${n.x + 12} ${n.y + 12})` }, $('mods')); n.el = g;
     mk('circle', { r: n.kind === 'task' ? 4 : n.kind === 'wip' ? 7 : 9 }, g);
     if (n.kind === 'git') {
       const hi = n.stagger ? 14 : 0;                                    // PBE-32：挤在一起时上下错开
-      const tm = mk('text', { y: -17 - hi, 'text-anchor': 'middle', class: 'gm' }, g); tm.textContent = [...n.commit.msg].slice(0, 9).join('') + (n.commit.msg.length > 9 ? '…' : '');
+      const tm = mk('text', P ? { x: 16, y: 4, class: 'gm' } : { y: -17 - hi, 'text-anchor': 'middle', class: 'gm' }, g); tm.textContent = [...n.commit.msg].slice(0, 9).join('') + (n.commit.msg.length > 9 ? '…' : '');   // PBE-47：竖屏说明放右边
       const full = mk('title', {}, tm); full.textContent = n.commit.msg;
-      mk('text', { y: 25 + hi, 'text-anchor': 'middle', class: 'gh' }, g).textContent = n.commit.h.length > 12 ? n.commit.h.slice(0, 7) : n.commit.h;
+      mk('text', P ? { x: -16, y: 4, 'text-anchor': 'end', class: 'gh' } : { y: 25 + hi, 'text-anchor': 'middle', class: 'gh' }, g).textContent = n.commit.h.length > 12 ? n.commit.h.slice(0, 7) : n.commit.h;
       const tip = Object.entries(R.branches).find(([, h]) => h === n.commit.h);
-      if (tip) mk('text', { y: 39, 'text-anchor': 'middle', class: 'gb' }, g).textContent = '⎇ ' + tip[0];
+      if (tip) mk('text', P ? { x: -16, y: 18, 'text-anchor': 'end', class: 'gb' } : { y: 39, 'text-anchor': 'middle', class: 'gb' }, g).textContent = '⎇ ' + tip[0];
       g.addEventListener('click', (ev) => { ev.stopPropagation(); window.openCommit(n.commit.h); });
     } else if (n.kind === 'wip') {
       const m = M[n.who];
@@ -780,7 +797,9 @@ window.onWebSteps = () => { if (mode === 'git') drawBoard(); };
 let gitHead = null;
 function gotoLatest() {
   if (mode !== 'git' || !gitHead) return;
-  const r = cvr(); vs = Math.max(.3, Math.min(1.2, (r.width - 260) / 1150));
+  const r = cvr();
+  if (portrait()) { vs = Math.max(.3, Math.min(1.2, (r.height - 300) / 1150)); vx = r.width * 0.45 - gitHead[0] * vs; vy = r.height - 300 - gitHead[1] * vs; applyView(); return; }   // PBE-47
+  vs = Math.max(.3, Math.min(1.2, (r.width - 260) / 1150));
   vx = r.width - 300 - gitHead[0] * vs; vy = r.height * 0.42 - gitHead[1] * vs; applyView();
 }
 function fitView() {
@@ -1308,6 +1327,8 @@ if (LIVE) window.PBLiveHooks = { updateLiveModules, fitView, M, TASKS, addMember
 drawBoard(); renderTasks();
 fitView();
 window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });
+{ let wasP = portrait();                                              // PBE-47：跨过横竖屏界线时重画 git 树和手册
+  window.addEventListener('resize', () => { const p = portrait(); if (p === wasP) return; wasP = p; if (mode === 'git' || mode === 'manual') { drawBoard(); fitView(); } }); }
 Object.values(M).forEach(m => { const g = freeGoal(m, 0); m.x = m.ax = g[0]; m.y = m.ay = g[1]; });
 
 // ---------- 个人形象编辑 ----------

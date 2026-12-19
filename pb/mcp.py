@@ -56,7 +56,7 @@ TOOLS = [
     {"name":"conflict_negotiate","description":"按冲突编号协商。propose 提议，yield 主动让出，accept 接受对方让出，merged 双方合并完成。",
      "inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["propose","yield","accept","merged"]},
      "cid":{"type":"string"},"note":{"type":"string"}},"required":["action","cid"]}},
-    {"name": "status", "description": "查看连接、空位、租约、发件箱、冲突和提醒。",
+    {"name": "status", "description": "查看连接、空位、租约、发件箱、冲突、提醒，以及 push（待推送：各远程领先几个提交、未提交文件、上游仓本地改动）。",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "web_login", "description": "登录 quibit.work 官网（PB-69，Cookie 会话 30 天）。start 返回发信说明，必须转告操作员由他本人发信；"
                                        "发完后反复调用 poll 直到 state 不是 pending。成功后自动登记本机。也可 whoami、logout。",

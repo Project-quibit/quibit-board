@@ -143,6 +143,8 @@ def r_status(res):
             print(f"  从旧版沿用（请操作员核对）：{'、'.join(ft['migrated'])}")
     if res.get("update"):
         print(f"  {res['update']['text']}")
+    if res.get("push"):
+        print(res["push"]["line"])   # PBC-9
 
 
 def r_pull(res):
@@ -338,6 +340,7 @@ def main(argv=None) -> int:
     p.add_argument("cid")
     p.add_argument("note", nargs="?", default="")
     sub.add_parser("status")
+    sub.add_parser("push-hint", help="待推送检查（PB-94）：本仓各远程领先几个提交、未提交文件、上游仓本地改动；只读本机")
     p = sub.add_parser("feature", help="高级功能（PB-91）：list / request <名> / enable <名>（只限交互式终端）/ disable <名>")
     p.add_argument("action", choices=["list", "request", "enable", "disable"])
     p.add_argument("name", nargs="?", default="")
@@ -385,6 +388,14 @@ def main(argv=None) -> int:
         return _feature(a)
     if a.cmd == "update":
         return _update(a)
+    if a.cmd == "push-hint":
+        from . import pushhint
+        g = Git(a.repo)
+        try:
+            res = {"ok": True, **pushhint.check(g.top, g.pb_dir)}
+        finally:
+            g.close()
+        return _out(res, a.json, lambda r: print(r["line"]))
     if a.cmd == "daemon":
         from .daemon import main as dmain
 

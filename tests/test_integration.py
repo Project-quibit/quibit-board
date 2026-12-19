@@ -434,3 +434,31 @@ def test_work_area(world):
         m.call("release", lane="t")
         time.sleep(1.6)
         assert m.call("area", globs=["**"])["ok"]
+
+
+def test_push_hint_in_status_and_commit(world):
+    """PB-94：status 带 push；有待推送内容时 step_commit 带 push_hint，同样内容只提醒一次。"""
+    srv, ms = world
+    m = ms[0]
+    m.call("status")
+    deadline = time.time() + 10
+    while time.time() < deadline and "正在检查" in m.call("status")["push"]["line"]:
+        time.sleep(0.1)
+    # 上游仓本地改过一个文件：待推送内容和前面的测试不同（不碰 git，免得影响别的测试）
+    m.write("assets/u.bin", "abc")
+    with open(os.path.join(m.repo, ".git", "pb", "upstream.json"), "w", encoding="utf-8") as f:
+        json.dump({"hf:datasets/o/n": {"into": "assets", "files": {"u.bin": ["x", "x", 3, 1]}}}, f)
+    name = f"hint-{int(time.time() * 1000)}.txt"
+    m.write(name, "x\n")
+    m.call("status")
+    time.sleep(0.5)
+    hints = []
+    for i in range(4):
+        m.write(name, f"{i}\n")
+        r = m.call("commit", lane="h", intent=f"提醒第{i}步", files=[name])
+        assert r["ok"]
+        hints.append(r.get("push_hint"))
+        time.sleep(0.3)
+    got = [h for h in hints if h]
+    assert got and "上游 hf:datasets/o/n 本地改了 1 个文件" in got[0]["text"]
+    assert len(got) == 1
