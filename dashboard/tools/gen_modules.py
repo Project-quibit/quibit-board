@@ -3,8 +3,47 @@
 
 # 示例项目的模块与文件清单（PB-52-4）：按 git ls-files 和 HF 桶清单生成 board 用的 CODE_MODS 片段
 # 用法：python -I gen_modules.py <仓库路径> <hf_bucket_tree.json>   → 写 modules-data.js
+#       python -I gen_modules.py --refresh                          → 只按下面的 REFS / PROBE 更新连线数据
 import json, subprocess, sys
 from pathlib import Path
+
+# PBE-46：演示用的引用数（a 引用 b 的次数, b 引用 a 的次数）和运行时探测（调用次数, 活跃度, 几分钟前）。
+# 数值是示意，正式版由快照的 refs（PBS-32）和 pb probe（PBD-31）算出。
+REFS = {('launch', 'ui'): (6, 0), ('ui', 'mocap'): (14, 2), ('ui', 'poser'): (21, 3), ('ui', 'tha3'): (9, 0),
+        ('train', 'poser'): (17, 1), ('up4', 'poser'): (4, 4), ('pkg', 'launch'): (5, 0), ('pkg', 'tha3'): (3, 0),
+        ('art', 'poser'): (2, 0), ('art', 'ui'): (3, 0), ('hf', 'pkg'): (2, 0), ('hf', 'art'): (1, 0), ('docs', 'ui'): (4, 0)}
+PROBE = {('ui', 'mocap'): (54000, 880, 0), ('ui', 'poser'): (53800, 870, 0), ('ui', 'tha3'): (1200, 40, 3),
+         ('launch', 'ui'): (1, 0.2, 42), ('poser', 'up4'): (9600, 150, 1), ('train', 'poser'): (300, 0, 1500)}
+
+
+def wan(n):
+    return f'{n / 10000:.1f} 万' if n >= 10000 else str(n)
+
+
+def ago(m):
+    return '刚刚' if m < 1 else f'{m} 分钟前' if m < 60 else f'{round(m / 60)} 小时前'
+
+
+def link_data(out):
+    for e in out['edges']:
+        ab, ba = REFS.get((e['a'], e['b']), (0, 0))
+        if ab + ba:
+            e.update(n=ab + ba, ab=ab, ba=ba, src=e['a'] if ab >= ba else e['b'])
+    out['probe'] = [dict(a=a, b=b, n=n, ab=n, ba=0, act=act, last=0, src=a, label=f'{wan(n)} 次调用 · {ago(m)}',
+                         kind='code', runtime=True) for (a, b), (n, act, m) in PROBE.items()]
+    return out
+
+
+def write(out):
+    Path('modules-data.js').write_text('// Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)\n// Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work\n\n// 演示用：示例项目 EasyVtuberStudio 的模块与文件清单（tools/gen_modules.py 生成，勿手改）\n'
+                                       'window.PB_MODULES = ' + json.dumps(link_data(out), ensure_ascii=False) + ';\n', encoding='utf-8')
+
+
+if sys.argv[1:] == ['--refresh']:
+    import re
+    old = Path('modules-data.js').read_text(encoding='utf-8')
+    write(json.loads(re.search(r'window\.PB_MODULES = (\{.*\});', old, re.S).group(1)))
+    sys.exit(0)
 
 repo, hf = sys.argv[1], json.load(open(sys.argv[2], encoding='utf-8'))
 ls = subprocess.run(['git', '-C', repo, 'ls-files'], capture_output=True, text=True, encoding='utf-8').stdout.splitlines()
@@ -68,6 +107,5 @@ for m in mods:
              'cmd': ('powershell -File ' if f.endswith('.ps1') else 'python ') + (m['root'] + f)} for k, f in enumerate(sc)]
     m['smoke'] = {'state': st, 'runs': runs if st != 'none' else []}
 out = {'mods': mods, 'edges': [dict(a=a, b=b, label=l, kind=k, **({'hot': h} if h else {})) for a, b, l, k, h in edges]}
-Path('modules-data.js').write_text('// 演示用：示例项目 EasyVtuberStudio 的模块与文件清单（tools/gen_modules.py 生成，勿手改）\n'
-                                   'window.PB_MODULES = ' + json.dumps(out, ensure_ascii=False) + ';\n', encoding='utf-8')
+write(out)
 print({m['id']: (len(m['files']), m['smoke']['state'], len(m['smoke']['runs'])) for m in mods})
