@@ -20,7 +20,8 @@ class ProtoError(Exception):
 
 
 class Conn:
-    def __init__(self, url: str, priv, on_message=None):
+    def __init__(self, url: str, priv, on_message=None, host_pk: bytes | None = None):
+        self.host_pk = host_pk   # 连协作主持时，主持本机服务的公钥（PBT-7-2）
         self.url = url
         self.priv = priv
         self.pub = O.pub_bytes(priv)
@@ -43,11 +44,14 @@ class Conn:
         if ch["t"] == "bye":
             raise ProtoError(ch.get("reason", "bye"))
         ver = proto.version_str(ch["v"])
-        sig = O.sign(self.priv, bytes(ch["nonce"]) + self.machine.encode() + ver.encode())
+        sig = O.sign(self.priv, bytes(ch["nonce"]) + self.machine.encode() + ver.encode()
+                     + (b"|host|" + self.host_pk if self.host_pk else b""))
         await self._send({"t": "auth", "sig": sig})
         w = await self._recv(timeout)
         if w["t"] != "welcome":
             raise ProtoError(w.get("reason", "auth failed"))
+        if self.host_pk and bytes(w["server_pk"]) != self.host_pk:
+            raise ProtoError("host key mismatch")
         self.welcome = w
         self.reader_task = asyncio.create_task(self._reader())
         return w

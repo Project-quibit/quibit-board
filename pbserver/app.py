@@ -20,7 +20,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from pbcore import objects as O, proto, content, cbor
 from pbcore.ratelimit import TokenBucket
 
-from .store import Store
+from .store import Store, StoreError
 from . import member, ghapp, pools
 
 log = logging.getLogger("pbserver")
@@ -104,13 +104,31 @@ class Hub:
         self.dbx = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pb-db")
         self.subs: dict = {}  # region -> set[Session]
         self.by_machine: dict = {}  # machine -> set[Session]
+        self.p2p: dict = {}  # region -> {machine: Session}，开着点对点协作的在线设备（PB-99，锁定组织也在内）
+        self.p2p_term: dict = {}  # region -> 选举轮次
+        self.p2p_host: dict = {}  # region -> 现任主持（由主持自己公告）
+        self.p2p_asked: dict = {}  # region -> 上次应请求重选的时间
         self.last_seen: dict = {}  # machine -> 断开时间
         self.buckets: dict = {}
         self.put_q: asyncio.Queue | None = None
         self.tasks: list = []
         self.started = time.time()
         self.revoke_check = time.time()
+        self.host_mode = bool(cfg.get("host_mode"))   # PB-99-13：协作主持在自己机器上跑的这一份
+        self.group: set = set()   # 主持模式：本轮组员
+        self.on_commit = None     # 主持模式：日志有新批时通知桥接
         self.snap_cache: dict = {}  # PBS-36：region -> (ver, snap, 生成时间)
+
+    async def meter(self, region: str, n: int):
+        """流量池（PB-76）。主持本机的协调服务不经过服务器，不计量。"""
+        return 0 if self.host_mode else await self.db(pools.advance, self.store.db, region, n)
+
+    def mute_for(self, region: str, machine: str):
+        """PBS-42-7：两台设备连在谁那里，冲突单就由谁开，免得同一处开两张。"""
+        if self.host_mode:
+            return lambda m: m not in self.group or machine not in self.group
+        ms = set(self.p2p.get(region, {})) if self.p2p_host.get(region) else set()
+        return (lambda m: m in ms) if machine in ms else None
 
     async def db(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self.dbx, fn, *args)
@@ -121,7 +139,8 @@ class Hub:
         self.put_q = asyncio.Queue()
         self.started = time.time()
         await self.db(self.store.restart_grace, self.started)  # PBV-12
-        self.tasks = [asyncio.create_task(self.maintenance()),asyncio.create_task(self.committer()), asyncio.create_task(self.sweeper()),
+        self.tasks = [asyncio.create_task(x) for x in (() if self.host_mode else (self.maintenance(),))]
+        self.tasks += [asyncio.create_task(self.committer()), asyncio.create_task(self.sweeper()),
                       asyncio.create_task(self.checkpointer()), asyncio.create_task(self.revoker())]
 
     async def shutdown(self):
@@ -208,22 +227,26 @@ class Hub:
             return
         s.send({"t": "bundle.ack", **base, "seq": r["seq"], "epoch": r["epoch"], "h": r["h"], "time": now,
                 "dup": False, "notes": r["notes"], "conflicts": r["conflicts"]})
+        who = it.get("who") or {"machine": s.machine, "name": s.name, "pub": s.pub}   # PBS-41-3：代传时推送组员本人的身份
         push = {"t": "push", "region": region, "seq": r["seq"], "epoch": r["epoch"], "h": r["h"],
-                "machine": s.machine, "name": s.name, "pk": s.pub, "b": cb.meta_bytes, "sig": cb.sig,
+                "machine": who["machine"], "name": who["name"], "pk": who["pub"], "b": cb.meta_bytes, "sig": cb.sig,
                 "steps": cb.steps, "notes": r["notes"], "t_server": now}
-        self.fanout(region, push, s.machine, it["patch"])
+        self.fanout(region, push, s, it["patch"])
+        if self.on_commit:
+            self.on_commit()
         for c in r["conflicts"]:
             notify_pair(self, region, c)
         for cell, holder, lid in r["notes"].get("over_lease", []):
-            self.to_machine(holder, {"t": "lease.violated", "region": region, "seq": r["seq"], "by": s.machine,
+            self.to_machine(holder, {"t": "lease.violated", "region": region, "seq": r["seq"], "by": who["machine"],
                                      "cells": [cell], "lease": lid})
         if r.get("checkpoint"):
             self.broadcast(region, {"t": "checkpoint", **r["checkpoint"]})
 
-    def fanout(self, region: str, push: dict, origin: str, patch):
+    def fanout(self, region: str, push: dict, origin, patch):
+        """origin 是发起的连接：同一台设备可能有两条（守护进程和主持的桥接），只跳过发起的那条（PBS-42-4）。"""
         with_patch = None
         for s in list(self.subs.get(region, ())):
-            if s.machine == origin:
+            if s is origin:
                 continue
             st = s.regions.get(region)
             if st is None:
@@ -293,7 +316,7 @@ class Hub:
                 mode,manual = await self.db(self.store.content_policy,region)
                 for s in list(sessions):
                     if region in s.traffic:
-                        await self.db(pools.advance,self.store.db,region,s.traffic.pop(region))
+                        await self.meter(region,s.traffic.pop(region))
                     state=s.regions.get(region,{})
                     if state.get("tier")!=reg["tier"] or state.get("sync_mode")!=mode or state.get("manual")!=manual or not await self.db(self.store.can_access,s.account,region):
                         s.close_soon("membership or policy changed")
@@ -328,8 +351,12 @@ async def handle(ws: WebSocket, hub: Hub):
         s.closed = True
         for region in list(s.regions):
             if region in s.traffic:
-                await hub.db(pools.advance,hub.store.db,region,s.traffic.pop(region))
+                await hub.meter(region,s.traffic.pop(region))
             hub.subs.get(region, set()).discard(s)
+        for region, ms in list(hub.p2p.items()):   # PB-99：掉线即重选
+            if ms.get(s.machine) is s:
+                del ms[s.machine]
+                await p2p_round(hub, region)
         if s.machine:
             hub.by_machine.get(s.machine, set()).discard(s)
             hub.last_seen[s.machine] = time.time()
@@ -371,7 +398,8 @@ async def handshake(s: Session) -> bool:
     ok = (a.get("t") == "auth" and dev is not None and dev["revoked_at"] is None
           and time.time() - t0 <= hub.cfg["nonce_ttl"]
           and O.verify(bytes(dev["pubkey"]), bytes(a.get("sig", b"")),
-                       nonce + m["machine"].encode() + proto.version_str(ver).encode()))
+                       nonce + m["machine"].encode() + proto.version_str(ver).encode()
+                       + (b"|host|" + hub.server_pk if hub.host_mode else b"")))   # 签名带上主持的公钥：主持不能拿组员的签名去冒充它登录服务器
     if not ok:
         s.close_soon("auth")
         return False
@@ -401,8 +429,8 @@ async def serve(s: Session):
             if not await hub.db(hub.store.can_access,s.account,region):
                 s.close_soon("no access")
                 return
-            until=await hub.db(pools.advance,hub.store.db,region,s.traffic.pop(region,0))
-            if until and t=="bundle.put":
+            until=await hub.meter(region,s.traffic.pop(region,0))
+            if until and t in ("bundle.put", "bundle.relay"):   # PBS-41-3：代传也受流量池约束
                 try:
                     seq=cbor.loads(m["b"])["mseq"]
                 except Exception:
@@ -438,6 +466,9 @@ async def h_subscribe(s: Session, m: dict):
     if not isinstance(region, str) or s.scope not in (None,region) or not await hub.db(hub.store.can_access, s.account, region):
         s.send({"t": "res", "id": rid, "ok": False, "error": "no_access"})
         return
+    if (await hub.db(hub.store.self_host, region))["locked"]:   # PB-99-6：组织锁定在仅自主持协作，不和服务器交换数据
+        s.send({"t": "res", "id": rid, "ok": False, "error": "self_host_only"})
+        return
     reg = await hub.db(hub.store.region, region)
     tier = reg["tier"]
     params = hub.tier_params(tier)
@@ -451,11 +482,22 @@ async def h_subscribe(s: Session, m: dict):
                 db.execute("UPDATE policy SET manual=? WHERE org=?",(member.json.dumps(extra),org))
         await hub.db(set_manual)
     mode,manual=await hub.db(hub.store.content_policy,region)
+    if m.get("quiet"):   # PBS-42-3：只为发请求，不收推送也不补发
+        s.regions[region] = {"sync_mode": mode, "manual": manual, "patches": False, "tier": tier, "buffer": None, "quiet": True}
+        mine = [c for c in await hub.db(hub.store.conflicts_list, region, "open") if s.machine in (c["machine_early"], c["assignee"])]
+        s.send({"t": "sub_ok", "id": rid, "region": region, "quiet": True, "sync_mode": mode, "manual": manual, "conflicts": mine})
+        return
     st = {"sync_mode":mode,"manual":manual,"patches": bool(m.get("patches")) and params["patches"], "tier": tier, "buffer": []}
     s.regions[region] = st
     hub.subs.setdefault(region, set()).add(s)
     since = m.get("since") or [0, 0]
     h = m.get("h") or O.ZERO32
+    start_h = None
+    if hub.host_mode and isinstance(m.get("have"), dict):   # PBT-7-4
+        ok = int(since[1]) > 0 and not (await hub.db(hub.store.subscribe_snapshot, region, int(since[0]), int(since[1]), bytes(h), 1))[1]
+        if not ok:
+            n, start_h = await hub.db(hub.store.start_for, region, m["have"])
+            since, h = [(await hub.db(hub.store.head, region))["epoch"], n], start_h
     hd, reset, start, rows = await hub.db(hub.store.subscribe_snapshot, region, int(since[0]), int(since[1]),
                                           bytes(h), hub.cfg["pull_max"])
     now = time.time()
@@ -463,9 +505,13 @@ async def h_subscribe(s: Session, m: dict):
     conflicts = await hub.db(hub.store.conflicts_list, region, "open")
     conflicts = [c for c in conflicts if s.machine in (c["machine_early"], c["assignee"])]
     areas = await hub.db(hub.store.areas_list, region)
-    s.send({"t": "sub_ok", "id": rid, "region": region, "head": [hd["epoch"], hd["seq"]], "h": hd["h"],
+    chains = await hub.db(hub.store.chains, region)   # PBS-42-2
+    s.send({"t": "sub_ok", "chain": chains.get(s.machine, 0), **({"chains": chains} if m.get("chains") else {}), **({"start_h": start_h} if start_h is not None else {}), "id": rid, "region": region, "head": [hd["epoch"], hd["seq"]], "h": hd["h"],
             "content_version":2,"sync_mode":mode,"manual":manual,"reset": reset, "start": start, "slot": slot, "tier": tier, "params": params,
             "leases": leases, "conflicts": conflicts, "areas": areas})
+    mine = next((a for a in areas if a["machine"] == s.machine), {"globs": ["**"], "last_change": 0})
+    hub.broadcast(region, {"t": "area", "region": region, "machine": s.machine, "join": True, "globs": mine["globs"],
+                           "last_change": mine["last_change"]}, skip_machine=s.machine)   # PB-102-4：工作区进了新人
     last = start
     for row in rows:
         if not st["patches"]:
@@ -479,22 +525,24 @@ async def h_subscribe(s: Session, m: dict):
             s.send(msg, droppable=True, region=region, seq=msg["seq"])
 
 
-async def h_put(s: Session, m: dict):
+async def h_put(s: Session, m: dict, who: dict | None = None):
+    """who：主持代传时是被代传设备的身份（PBS-41-3），否则就是本连接。"""
     hub = s.hub
     rid = m.get("id")
     region = m.get("region")
+    who = who or {"machine": s.machine, "pub": s.pub, "account": s.account, "name": s.name}
     if region not in s.regions:
         s.send({"t": "bundle.nack", "id": rid, "region": region, "mseq": 0, "reason": "not_subscribed"})
         return
     try:
         steps = [bytes(x) for x in m.get("steps", [])]
         patch = m.get("patch")
-        cb = O.check_bundle(bytes(m["b"]), bytes(m["sig"]), steps, s.pub,
+        cb = O.check_bundle(bytes(m["b"]), bytes(m["sig"]), steps, who["pub"],
                             patch=bytes(patch) if patch is not None else None)
-        if cb.meta["region"] != region or cb.meta["machine"] != s.machine:
+        if cb.meta["region"] != region or cb.meta["machine"] != who["machine"]:
             raise O.ObjError("region or machine mismatch")
     except (O.ObjError, KeyError, TypeError) as e:
-        await hub.db(hub.store.audit, "bundle.invalid", region, s.machine, str(e)[:200])
+        await hub.db(hub.store.audit, "bundle.invalid", region, who["machine"], str(e)[:200])
         s.send({"t": "bundle.nack", "id": rid, "region": region, "mseq": 0, "reason": "invalid",
                 "detail": str(e)[:200]})
         return
@@ -504,6 +552,18 @@ async def h_put(s: Session, m: dict):
     if not await hub.db(hub.store.can_access,s.account,region):
         s.close_soon("membership changed")
         return
+    if mode == "self_host":   # PB-99-6
+        s.send({"t": "bundle.nack", "id": rid, "region": region, "mseq": cb.meta["mseq"], "reason": "self_host_only"})
+        return
+    if who["machine"] != s.machine:
+        if not await hub.db(hub.store.can_access, who["account"], region):
+            s.send({"t": "bundle.nack", "id": rid, "region": region, "mseq": cb.meta["mseq"], "reason": "relay_no_access"})
+            return
+        sl = await hub.db(hub.store.slot_acquire, region, who["machine"], params["slots"], time.time())   # PB-18：并发仍按被代传设备计
+        if not sl.get("ok"):
+            s.send({"t": "bundle.nack", "id": rid, "region": region, "mseq": cb.meta["mseq"], "reason": "no_slot"})
+            return
+    await hub.db(hub.store.p2p_data, region)   # PB-99-7：有数据进来，撤销「全员关闭」
     if mode!="site" and cb.patch:
         try:
             paths=content.decode(cb.patch)
@@ -513,7 +573,7 @@ async def h_put(s: Session, m: dict):
             cb.patch=None
     if not params["patches"]:
         cb.patch = None
-    bb, yb = hub.bucket(s.machine, region, st["tier"])
+    bb, yb = hub.bucket(who["machine"], region, st["tier"])
     taken = []
     ok, wait = bb.take(1)
     if ok:
@@ -531,8 +591,114 @@ async def h_put(s: Session, m: dict):
         s.send({"t": "bundle.nack", "id": rid, "region": region, "mseq": cb.meta["mseq"], "reason": "rate",
                 "retry_after": round(wait, 3)})
         return
-    await hub.put_q.put({"region": region, "machine": s.machine, "cb": cb, "sess": s, "id": rid,
-                         "taken": taken, "patch": cb.patch})
+    await hub.put_q.put({"region": region, "machine": who["machine"], "cb": cb, "sess": s, "id": rid,
+                         "taken": taken, "patch": cb.patch, "who": who,
+                         "mute": hub.mute_for(region, who["machine"]),
+                         "rebase": bool(m.get("rebase")) or who["machine"] != s.machine or hub.host_mode,
+                         "open_chain": hub.host_mode and who["machine"] != s.machine})
+
+
+async def p2p_round(hub, region: str):
+    """PB-99-3：组员变化（加入、离开、开关变化）就开新一轮选举，告诉每台在线设备成员名单和各自开关。"""
+    ms = hub.p2p.get(region, {})
+    if not ms:
+        hub.p2p.pop(region, None)
+        return
+    term = hub.p2p_term.get(region, 0) + 1
+    hub.p2p_term[region] = term
+    offs = await hub.db(hub.store.p2p_offs, region, list(ms))
+    lock = (await hub.db(hub.store.self_host, region))["locked"]
+    mode, manual = await hub.db(hub.store.content_policy, region)
+    if hub.p2p_term.get(region) != term:   # 等库的时候又开了新一轮
+        return
+    for peer in ms.values():
+        peer.send({"t": "p2p.round", "region": region, "term": term, "members": sorted(ms), "server_off": offs, "locked": lock,
+                   "sync_mode": "site" if lock else mode, "manual": manual,
+                   "host": hub.p2p_host.get(region) if hub.p2p_host.get(region) in ms else None})   # 现任主持还在就不重选
+
+
+async def h_relay(s: Session, m: dict):
+    """PBS-41-3：主持把组员签过名的批原样代传；按组员本人上传处理。"""
+    hub = s.hub
+    src = m.get("from")
+    dev = await hub.db(hub.store.device, src) if isinstance(src, str) else None
+    if dev is None or dev["revoked_at"] is not None or src == s.machine:
+        s.send({"t": "bundle.nack", "id": m.get("id"), "region": m.get("region"), "mseq": 0, "reason": "relay_bad_device"})
+        return
+    await h_put(s, m, {"machine": src, "pub": bytes(dev["pubkey"]), "account": dev["account_id"], "name": dev["name"]})
+
+
+async def _region_access(s: Session, m: dict):
+    region = m.get("region")
+    if isinstance(region, str) and s.scope in (None, region) and await s.hub.db(s.hub.store.can_access, s.account, region):
+        return region
+    s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "no_access"})
+    return None
+
+
+async def h_p2p(s: Session, m: dict):
+    """PB-99、PBS-41：开关状态、网络密钥密文。不要求订阅（仅自主持协作的组织不能订阅）。"""
+    hub, t = s.hub, m.get("t")
+    region = await _region_access(s, m)
+    if region is None:
+        return
+    try:
+        if t == "p2p.state":
+            xp, xs = m.get("xpub"), m.get("xsig")
+            res = await hub.db(hub.store.p2p_state, region, s.machine, bool(m.get("server_off")), None,
+                               bytes(xp) if isinstance(xp, (bytes, bytearray)) else None,
+                               bytes(xs) if isinstance(xs, (bytes, bytearray)) else None)
+            told = set()
+            for peer in list(hub.subs.get(region, ())) + list(hub.p2p.get(region, {}).values()):   # PB-99-4：只告诉同板设备开关状态，不含 IP
+                if peer.machine != s.machine and peer not in told:
+                    told.add(peer)
+                    peer.send({"t": "p2p.peer", "region": region, "machine": s.machine, "name": s.name,
+                               "server_off": bool(m.get("server_off"))})
+            ms = hub.p2p.setdefault(region, {})
+            if m.get("online") is False:
+                ms.pop(s.machine, None)
+            else:
+                ms[s.machine] = s
+            await p2p_round(hub, region)
+        elif t == "p2p.elect":   # PBT-4-3：服务器只转发承诺和揭示，不参与计算
+            ms = hub.p2p.get(region, {})
+            v = m.get("v")
+            if ms.get(s.machine) is not s or m.get("term") != hub.p2p_term.get(region) or not isinstance(v, (bytes, bytearray)) or len(v) != 32:
+                res = {"ok": False, "error": "stale"}
+            else:
+                for peer in ms.values():
+                    peer.send({"t": "p2p.elect", "region": region, "term": m["term"], "phase": m.get("phase"),
+                               "machine": s.machine, "v": bytes(v)})
+                res = {"ok": True}
+        elif t == "p2p.host":   # PBT-7-2：主持公告自己的端口和服务公钥，只转发给本轮成员
+            ms, port, spk = hub.p2p.get(region, {}), m.get("port"), m.get("spk")
+            if (ms.get(s.machine) is not s or m.get("term") != hub.p2p_term.get(region) or not isinstance(port, int)
+                    or not 1 <= port <= 65535 or not isinstance(spk, (bytes, bytearray)) or len(spk) != 32):
+                res = {"ok": False, "error": "stale"}
+            else:
+                hub.p2p_host[region] = s.machine
+                for peer in ms.values():
+                    if peer is not s:
+                        peer.send({"t": "p2p.host", "region": region, "term": m["term"], "machine": s.machine,
+                                   "port": port, "spk": bytes(spk)})
+                res = {"ok": True}
+        elif t == "p2p.reelect":   # PBT-7-3
+            now = time.monotonic()
+            if (hub.p2p.get(region, {}).get(s.machine) is not s or m.get("term") != hub.p2p_term.get(region)
+                    or now - hub.p2p_asked.get(region, -1e9) < 10):
+                res = {"ok": False, "error": "stale"}
+            else:
+                hub.p2p_asked[region] = now
+                hub.p2p_host.pop(region, None)
+                await p2p_round(hub, region)
+                res = {"ok": True}
+        elif t == "p2p.key_put":
+            res = await hub.db(hub.store.p2p_key_put, region, s.machine, m.get("network"), list(m.get("wraps") or []))
+        else:
+            res = await hub.db(hub.store.p2p_key_get, region, s.machine)
+    except StoreError as e:
+        res = {"ok": False, "error": str(e)}
+    s.send({"t": "res", "id": m.get("id"), **res})
 
 
 async def h_pull(s: Session, m: dict):
@@ -705,15 +871,16 @@ async def h_area(s: Session, m: dict):
     except ValueError:
         s.send({"t": "res", "id": rid, "ok": False, "error": "bad_globs"})
         return
-    r = await hub.db(hub.store.area_set, region, s.machine, g, time.time(), hub.cfg["area_cooldown"])
+    online = {k for k, ss in hub.by_machine.items() if any(region in x.regions for x in ss)}
+    r = await hub.db(hub.store.area_set, region, s.machine, g, time.time(), hub.cfg["area_cooldown"], online)
     s.send({"t": "res", "id": rid, **r})
     if r["ok"]:
         hub.broadcast(region, {"t": "area", "region": region, **r["area"]}, skip_machine=s.machine)
 
 
 def notify_pair(hub, region, conflict):
-    for peer in list(hub.subs.get(region, ())):
-        if peer.machine in (conflict["machine_early"], conflict["assignee"]):
+    for k in {conflict["machine_early"], conflict["assignee"]}:
+        for peer in [x for x in hub.by_machine.get(k, ()) if region in x.regions]:
             peer.send({"t":"conflict.event", "region":region, "conflict":conflict})
 
 
@@ -725,9 +892,35 @@ async def h_collab(s, m):
     if res.get("conflict"):
         notify_pair(s.hub,region,res["conflict"])
     if res.get("agent_message"):
-        for peer in list(s.hub.subs.get(region, ())):
-            if peer.machine == s.machine:
+        for peer in list(s.hub.by_machine.get(s.machine, ())):
+            if region in peer.regions:
                 peer.send({"t":"task.notice","region":region,"text":res["agent_message"]})
+
+
+class Feeder:
+    """主持把服务器来的批和本机存的原始批灌进组内日志（PB-99-13）。对 Hub 来说像一条连接。"""
+
+    def __init__(self, hub: Hub):
+        self.hub, self.machine, self.name, self.pub, self.n, self.waiting = hub, "", "", b"", 0, {}
+
+    def send(self, m: dict, **_):
+        fut = self.waiting.pop(m.get("id"), None)
+        if fut is not None and not fut.done():
+            fut.set_result(m)
+
+    async def put(self, region: str, push: dict) -> dict:
+        pk, patch = bytes(push["pk"]), push.get("patch")
+        cb = O.check_bundle(bytes(push["b"]), bytes(push["sig"]), [bytes(x) for x in push["steps"]], pk,
+                            patch=bytes(patch) if patch is not None else None)
+        if cb.meta["region"] != region or cb.meta["machine"] != O.machine_id_from_pub(pk):
+            raise O.ObjError("region or machine mismatch")
+        mid = await self.hub.db(self.hub.store.host_author, region, pk, push.get("name", ""), time.time())
+        self.n += 1
+        fut = self.waiting[self.n] = asyncio.get_running_loop().create_future()
+        await self.hub.put_q.put({"region": region, "machine": mid, "cb": cb, "sess": self, "id": self.n, "taken": [],
+                                  "patch": cb.patch, "who": {"machine": mid, "name": push.get("name", ""), "pub": pk},
+                                  "rebase": True, "open_chain": True, "mute": self.hub.mute_for(region, mid)})
+        return await fut
 
 
 HANDLERS = {
@@ -735,6 +928,7 @@ HANDLERS = {
     "ping": h_ping, "subscribe": h_subscribe, "bundle.put": h_put, "pull": h_pull,
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
+    "bundle.relay": h_relay, "p2p.state": h_p2p, "p2p.key_put": h_p2p, "p2p.key_get": h_p2p, "p2p.elect": h_p2p, "p2p.host": h_p2p, "p2p.reelect": h_p2p,
     "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "team.link_pub": h_link_pub,
 }
 
@@ -793,6 +987,10 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         yield
         await hub.shutdown()
 
+    if hub.host_mode:   # 组员经隧道进来也显示为本机地址，只靠来源判断的大屏接口不能开
+        app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint)], lifespan=lifespan)
+        app.state.hub = hub
+        return app
     app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc)], lifespan=lifespan)
     app.state.hub = hub
     return app

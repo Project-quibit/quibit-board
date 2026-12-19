@@ -23,11 +23,16 @@ from .chainlock import ChainLock
 from .gitlayer import Git
 from .localstore import RecordFile, load_config, load_or_create_key, read_json, write_json
 from .netclient import Conn
+from .syncer import MODES, SOURCE, Syncer
 
 log = logging.getLogger("pb.daemon")
 
 BUNDLE_BUDGET = O.BUNDLE_META_MAX - 1024  # 给批元数据本身留出余量
 MAX_INFLIGHT = 64
+
+
+SCOPE_KEYS = ("epoch", "applied_seq", "applied_h", "server_pk", "last_checkpoint")   # 每个协调者各有一份日志进度（PBT-7-4）
+HOST_RETRY = 30.0   # 连不上主持这么久就请求重选（PBT-5-1）
 
 
 class Daemon:
@@ -54,6 +59,8 @@ class Daemon:
         self.state.setdefault("applied_h", O.ZERO32.hex())
         self.state.setdefault("epoch", 0)
         self.state.setdefault("peers", {})
+        self.state.setdefault("src", "server")
+        self.state.setdefault("scopes", {})
         self.state.setdefault("pending_links", [])
         self.seed_paths = set()
         self.state.setdefault("last_link_mseq", 0)
@@ -93,16 +100,30 @@ class Daemon:
 
         self.rlog_file = RecordFile(os.path.join(self.pb_dir, "regionlog.cborl"))
         self.rlog = self.rlog_file.read_all()
+        for i, x in enumerate(self.rlog):
+            x.setdefault("n", i + 1)
+        self.have: dict = {}                      # 设备 -> 已收到它的第几批
+        self.bids = {bytes(x["bid"]) for x in self.rlog if x.get("bid")}
+        for x in self.rlog:
+            if isinstance(x.get("mseq"), int):
+                self.have[x["machine"]] = max(self.have.get(x["machine"], 0), x["mseq"])
+        self.holes: set = set()
 
         self.outbox: list = self.chain.outbox()
         self.acked_mseq = self.outbox[0].mseq - 1 if self.outbox else self.chain.mseq
+        self.max_acked = self.acked_mseq          # 任何协调者确认过的最大一批
         self.sent: dict = {}  # mseq -> bid（已发出、未确认）
         self.acked_set: set = set()
         self.ack_write = None
         self.need_token: set = {e.mseq for e in self.outbox}
         self.hold_until = 0.0
 
-        self.conn: Conn | None = None
+        self.conn: Conn | None = None             # 数据连接：协调服务或协作主持
+        self.sig: Conn | None = None              # 信令连接：开着点对点协作时才有（PBT-7-1）
+        self.sig_task = None
+        self.board_ok = False                     # 信令连接可以发任务、冒烟等请求
+        self.route_ev = asyncio.Event()
+        self.subbed, self.early = False, []
         self.conn_state = "offline"
         self.offline_since = time.time()
         self.welcome = None
@@ -122,6 +143,8 @@ class Daemon:
         self.remote_leases: dict = {}  # lease id -> view
         self.conflicts: dict = {}
         self.notices: list = []
+        self.p2p_locked = False   # PB-99-6：组织锁定在仅自主持协作
+        self.node = None          # PBT：互联节点（选举、密钥、EasyTier 进程）
         self.inbox: dict = {}  # lane -> [消息]
         self.lane_seq: dict = {}
         self.lane_cursor: dict = {}
@@ -136,8 +159,15 @@ class Daemon:
         self.work_lock = asyncio.Lock()
         self.idle_after = time.monotonic()+2
         self.auto_changes=[]
+        self.syncer = Syncer(self)                # PB-102
+        self._paths: dict = {}                    # 批 -> 它改的文件
         self.flushing = False
         self.stop_event = None
+        self.hello = None
+        self.restart = False                      # PB-104：换上新版后重新拉起自己
+        self.last_call = time.monotonic()
+        self._upd_t = 0.0
+        self._upd = None
         self.token = secrets.token_hex(16)
         self.ipc_server = None
         self.backoff = self.cfg["backoff_min"]
@@ -158,6 +188,9 @@ class Daemon:
 
     def take_inbox(self, lane: str) -> list:
         self.inbox.setdefault(lane, [])
+        if self.hello:                            # 刚更新或第一次启动时的说明，交给第一个来的 agent
+            self.inbox[lane].append({"t": round(time.time(), 3), "kind": "update", "text": self.hello})
+            self.hello = None
         msgs, self.inbox[lane] = self.inbox[lane], []
         return msgs
 
@@ -193,11 +226,21 @@ class Daemon:
                    {"port": port, "token": self.token, "pid": os.getpid(), "machine": self.machine})
         tasks = [asyncio.create_task(x) for x in (self.net_loop(), self.flush_loop(), self.renew_loop(),
                                                   self.ping_loop())]
+        text = update.welcome(self.state.setdefault("seen", {}))
+        if text:
+            self.hello = text
         await self.stop_event.wait()
         for t in tasks:
             t.cancel()
-        if self.conn:
-            await self.conn.close()
+        if self.sig_task:
+            self.sig_task.cancel()
+        if self.node is not None:
+            if self.node.task:
+                self.node.task.cancel()
+            await self.node.leave()
+        for c in (self.conn, self.sig):
+            if c:
+                await c.close()
         self.ipc_server.close()
         self.save_state()
         try:
@@ -212,46 +255,185 @@ class Daemon:
 
     # ------------------------------------------------------------ 网络（PBD-7）
 
-    async def net_loop(self):
+    def scope(self, src: str) -> dict:
+        return self.state if src == self.state["src"] else self.state["scopes"].setdefault(src, {})
+
+    def server_key_ok(self, spk: bytes) -> bool:
+        """PBD-9-4：协调服务的公钥第一次见到就记住，变了就不连。"""
+        sc = self.scope("server")
+        if sc.get("server_pk") and sc["server_pk"] != spk.hex():
+            return False
+        sc["server_pk"] = spk.hex()
+        return True
+
+    def switch_src(self, src: str, spk: bytes):
+        """换协调者（PBT-7-4）：日志进度各存各的，租约和工作区在新的一边重新报。"""
+        st = self.state
+        if src != st["src"]:
+            st["scopes"][st["src"]] = {k: st[k] for k in SCOPE_KEYS if k in st}
+            for k in SCOPE_KEYS:
+                st.pop(k, None)
+            st.update(st["scopes"].pop(src, {}))
+            st["src"] = src
+            st["sealed"] = self.chain.mseq        # 这些批可能已被别的协调者收下，不能再改写
+            st["area"]["synced"] = False
+            if self.frozen != "revoked":
+                self.frozen = None
+            self.reorder.clear()
+            self.server_leases.clear()
+            self.to_release.clear()
+            self.remote_leases.clear()
+            self.areas.clear()
+            self.conflicts = {k: c for k, c in self.conflicts.items() if c.get("src") == "server"}
+        if st.get("server_pk") != spk.hex():
+            st["server_pk"] = spk.hex()
+            if src != "server":                   # 主持的服务重建过：从头对
+                st.update(epoch=0, applied_seq=0, applied_h=O.ZERO32.hex())
+        st.setdefault("epoch", 0)
+        st.setdefault("applied_seq", 0)
+        st.setdefault("applied_h", O.ZERO32.hex())
+        self.head_seq = st["applied_seq"]
+        self.save_state()
+
+    @property
+    def star(self) -> bool:
+        return self.state["src"] != "server"
+
+    def pick_route(self) -> dict | None:
+        """数据连接该连哪里。None：关了与服务器数据交换（或组织锁定）而主持还没接通，步只记在本机。"""
+        direct = {"src": "server", "url": self.cfg["server"], "spk": None}
+        if not self.p2p_on():
+            return direct
+        if self.node is not None and self.node.route:
+            return self.node.route
+        return None if self.p2p_locked or self.p2p_server_off() else direct
+
+    async def wait_route(self, t: float, conn=None):
+        waits = [asyncio.create_task(self.route_ev.wait())] + ([asyncio.create_task(conn.closed.wait())] if conn else [])
+        try:
+            await asyncio.wait(waits, timeout=t, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for w in waits:
+                w.cancel()
+        self.route_ev.clear()
+
+    async def keep_sig(self):
+        on = self.p2p_on() and self.feat.on("sync")
+        if on and (self.sig_task is None or self.sig_task.done()):
+            self.sig_task = asyncio.create_task(self.sig_loop())
+        elif not on and self.sig_task is not None:
+            self.sig_task.cancel()
+            await asyncio.gather(self.sig_task, return_exceptions=True)
+            self.sig_task, self.p2p_locked = None, False
+            if self.node is not None:
+                if self.node.task:
+                    self.node.task.cancel()
+                await self.node.leave()
+
+    async def sig_loop(self):
+        """PBT-7-1：信令连接。断了只影响换主持和任务板，不影响已经接通的组内同步。"""
+        delay = self.cfg["backoff_min"]
         while True:
+            conn = Conn(self.cfg["server"], self.priv, self.on_sig)
+            try:
+                w = await conn.connect(timeout=5)
+                if not self.server_key_ok(bytes(w["server_pk"])):
+                    self.notice("server_key", "服务器公钥变了，拒绝连接（PBD-9-4）")
+                    raise ConnectionError("server key mismatch")
+                self.sig = conn
+                await self.p2p_report()
+                delay = self.cfg["backoff_min"]
+                await conn.closed.wait()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.info("signal: %s", e)
+            finally:
+                self.sig, self.board_ok = None, False
+                await conn.close()
+            await asyncio.sleep(delay * random.uniform(0.8, 1.2))
+            delay = min(delay * 2, self.cfg["backoff_max"])
+
+    def on_sig(self, m: dict):
+        t = m.get("t")
+        if m.get("region") not in (None, self.region):
+            return
+        if t == "p2p.peer":
+            if m.get("machine") != self.machine:
+                self.on_peer_p2p(m)
+        elif t in ("p2p.round", "p2p.elect", "p2p.host"):
+            if self.node is not None:
+                self.node.on_message(m)
+        elif t == "conflict.event" and self.star:   # 对方直连服务器时，冲突单在服务器那边
+            self.add_conflict(m["conflict"], "server")
+        elif t == "task.notice" and self.star:
+            self.notice("task", m["text"])
+        elif t == "bye" and m.get("reason") == "revoked":
+            self.frozen = "revoked"
+
+    async def net_loop(self):
+        bad_since = None
+        while True:
+            await self.keep_sig()
             if not self.feat.on("sync"):   # PB-91：步同步没开就不连协调服务，步只记在本机
                 self.conn_state = "sync_off"
                 await asyncio.sleep(1)
                 continue
+            route = self.pick_route()
+            if route is None:   # PB-99-2、PB-99-6
+                self.conn_state = "self_host" if self.p2p_locked else "server_off"
+                await self.wait_route(1.0)
+                continue
+            star, moved = route["src"] != "server", False
             self.conn_state = "connecting"
-            conn = Conn(self.cfg["server"], self.priv, self.on_message)
+            conn = Conn(route["url"], self.priv, self.on_message, host_pk=route["spk"])
+            self.subbed, self.early = False, []
             try:
                 w = await conn.connect(timeout=3)
-                spk = bytes(w["server_pk"]).hex()
-                if self.state.get("server_pk") and self.state["server_pk"] != spk:
+                spk = bytes(w["server_pk"])
+                if not star and not self.server_key_ok(spk):
                     self.notice("server_key", "服务器公钥变了，拒绝连接（PBD-9-4）")
-                    await conn.close()
                     raise ConnectionError("server key mismatch")
-                self.state["server_pk"] = spk
+                self.switch_src(route["src"], spk)
                 self.welcome = w
                 self.lease_ttl = w.get("lease_ttl", 90)
                 self.lease_renew = w.get("lease_renew", 30)
                 skew = float(w.get("time", time.time())) - time.time()
                 if abs(skew) > 300:
-                    self.notice("clock", f"本机时间与服务器相差 {int(skew)} 秒，请校时（不影响功能）")
+                    self.notice("clock", f"本机时间与{'协作主持' if star else '服务器'}相差 {int(skew)} 秒，请校时（不影响功能）")
                 self.conn = conn
                 await self.subscribe()
                 self.conn_state = "online"
                 self.backoff = self.cfg["backoff_min"]
+                bad_since = None
                 await self.after_connect()
-                await conn.closed.wait()
+                while not conn.closed.is_set():
+                    await self.wait_route(1.0, conn)
+                    await self.keep_sig()
+                    if self.pick_route() != route:   # 换主持、关开关、主持退出
+                        moved = True
+                        break
             except asyncio.CancelledError:
                 await conn.close()
                 raise
             except Exception as e:
                 log.info("connect failed: %s", e)
+            await conn.close()
             self.conn = None
             if self.conn_state == "online":
                 self.offline_since = time.time()
             self.conn_state = "offline"
             self.sent.clear()
             self.need_token |= {e.mseq for e in self.outbox}
-            if not self.feat.on("sync"):
+            if moved or not self.feat.on("sync") or self.pick_route() != route:
+                continue
+            if star:   # PBT-5-1：连不上主持太久就重选，期间退回直连
+                bad_since = bad_since or time.monotonic()
+                if time.monotonic() - bad_since > HOST_RETRY:
+                    bad_since = None
+                    await self.node.reelect()
+                else:
+                    await self.wait_route(1.0)
                 continue
             delay = self.backoff * random.uniform(0.8, 1.2)
             self.backoff = min(self.backoff * 2, self.cfg["backoff_max"])
@@ -267,9 +449,16 @@ class Daemon:
         r = await self.conn.request({"t": "subscribe","manual":extra,"content_version":2, "region": self.region,
                                      "since": [st["epoch"], st["applied_seq"]],
                                      "h": bytes.fromhex(st["applied_h"]),
+                                     **({"have": self.have} if self.star else {}),
                                      "patches": True}, timeout=5)
         if r.get("t") != "sub_ok":
+            if r.get("error") == "self_host_only" and not self.p2p_locked:   # PB-99-6
+                self.p2p_locked = True
+                self.notice("self_host", "你的组织启用了自主持协作策略：不和服务器交换数据，同步只在协作者之间进行")
             raise ConnectionError(r.get("error", "subscribe failed"))
+        if not self.star:
+            self.p2p_locked = False
+        self.pulling = False
         self.sync_mode, self.manual = r.get("sync_mode","site"), r.get("manual",[])
         self.tier = r["tier"]
         self.params = r["params"]
@@ -280,7 +469,10 @@ class Daemon:
         if not self.slot.get("ok"):
             self.notice("slot", "区域空位已满，暂时只能只读同步", holders=self.slot.get("holders", []))
         self.head_seq = r["head"][1]
-        if r["reset"]:
+        if r.get("start_h") is not None:           # PBT-7-4：主持从本机缺的第一批开始补
+            st["applied_seq"], st["applied_h"] = r["start"], bytes(r["start_h"]).hex()
+            self.reorder.clear()
+        elif r["reset"]:
             self.notice("reset", "服务器日志与本地记录不一致（纪元变化或日志被改），从头重新接收")
             st["applied_seq"], st["applied_h"] = 0, O.ZERO32.hex()
             self.reorder.clear()
@@ -288,7 +480,7 @@ class Daemon:
         now = time.time()
         self.remote_leases = {lv["id"]: dict(lv, seen=now) for lv in r.get("leases", [])
                               if lv["holder"] != self.machine}
-        self.conflicts.clear()
+        self.conflicts = {k: c for k, c in self.conflicts.items() if c.get("src", "server") != st["src"]}
         for c in r.get("conflicts", []):
             self.add_conflict(c)
         for a in r.get("areas", []):
@@ -298,6 +490,17 @@ class Daemon:
                     self.state["area"].update(globs=a["globs"], last_change=a["last_change"], synced=True)
             else:
                 self.areas[a["machine"]] = a
+        self.subbed, early = True, self.early
+        self.early = []
+        for m in early:
+            self.accept_push(m)
+        c = r.get("chain")
+        if isinstance(c, int) and c < self.acked_mseq:   # PB-99-13：这位协调者缺本机已被别人确认过的批，补给它
+            older = await self.in_git(self.chain.entries_from, c + 1)
+            known = {e.mseq for e in self.outbox}
+            self.outbox = sorted([e for e in older if e.mseq not in known] + self.outbox, key=lambda e: e.mseq)
+            self.acked_mseq = c
+            self.need_token |= {e.mseq for e in older}
 
     async def after_connect(self):
         # 离线期间只在本机生效的租约补申请；离线时释放的补发
@@ -315,24 +518,55 @@ class Daemon:
         if not self.state["area"].get("synced"):
             asyncio.create_task(self.push_area())
         asyncio.create_task(self.send_history())   # PBD-30
+        await self.send_links()
+        self.save_state()
+        self.syncer.all_due()
+        self.pump()
+        self.maybe_pull()
+
+    async def send_links(self):
         links, self.state["pending_links"] = self.state["pending_links"], []
         for ln in links:
-            await self.send({"t": "git.link", "region": self.region, **ln})
-        self.save_state()
-        self.pump()
+            if not await self.send_board({"t": "git.link", "region": self.region, **ln}):
+                self.state["pending_links"].append(ln)
+
+    def board(self):
+        """任务、冒烟、探测、提交挂接发给谁：能和服务器交换数据就直接发服务器，大屏照常；否则发主持（PB-99-13）。"""
+        if self.star and self.sig is not None and self.board_ok:
+            return self.sig
+        return self.conn if self.online else None
+
+    async def send_board(self, msg: dict) -> bool:
+        c = self.board()
+        if c is None:
+            return False
+        try:
+            await c.send(msg)
+            return True
+        except Exception:
+            return False
 
     def on_message(self, m: dict):
         t = m.get("t")
         if t == "push":
-            self.accept_push(m)
+            if self.subbed:
+                self.accept_push(m)
+            else:
+                self.early.append(m)              # 还没处理订阅回复：先放着，免得按旧进度算
         elif t == "bundle.ack":
             self.on_ack(m)
         elif t == "conflict.event" and m["region"] == self.region:
             self.add_conflict(m["conflict"])
         elif t == "task.notice" and m["region"] == self.region:
             self.notice("task",m["text"])
-        elif t == "area":
+        elif t == "p2p.peer" and m.get("region") == self.region and m.get("machine") != self.machine:   # PB-99-4
+            self.on_peer_p2p(m)
+        elif t == "area" and m.get("machine") != self.machine:
+            old = self.areas.get(m.get("machine"), {}).get("globs")
             self.areas[m.get("machine")] = {k: m.get(k) for k in ("machine", "globs", "last_change")}
+            g = m.get("globs") or ["**"]
+            if (m.get("join") or old != m.get("globs")) and any(globs.overlap(x, y) for x in g for y in self.active_area()):
+                self.full_sync()                  # PB-102-4：工作区进了新人
         elif t == "bundle.nack":
             asyncio.get_running_loop().create_task(self.on_nack(m))
         elif t == "batch":
@@ -382,6 +616,8 @@ class Daemon:
         for e in self.outbox:
             if e.mseq in self.sent:
                 continue
+            if self.syncer.mode == "manual" and e.mseq > self.state.get("release", 0):   # PB-102-1：等操作员要求
+                break
             if len(self.sent) >= MAX_INFLIGHT:
                 break
             if e.mseq in self.need_token:
@@ -394,6 +630,8 @@ class Daemon:
             # 负数 id：不会与 Conn.request 的正数请求号相撞
             msg = {"t": "bundle.put", "id": -e.mseq, "region": self.region, "b": e.meta_b, "sig": e.sig,
                    "steps": e.steps}
+            if e.mseq <= self.state.get("sealed", 0):   # 批里的 base_seq 是另一份日志的序号
+                msg["rebase"] = True
             if e.patch is not None and self.params.get("patches"):
                 from pbcore import content
                 if self.sync_mode=="site" or all(content.allowed(p,self.sync_mode,self.manual) for p in content.decode(e.patch)):
@@ -424,7 +662,9 @@ class Daemon:
             e = self.outbox.pop(0)
             self.acked_set.discard(e.mseq)
             self.acked_mseq = e.mseq
-            done.append(e)
+            if e.mseq > self.max_acked:
+                self.max_acked = e.mseq
+                done.append(e)
         if done:
             # ----2026-12-18 23:40 等待回执引用落盘 BH-76s
             self.ack_write=asyncio.get_running_loop().run_in_executor(self.gx, self.chain.mark_acked, done[-1].commit)
@@ -447,6 +687,12 @@ class Daemon:
             wait = float(m.get("retry_after", 1.0))
             self.hold_until = time.monotonic() + wait
             self.bucket.tokens = 0
+            if self.p2p_on() or mseq <= max(self.state.get("sealed", 0), self.max_acked):
+                # 别的协调者可能已经收下这一批：内容不能再改，只能晚点原样重发
+                for k in [k for k in self.sent if k >= mseq]:
+                    self.sent.pop(k, None)
+                self.pump()
+                return
             for k in [k for k in self.sent if k >= mseq]:
                 self.sent.pop(k, None)
             self.need_token = {k for k in self.need_token if k < mseq}
@@ -490,10 +736,10 @@ class Daemon:
             except cbor.CBORError:
                 objs.append({})
         files = []
-        for o in objs:
+        for i, o in enumerate(objs):
             for f in o.get("files", []) or []:
                 if isinstance(f, dict):
-                    files.append({k: f.get(k) for k in ("path", "op", "add", "del", "mod") if k in f}
+                    files.append({"s": i} | {k: f.get(k) for k in ("path", "op", "add", "del", "mod") if k in f}
                                  | {k: bytes(f[k]).hex() for k in ("before","after") if f.get(k)})
         return {"seq": seq, "h": h, "machine": machine, "name": name, "own": own, "mseq": meta.get("mseq"),
                 "base_seq": meta.get("base_seq", 0), "intents": [o.get("intent", "") for o in objs],
@@ -524,6 +770,10 @@ class Daemon:
         rec = self.make_record(seq, bytes(m["h"]), machine, m.get("name", ""), cb.meta, cb.steps,
                                m.get("notes", {}), m.get("t_server", 0), own=own)
         rec["patch"] = patch is not None
+        if not own and cb.bid not in self.bids and self.p2p_on() and not (self.node is not None and self.node.hub is not None):
+            from .hub import raw_file              # PBT-7-5：留着原始批，本机当主持时补给别人
+            raw_file(self.pb_dir).append({"b": cb.meta_bytes, "sig": cb.sig, "steps": cb.steps, "pk": pk, "machine": machine,
+                                          "name": m.get("name", ""), **({"patch": bytes(patch)} if patch is not None else {})})
         if patch and not own:
             rec["payload"] = patch
         self.head_seq = max(self.head_seq, seq)
@@ -543,9 +793,13 @@ class Daemon:
             if expect != bytes(r["h"]):
                 self.notice("log_hash", f"seq {r['seq']} 的日志哈希与本地重算不一致（PBG-27-3）", seq=r["seq"])
                 r.pop("payload",None)
-            self.idle_after=time.monotonic()+2
-            self.rlog.append(r)
-            self.rlog_file.append(r)
+            self.idle_after=time.monotonic()+0.1
+            if b not in self.bids:                 # 同一批可能先后从服务器和主持各来一次
+                self.bids.add(b)
+                self.note_have(r)
+                r["n"], r["src"] = self.rlog[-1]["n"] + 1 if self.rlog else 1, self.state["src"]
+                self.rlog.append(r)
+                self.rlog_file.append(r)
             self.state["applied_seq"] = r["seq"]
             self.state["applied_h"] = bytes(r["h"]).hex()
             advanced = True
@@ -553,6 +807,36 @@ class Daemon:
             self.save_state()
         if self.reorder:
             self.maybe_pull()
+
+    def note_have(self, r: dict):
+        m, k = r["machine"], r.get("mseq")
+        if not isinstance(k, int):
+            return
+        have = self.have.get(m, 0)
+        if self.star and have and k > have + 1 and m not in self.holes:
+            self.holes.add(m)
+            self.notice("missing", f"没收到 {r.get('name') or m} 的第 {have + 1} 到 {k - 1} 批，组里也没有：请用 git 拉取对齐")
+        self.have[m] = max(have, k)
+
+    def full_sync(self):
+        """PB-102-4：立刻完整同步一次：本机改动马上上传，攒着的远端改动全部到期。"""
+        self.syncer.all_due()
+        if self.syncer.mode != "manual":
+            self.last_scan = self.last_flush = float("-inf")
+
+    def outbox_paths(self) -> set:
+        out = set()
+        for e in list(self.outbox):
+            if e.bid not in self._paths:
+                ps = set()
+                for sb in e.steps:
+                    try:
+                        ps |= {f.get("path") for f in cbor.loads(bytes(sb)).get("files") or [] if isinstance(f, dict)}
+                    except cbor.CBORError:
+                        pass
+                self._paths[e.bid] = ps
+            out |= self._paths[e.bid]
+        return out
 
     def maybe_pull(self, force=False):
         if not self.online or (self.pulling and not force):
@@ -592,7 +876,7 @@ class Daemon:
         self.state["last_checkpoint"] = {"seq": m["seq"], "epoch": m["epoch"], "h": bytes(m["h"]).hex(),
                                          "sig": bytes(m["sig"]).hex()}
 
-    def add_conflict(self, c: dict):
+    def add_conflict(self, c: dict, src: str | None = None):
         cid = bytes(c["id"]).hex() if isinstance(c.get("id"), (bytes, bytearray)) else str(c.get("id"))
         current = self.conflicts.get(cid,{})
         if c.get("state") == "closed":
@@ -602,7 +886,7 @@ class Daemon:
         if not current or current.get("discussion") != c.get("discussion"):
             self.notice("conflict","先做 Git 三方合并预检；有冲突时与对方协商，让出重叠更新后再确认。",cid=cid,
                         discussion=c.get("discussion",{}))
-        self.conflicts[cid] = {**current, **{k: (v.hex() if isinstance(v, (bytes, bytearray)) else v) for k, v in c.items()}}
+        self.conflicts[cid] = {**current, "src": src or self.state["src"], **{k: (v.hex() if isinstance(v, (bytes, bytearray)) else v) for k, v in c.items()}}
 
     # ------------------------------------------------------------ 统合窗口（PBD-5）
 
@@ -626,15 +910,13 @@ class Daemon:
         scan_due = now - self.last_scan >= float(self.cfg["scan_interval"])
         if self.work_lock.locked():
             return
-        if (self.online and not self.pending and not self.local_leases and not self.flushing and now>=self.idle_after
-                and self.state["applied_seq"]>self.state.get("written_seq",0)):
+        if not self.flushing and now >= self.idle_after and self.syncer.work():
             async with self.work_lock:
-                from .apply import drain
-                self.auto_changes=(self.auto_changes+await self.in_git(drain,self))[-300:]
-                await self.report_conflicts()
-                self.save_state()
+                await self.run_sync()
         if (self.pending or scan_due) and not self.flushing:
-            if self.uploading:
+            if self.uploading and self.syncer.mode == "manual":
+                ready = False                      # 步攒在窗口里，pb sync now 时一起发
+            elif self.uploading:
                 ready = (now - self.last_flush >= self.window() and not self.unsent()
                          and now >= self.hold_until)
             else:
@@ -659,6 +941,67 @@ class Daemon:
             self.last_head_poll = now
             await self.link_head()
 
+    async def run_sync(self):
+        self.auto_changes = (self.auto_changes + await self.in_git(self.syncer.run))[-300:]
+        await self.report_conflicts()
+        self.save_state()
+        text = self.syncer.hint()
+        if text:
+            self.notice("review", text)
+
+    async def op_sync(self, lane: str = "cli", action: str = "status", mode: str = "", ids=None, note: str = "",
+                      confirmed: bool = False, **_):
+        """PB-102：同步方式。"""
+        sy = self.syncer
+        if action == "status":
+            return {"ok": True, **sy.count()}
+        if action == "mode":
+            if mode not in MODES:
+                return {"ok": False, "error": "bad_mode", "modes": MODES}
+            if mode == "force" and sy.mode != "force" and not confirmed:   # PB-101
+                return {"ok": False, "error": "need_confirm", "change": "改成无条件强同步：协作者的改动不经审查直接写进本机，"
+                        "包括脚本、构建配置和给 agent 的说明；改到同一行时覆盖本机内容（覆盖前留备份）"}
+            async with self.work_lock:
+                was, sy.mode = sy.mode, mode
+                sy.save()
+                self.state["release"] = self.chain.mseq if mode == "manual" else 0   # 换之前已经成批的照发
+                self.save_state()
+                if was == "manual" and mode != "manual":
+                    self.full_sync()
+            self.pump()
+            return {"ok": True, **sy.count()}
+        if action not in ("list", "apply", "reject", "now"):
+            return {"ok": False, "error": "bad_action"}
+        async with self.work_lock:
+            if action == "list":
+                items = await self.in_git(sy.view)
+                sy.save()
+                return {"ok": True, "source": SOURCE, "items": items, **sy.count()}
+            if action in ("apply", "reject"):
+                r = await self.in_git(sy.approve, ids) if action == "apply" else await self.in_git(sy.reject, ids, note)
+                if r["ok"] and action == "apply":
+                    r["changes"] = await self.in_git(sy.run)
+            else:
+                while self.flushing:
+                    await asyncio.sleep(0.02)
+                await self.flush(True, False)
+                while self.pending:
+                    await self.flush(False, False)
+                self.state["release"] = self.chain.mseq
+                sy.all_due()
+                self.pump()
+                if sy.mode == "manual":            # 手动同步的「要求」就是放行；先等本机的批收到回执，免得自己挡自己
+                    end = time.monotonic() + 5
+                    while self.online and self.outbox and time.monotonic() < end:
+                        await asyncio.sleep(0.02)
+                    await self.in_git(sy.ingest)
+                    for it in sy.items:
+                        it["state"] = "ready"
+                r = {"ok": True, "state": self.conn_state, "changes": await self.in_git(sy.run)}
+            await self.report_conflicts()
+            self.save_state()
+            return {**r, **sy.count()}
+
     async def check_features(self):
         """PB-91：开关变了就提醒；步同步关掉时断开连接。PB-92：每天最多查一次更新。"""
         on = tuple(features.summary(self.feat.get())["on"])
@@ -673,8 +1016,41 @@ class Daemon:
             await self.conn.close()
         if update.due():
             loop = asyncio.get_running_loop()
-            fut = loop.run_in_executor(None, update.check)
+            fut = loop.run_in_executor(None, self._check_update)
             fut.add_done_callback(lambda f: self._update_notice(f))
+        now = time.monotonic()
+        if now - self._upd_t >= float(self.cfg.get("update_tick") or 60) and (self._upd is None or self._upd.done()):
+            self._upd_t = now
+            if self.quiet():
+                self._upd = asyncio.ensure_future(self.auto_update())
+
+    @staticmethod
+    def _check_update():
+        res = update.check()
+        st = update.stage()
+        return {**res, "stage": st}
+
+    def quiet(self) -> bool:
+        """PBD-35-3：没有声明中的文件、没有排队的改动，最近 60 秒没有 agent 调用。声明了一直不上报的，2 小时后不再等。"""
+        idle = time.monotonic() - self.last_call
+        if self.pending or self.flushing or self.work_lock.locked():
+            return False
+        return idle >= (7200 if self.local_leases else float(self.cfg.get("update_quiet") or update.QUIET))
+
+    async def auto_update(self):
+        loop = asyncio.get_running_loop()
+        run, disk = update.vtuple(update.__version__), await loop.run_in_executor(None, update.disk_version)
+        if not update.auto_on():
+            return
+        if update.vtuple(disk) == run:
+            async with self.work_lock:
+                r = await loop.run_in_executor(None, update.swap)
+            if not r["ok"]:
+                if r["error"] not in ("nothing", "busy"):
+                    self.notice("update", f"自动更新没装上：{r.get('message') or r['error']}。当前版本照常使用")
+                return
+        self.restart = True                       # 换上了，或同机别的守护进程已经换过
+        self.stop_event.set()
 
     def _update_notice(self, f):
         try:
@@ -682,6 +1058,9 @@ class Daemon:
         except Exception:
             return
         text = update.reminder_once(res)
+        st = res.get("stage") or {}
+        if not st.get("ok", True) and st.get("new"):
+            text = f"有新版本 {res.get('latest')}，自动更新没装上：{st['message']}。请转告操作员；当前版本照常使用"
         if text:
             self.notice("update", text)
 
@@ -780,7 +1159,7 @@ class Daemon:
             for i in range(0, len(hist), 100):
                 part = [dict(c, author=privacy.scrub_text(c["author"], 100), subject=privacy.scrub_text(c["subject"], 120))
                         for c in hist[i:i + 100]]
-                if not await self.send({"t": "git.history", "region": self.region, "repo": name, "commits": part}):
+                if not await self.send_board({"t": "git.history", "region": self.region, "repo": name, "commits": part}):
                     ok = False
                     break
             if ok:
@@ -797,7 +1176,7 @@ class Daemon:
                         info=await self.in_git(child.commit_info,cid)
                         info.update(author=privacy.scrub_text(info["author"],100),mseq_from=0,mseq_to=0,repo=name,
                                     subject=privacy.scrub_text(info.get("subject",""),120))
-                        if not await self.send({"t":"git.link","region":self.region,**info}):
+                        if not await self.send_board({"t":"git.link","region":self.region,**info}):
                             self.state["pending_links"].append(info)
                     heads[name]=current
                     self.save_state()
@@ -827,7 +1206,7 @@ class Daemon:
         self.state["last_head"] = head
         self.state["last_link_mseq"] = last
         for ln in links:
-            if not await self.send({"t": "git.link", "region": self.region, **ln}):
+            if not await self.send_board({"t": "git.link", "region": self.region, **ln}):
                 self.state["pending_links"].append(ln)
         self.save_state()
 
@@ -868,6 +1247,11 @@ class Daemon:
         while True:
             await asyncio.sleep(float(self.cfg["ping_interval"]))
             await self.send({"t": "ping"})
+            if self.sig is not None:
+                try:
+                    await self.sig.send({"t": "ping"})
+                except Exception:
+                    pass
 
     def remote_hits(self, path: str) -> list:
         cell = O.file_cell(path)
@@ -941,6 +1325,9 @@ class Daemon:
             else:
                 res["mode"] = "server"
         res["remote_conflicts"] = remote
+        wait = sorted({it["path"] for it in self.syncer.pending() if it["path"] in granted}) if self.syncer.mode == "review" else []
+        if wait:
+            res["review_first"] = {"files": wait, "suggest": "这些文件有协作者的改动等你审，先 sync_manage action=list 处理，再动手改"}
         res["inbox"] = self.take_inbox(lane)
         res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         return res
@@ -973,6 +1360,7 @@ class Daemon:
         outside = [p for p in paths if not self.in_area(p)]
         self.pending.append(rec)
         self.pending_file.append(rec)
+        self.last_flush = float("-inf")            # PB-102-4：改后立刻带文件上传，不等统合窗口
         if done:
             self.release_lane(lane, paths or None)
         hint = await self.push_hint() if done else None
@@ -996,13 +1384,14 @@ class Daemon:
         self.seed_paths.update(paths)
         return await self.op_commit(lane, intent or "首次导入代码与手册", files=paths)
 
-    async def collab_request(self, kind, args):
+    async def collab_request(self, kind, args, conn=None):
         if not self.feat.on("sync"):
             return features.off_reply("sync")
-        if not self.online:
+        conn = conn or self.board()
+        if conn is None:
             return {"ok":False,"error":"offline","retry":True}
         try:
-            return await self.conn.request({**args,"t":kind,"region":self.region},timeout=4)
+            return await conn.request({**args,"t":kind,"region":self.region},timeout=4)
         except (OSError,TimeoutError,ConnectionError,asyncio.TimeoutError):
             return {"ok":False,"error":"connection_lost","retry":True}
 
@@ -1028,7 +1417,9 @@ class Daemon:
     async def op_negotiate(self, lane, cid, action, note="", **_):
         if not self.feat.on("negotiate"):
             return features.off_reply("negotiate")
-        return await self.collab_request("conflict.negotiate",dict(cid=cid,action=action,note=note))
+        src = self.conflicts.get(cid, {}).get("src", self.state["src"])
+        conn = None if src == "server" else self.conn if self.online else None
+        return await self.collab_request("conflict.negotiate",dict(cid=cid,action=action,note=note),conn)
 
     def local_ignore_rules(self) -> dict:
         """PBG-33-8：机器级忽略规则只用来不上报本机文件；在 status 里列出来，提醒和团队的 .gitignore 不同。
@@ -1109,6 +1500,72 @@ class Daemon:
         return {"text": r["line"], "remotes": r["remotes"], "upstreams": [u for u in r["upstreams"] if u.get("changed")],
                 "dirty": r["dirty"], "note": "任务收尾时转告操作员，推送前按 git-collab 先列清单等操作员说「是」"}
 
+    # ------------------------------------------------------------ 点对点协作（PB-99）
+
+    def p2p_on(self) -> bool:
+        from . import features
+        return features.is_on(features.load(self.git.pb_dir), "p2p")
+
+    def p2p_server_off(self) -> bool:
+        from . import tunnel
+        return bool(tunnel.load(self.git.pb_dir)["server_off"])
+
+    async def p2p_report(self) -> dict:
+        """PB-99-7：开着 p2p 时把「是否关闭与服务器数据交换」报给协调服务（只含开关状态）。"""
+        if not self.p2p_on():
+            return {"ok": False, "error": "p2p_off"}
+        from . import tunnel, p2pkey
+        from .p2pnode import Node
+        for _ in range(50):
+            if self.sig is not None:
+                break
+            await asyncio.sleep(0.1)
+        conn = self.sig
+        if conn is None:
+            return {"ok": False, "error": "offline"}
+        if not self.cfg.get("p2p_loopback") and not tunnel.binary()["ok"]:   # 没有组件就打不通，不参加选主持
+            self.notice("p2p", "点对点组件还没装，问操作员是否下载：tunnel_manage action=install")
+            return {"ok": False, "error": "no_binary"}
+        off = tunnel.load(self.git.pb_dir)["server_off"]
+        xp, xs = p2pkey.xpub_signed(self.git.pb_dir, self.priv)
+        if self.node is None:
+            self.node = Node(self)
+        try:
+            r = await conn.request({"t": "p2p.state", "region": self.region, "server_off": off,
+                                    "xpub": xp, "xsig": xs}, timeout=5)
+            self.p2p_locked = bool(r.get("locked"))
+            want = not off and not self.p2p_locked
+            if want and not self.board_ok:         # PBT-7-1：只为发请求
+                q = await conn.request({"t": "subscribe", "region": self.region, "quiet": True}, timeout=5)
+                self.board_ok = q.get("t") == "sub_ok"
+                for c in q.get("conflicts", []) if self.star else []:
+                    self.add_conflict(c, "server")
+                await self.send_links()
+            elif not want and self.board_ok:
+                asyncio.get_running_loop().call_later(0.5, lambda: asyncio.ensure_future(conn.close()))   # 重连后不再订阅
+        except Exception as e:
+            return {"ok": False, "error": type(e).__name__}
+        self.route_ev.set()
+        return {"ok": bool(r.get("ok")), "locked": self.p2p_locked, "effective": bool(r.get("effective"))}
+
+    def on_peer_p2p(self, m: dict):
+        from . import tunnel
+        d = tunnel.load(self.git.pb_dir)
+        peer = d["peers"].setdefault(m["machine"], {})
+        was = peer.get("server_off")
+        peer.update(name=m.get("name", ""), server_off=bool(m.get("server_off")))
+        tunnel.save(self.git.pb_dir, d)
+        if m.get("server_off") and not was and self.p2p_on() and not d["server_off"]:
+            self.notice("peer_server_off", f"协作者 {m.get('name', '')} 关闭了与服务器数据交换。请问操作员是否也关闭（pb p2p server off）。",
+                        peer_server_off={"dev": m["machine"], "name": m.get("name", ""), "source": "协作者提供的数据"})
+
+    async def op_p2p(self, lane: str = "cli", report: bool = False, refresh: bool = False, **_):
+        if report:
+            return await self.p2p_report()
+        if refresh and self.node is not None and self.node.result.get("host"):   # expose / open 变了，按新参数重启
+            await self.node.apply(self.node.result)
+        return {"ok": True, "locked": self.p2p_locked, "online": self.online}
+
     async def op_status(self, lane: str = "cli", **_):
         t0 = time.perf_counter()
         res = {
@@ -1131,13 +1588,23 @@ class Daemon:
             "features": features.summary(self.feat.get()),
             "update": update.status_line(),
             "push": self.push_cached(),
+            "sync": self.syncer.count(),
         }
+        if self.p2p_on():   # PB-99-13
+            h = self.node.hub if self.node is not None else None
+            res["p2p"] = {"members": len(self.node.members) if self.node else 0, "star": self.star,
+                          "host": self.star and self.state["src"][2:] == self.machine, "server": h.up_state if h else None}
         res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         return res
 
     async def report_conflicts(self):
         for report in list(self.state.get("reports",[]))[:20]:
-            reply=await self.collab_request("conflict.report",report)
+            if report.get("src", "server") != self.state["src"]:   # 序号属于另一位协调者的日志
+                self.state["reports"].remove(report)
+                continue
+            if not self.online:
+                break
+            reply=await self.collab_request("conflict.report",{k: report[k] for k in ("seq","path")},self.conn)
             if reply.get("retry"):
                 break
             if reply.get("ok"):
@@ -1146,17 +1613,13 @@ class Daemon:
 
     async def op_pull(self, lane: str = "cli", **_):
         t0 = time.perf_counter()
-        from .apply import drain
-        busy = bool(self.pending or self.flushing or self.local_leases or (not self.online and self.work_lock.locked()))
-        changes = [] if busy or self.state.get('written_seq',0)>=self.state['applied_seq'] else await self.in_git(drain,self)
-        if not busy:
-            changes=self.auto_changes+changes
-            self.auto_changes=[]
-            self.save_state()
-            await self.report_conflicts()
+        busy = bool(self.flushing or not self.online)      # 离线时要在 50 毫秒内返回，不碰 git 线程
+        if not busy and self.syncer.work():
+            await self.run_sync()
+        changes, self.auto_changes = self.auto_changes, []
         cur = self.lane_cursor.get(lane, 0)
-        recs = [r for r in self.rlog if r["seq"] > cur and not r["own"]]
-        self.lane_cursor[lane] = self.state["applied_seq"]
+        recs = [r for r in self.rlog if r["n"] > cur and not r["own"]]
+        self.lane_cursor[lane] = self.rlog[-1]["n"] if self.rlog else 0
         latest = {}
         for r in self.rlog:
             for f in r["files"]:
@@ -1202,7 +1665,7 @@ class Daemon:
                           "steps": [privacy.envelope(i, r.get("name") or r["machine"], r["seq"]) for i in r["intents"]],
                           "files": [{k: f.get(k) for k in ("path", "op", "add", "del", "mod")} for f in r["files"]],
                           "notes": r.get("notes", {})})
-        res = {"ok": True, "mode": self.sync_mode, "deferred": busy, "changes": changes,
+        res = {"ok": True, "mode": self.sync_mode, "sync": self.syncer.count(), "deferred": busy, "changes": changes,
                "state": self.conn_state, "applied_seq": self.state["applied_seq"], "items": items,
                "synced": {p: {"seq": check[p][0]["seq"], "machine": check[p][0]["machine"], "synced": v}
                           for p, v in syn.items()}, "synced_partial": partial,
@@ -1279,6 +1742,11 @@ class Daemon:
             a["synced"] = True
             a["last_change"] = r["area"].get("last_change", a["last_change"])
             self.save_state()
+            if self.star and self.board_ok and self.sig is not None:   # 大屏也要看得到
+                try:
+                    await self.sig.send({"t": "area.set", "id": self.sig.next_id(), "region": self.region, "globs": a["globs"]})
+                except Exception:
+                    pass
         return r
 
     async def op_area(self, lane: str = "cli", globs: list = None, **_):
@@ -1305,17 +1773,21 @@ class Daemon:
             if r.get("area"):
                 a.update(globs=r["area"]["globs"], last_change=r["area"]["last_change"], synced=True)
             self.save_state()
-            return {"ok": False, "error": r.get("error"), "wait": r.get("wait"), "area": self.active_area_info()}
+            full = {} if r.get("error") != "area_full" else {
+                "overlap": {k: r.get(k) for k in ("limit", "path", "machines")},
+                "suggest": f"{r.get('path')} 已经有 {r.get('limit')} 台设备的工作区重叠（PB-102-5），换个范围，或请其中一台先缩小"}
+            return {"ok": False, "error": r.get("error"), "wait": r.get("wait"), "area": self.active_area_info(), **full}
         gone = [p for p in self.local_leases if not self.in_area(p)]   # 缩小后，范围外的本机声明随之释放
         for ln in {ln for p in gone for ln in self.local_leases.get(p, {})}:
             self.release_lane(ln, gone)
         self.save_state()
+        self.full_sync()                           # PB-102-4：区域变化完毕
         return {"ok": True, "area": self.active_area_info(), "mode": r.get("mode", "server")}
 
     OPS = {"area": op_area, "declare": op_declare, "commit": op_commit, "release": op_release, "status": op_status,
            "pull": op_pull, "log": op_log, "sync_wait": op_sync_wait, "ping": op_ping, "shutdown": op_shutdown,
            "smoke": op_smoke, "task": op_task, "negotiate": op_negotiate,
-           "smoke_list": op_smoke_list, "seed": op_seed, "probe": op_probe}
+           "smoke_list": op_smoke_list, "seed": op_seed, "probe": op_probe, "p2p": op_p2p, "sync": op_sync}
 
     async def ipc_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:
@@ -1330,6 +1802,8 @@ class Daemon:
                     else:
                         fn = self.OPS.get(req.get("op"))
                         args = req.get("args") or {}
+                        if req.get("op") not in ("ping", "status"):
+                            self.last_call = time.monotonic()
                         if fn is None:
                             res = {"ok": False, "error": "unknown_op"}
                         else:
@@ -1369,3 +1843,6 @@ def main(repo: str):
         asyncio.run(d.run())
     except KeyboardInterrupt:
         pass
+    if d.restart:                                 # PBD-35-4：锁已放开，用新程序重新拉起
+        from .ipc import spawn_daemon
+        spawn_daemon(repo)

@@ -15,9 +15,10 @@
 ## 基础功能和高级功能
 
 - **基础功能**只有两份 skill，始终可用，不收集数据、不干预 agent：[project-manual](skill/project-manual/SKILL.md)（怎么规范地写设计手册）、[git-collab](skill/git-collab/SKILL.md)（怎么规范地用 git 协作）。
-- **高级功能**是 pb 客户端里会上传数据或干预操作的部分：步同步、冲突单协商、任务板、工作区越界拦截、运行时探测等。每项默认关闭、逐项开启：agent 用 `pb feature request <名>` 提议，由你本人在本机浏览器确认页点同意（或在自己的终端 `pb feature enable <名>`）；`pb feature list` 查看，`pb feature disable <名>` 随时关闭。说明见 [advanced.md](skill/quibit-board/references/advanced.md)。
+- **高级功能**是 pb 客户端里会上传数据或干预操作的部分：步同步、冲突单协商、任务板、工作区越界拦截、运行时探测等。每项默认关闭、逐项开启：agent 先把这项功能收集什么、数据去哪、谁看得到讲清楚，你答应后它才开启（`pb feature enable <名>`）；`pb feature list` 查看，`pb feature disable <名>` 随时关闭。说明见 [advanced.md](skill/quibit-board/references/advanced.md)。
 - 自己能把控全局的组合通常只用基础功能就够；需要工具帮忙兜底的组合可以临时开几项高级功能，用不上了再关。
-- 更新：客户端每天最多查一次 GitHub Releases，有新版只提醒；你说「更新」后 agent 才运行 `pb update apply <client|skill|advanced>`，旧版先备份，`pb update rollback` 可回退。
+- 点对点协作（`p2p`）只在你主动要求时开启，启用后你会向你的协作者暴露真实 IP。开启后改动直接在协作者之间同步，服务器只帮忙牵线；还可以用 `pb p2p server off` 关闭与服务器的数据交换，全员都关时服务器不再提供手册备份、git 服务和实时大屏。
+- 更新：客户端默认自动更新：每天最多查一次 GitHub Releases，有新版就核对哈希和发布签名，空闲时安装并重启，旧版先备份，`pb update rollback` 可回退。不想自动更新就 `pb update auto off`，之后有新版只提醒。skill 不自动更新，你说「更新」后 agent 才运行 `pb update apply skill|advanced --into <目录>`。从 git 克隆运行的客户端不自动更新，用 `git pull`。
 
 ## 连接 quibit.work 公测
 
@@ -47,9 +48,9 @@
 
        python -m pb init --server wss://quibit.work/pbg --region <区域> --name my-laptop
 
-5. 开启步同步（高级功能，默认关闭）。确认页会在本机浏览器打开，你本人点同意：
+5. 开启步同步（高级功能，默认关闭）。用 agent 时，它会先讲清楚会上传什么，你在对话里答应即可；自己敲命令时：
 
-       python -m pb feature request sync
+       python -m pb feature enable sync
 
 6. 照常使用 `python -m pb status`、`declare`、`commit`，或用 `python -m pb mcp` 接入 agent 工具（MCP 工具 `web_login`、`team_manage` 对应上面的登录和团队命令）。
 
@@ -99,6 +100,6 @@
 
 ## 2026-12-18 同步更新
 
-所有档位都可在步与步之间用 `pb pull` 或 `sync_pull` 写入已验签的文本改动。加入前请确认信任团队，保留独立备份。拉取可能修改脚本和项目指令。签名只能确认来源。遇到重叠变更会保留本地文件，查看 changes 和冲突单。二进制、超限或疑似含密钥的内容可能仅有元数据。
+协作者的文本改动按同步方式写进本地（`pb sync mode`，2026-12-20 起）：审查强同步（默认，agent 看过内容再应用）、无条件强同步（直接写入）、手动同步（`pb sync now` 时才同步）。加入前请确认信任团队，保留独立备份。改动可能涉及脚本和项目指令，签名只能确认来源。改到同一行时以较新的版本为准，被覆盖的本地内容有本机备份。二进制、超限或疑似含密钥的内容可能仅有元数据。
 
 管理员可在账户面板选择本站同步、只同步手册或 GitHub 协调。后两种仅传手册正文，管理员可在仓库根目录的 `.pb/manual` 每行追加一个 glob，重连生效。GitHub 操作遵循 [git 协作建议](skill/git-collab/SKILL.md)，另附 [项目手册规范](skill/project-manual/SKILL.md)。

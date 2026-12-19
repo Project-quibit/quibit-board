@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import socket
 import subprocess
 import sys
@@ -60,7 +61,11 @@ class Client:
 
     def connect(self):
         if self.sock:
-            return self
+            # 守护进程更新后会重启（PB-104）：旧连接已断就先重连，免得下一次调用白白失败
+            if select.select([self.sock], [], [], 0)[0]:
+                self.close()
+            else:
+                return self
         if self._try_connect():
             return self
         if not self.autostart:

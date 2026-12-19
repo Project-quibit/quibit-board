@@ -3,6 +3,8 @@
 
 import os
 
+import pytest
+
 from pbcore import objects as O, proto
 from pbserver.store import Store
 
@@ -442,4 +444,26 @@ def test_avatar_saved_and_checked(tmp_path):
                 {**cfg, "bio": [{"kind": "x", "at": 0, "len": 1, "bend": 0, "ph": 0}]}):
         with pytest.raises(ValueError):
             member.action(st, "a@x.com", "avatar", "", json.dumps(bad))
+    st.close()
+
+
+def test_account_nick(tmp_path):
+    """WEB-63：自己取名字，大屏和成员列表都用它；空值恢复默认；不合规的拒绝。"""
+    from pbserver import member
+    st = Store(str(tmp_path / "n.db"), proto.server_config({}))
+    st.region_create("r1", "org", "free")
+    st.member_add("org", "someone@example.test")
+    k = O.Ed25519PrivateKey.generate()
+    st.enroll(O.pub_bytes(k), "someone@example.test", "笔记本")
+    name = lambda: [(m["name"], m["device"]) for m in st.board_snapshot("r1", set())["members"]]
+    assert name() == [("笔记本", "笔记本")]
+    assert member.action(st, "someone@example.test", "nick", value="  阿  七 ")["nick"] == "阿 七"
+    assert name() == [("阿 七", "笔记本")]
+    assert member.members(st.db, "org")[0]["nick"] == "阿 七"
+    for bad in ("a" * 21, "me@example.test", "官方客服", "Qui bit", "ａｄｍｉｎ", "a\u202eb", "a\u200bb", "x\ny\x07", "!!!"):   # 全角 admin、藏了方向符和零宽字符的也拒绝
+        with pytest.raises(ValueError):
+            member.action(st, "someone@example.test", "nick", value=bad)
+    assert name() == [("阿 七", "笔记本")]
+    assert member.clean_nick("Badminton") == "Badminton"
+    assert member.action(st, "someone@example.test", "nick", value="")["nick"] is None and name() == [("笔记本", "笔记本")]
     st.close()

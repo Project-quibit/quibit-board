@@ -408,6 +408,7 @@
       document.body.appendChild(badge);
     }
     const notices=[];
+    if(s.self_host&&s.self_host.effective) notices.push('你的组织启用了自主持协作策略，大屏为历史内容仅供参考');   // PB-99-7
     if(s.pool_until>now()) notices.push('流量池已满，下次补充时间 '+new Date(s.pool_until*1000).toLocaleString());
     if(s.gift && now()-s.gift[2]<60) notices.push(s.gift[0]+' 往团队资金池贡献 '+s.gift[1]+' 积分');
     badge.textContent=notices.join(' · '); badge.hidden=!notices.length;

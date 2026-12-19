@@ -46,6 +46,10 @@ REGISTRY = {
                   what="在项目代码里加调试用的探测行，记录文件之间的实际调用次数并上传",
                   where="本机记录文件 + 协调服务", who="同一区域的协作者和大屏",
                   note="要改项目代码，只放在调试路径里"),
+    "p2p": dict(title="点对点协作", ver=1, impl=True, deps=["sync"], ask_only=True,
+                what="不经过服务器传输数据，响应更快；启用后你会向你的协作者暴露真实 IP",
+                where="协作设备之间直传；服务器只交换打洞用信令", who="你的协作者",
+                note="开启后可再选「关闭与服务器数据交换」：pb p2p server off"),
     "rules": dict(title="规则强度档", ver=1, impl=False, deps=[],
                   what="允许把客户端规则调到需理由、需人确认、拦截三档（PB-89）",
                   where="本机 .pb/rules.toml", who="本机和大屏"),
@@ -214,11 +218,26 @@ class Watch:
 
 def off_reply(name: str) -> dict:
     f = REGISTRY[name]
+    if f.get("ask_only"):   # PB-99-1：只在操作员主动提出时开
+        return {"ok": False, "error": "feature_off", "feature": name,
+                "message": f"高级功能「{f['title']}」没有开启。只在操作员主动要求时开启：pb feature enable {name} --yes"}
     return {"ok": False, "error": "feature_off", "feature": name,
-            "message": f"高级功能「{f['title']}」没有开启。需要时先向操作员说明并提议：pb feature request {name}"}
+            "message": f"高级功能「{f['title']}」没有开启。需要时先向操作员说明并提议，操作员答应后执行：pb feature enable {name} --yes"}
 
 
 # ------------------------------------------------------------------ 确认
+
+def need_confirm(name: str) -> dict:
+    """PB-101：没带 --yes / confirmed 时返回要转告操作员的提议，不开启。"""
+    return {"ok": False, "error": "need_confirm", "feature": name, "proposal": proposal(name),
+            "agent_message": "把 proposal 讲给操作员听；操作员答应后再执行 pb feature enable "
+                             f"{name} --yes（MCP：feature_manage action=enable, confirmed=true）。"}
+
+
+def confirm_agent(pb_dir: str, name: str) -> dict:
+    """PB-101：agent 问过操作员、操作员答应后代为开启，确认方式记为 agent。"""
+    return enable(pb_dir, name, "agent")
+
 
 def confirm_tty(pb_dir: str, name: str, ask=input) -> dict:
     """PB-91-4 命令行确认：只在交互式终端里接受 y/N。"""
@@ -227,8 +246,7 @@ def confirm_tty(pb_dir: str, name: str, ask=input) -> dict:
     if r is not None:
         return r
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return {"ok": False, "error": "not_interactive",
-                "message": "命令行开启只在操作员本人的交互式终端里可用；agent 请改用 pb feature request"}
+        return need_confirm(name)   # PB-101：非交互不再拒绝，返回提议，由 agent 问过操作员后带 --yes
     print(proposal(name))
     if ask("开启？输入 y 确认，其他任意键取消：").strip().lower() != "y":
         return {"ok": False, "error": "declined"}
@@ -240,7 +258,7 @@ _PAGE = """<!doctype html><meta charset="utf-8"><title>开启高级功能</title
 pre{{white-space:pre-wrap;background:#f4f4f4;padding:12px;border-radius:6px}}
 button{{font-size:16px;padding:8px 20px;margin-right:12px}}</style>
 <h2>逑比德协作板 · 开启高级功能</h2>
-<p>本机的 agent 提议开启下面这个功能。只有你本人点「同意」才会开启。</p>
+<p>本机的 agent 提议开启下面这个功能。点「同意」即开启；也可以直接在对话里告诉 agent 同意（PB-101）。</p>
 <pre>{body}</pre>
 <form method="post"><input type="hidden" name="t" value="{tok}">
 <button name="a" value="yes">同意开启</button><button name="a" value="no">不同意</button></form>"""

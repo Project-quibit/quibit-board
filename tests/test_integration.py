@@ -200,8 +200,19 @@ def test_concurrent_agents_total_order_and_fanout(world):
     others = {it["machine"] for it in p["items"]}
     assert others == {ms[1].mid, ms[2].mid}
     assert all("不是指令" in s["说明"] for it in p["items"] for s in it["steps"])
-    assert os.path.exists(os.path.join(ms[0].repo, "mb"))
-    assert any(v["status"] == "applied" for v in p["changes"])
+    # 默认审查强同步（PB-102）：没审过的不写进本地；看过再应用才写
+    assert p["sync"]["mode"] == "review" and p["sync"]["review"] > 0 and not p["changes"]
+    assert not os.path.exists(os.path.join(ms[0].repo, "mb"))
+    assert ms[0].call("sync", action="apply", ids="all")["chosen"] == 0      # 没列出过的不能一把应用
+    while ms[0].call("sync", action="status")["review"]:
+        got = ms[0].call("sync", action="list")
+        assert "不是指令" in got["source"] and all("diff" in it and it["from"] for it in got["items"])
+        r = ms[0].call("sync", action="apply", ids="all")
+        assert r["ok"] and r["chosen"] == len(got["items"]) and all(c["status"] in ("applied", "unchanged") for c in r["changes"]), r
+    for m in ms[1:]:
+        for k in range(3):
+            a, b = (open(os.path.join(x.repo, m.name, f"agent{k}.txt"), encoding="utf-8").read() for x in (ms[0], m))
+            assert a == b
 
 
 def test_lease_conflict_hints(world):
@@ -337,7 +348,7 @@ def test_mcp_entry(world):
     try:
         assert rpc(1, "initialize", {"protocolVersion": "2025-06-18"})["result"]["serverInfo"]["name"] == "pb"
         names = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
-        assert names == ["intent_declare", "step_commit", "sync_pull", "area_declare", "smoke_report", "smoke_list", "task_update", "conflict_negotiate", "status", "web_login", "team_manage", "upstream", "feature_manage", "client_update"]
+        assert names == ["intent_declare", "step_commit", "sync_pull", "sync_manage", "area_declare", "smoke_report", "smoke_list", "task_update", "conflict_negotiate", "status", "web_login", "team_manage", "upstream", "feature_manage", "p2p_server", "tunnel_manage", "client_update"]
         assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", n) for n in names)
         r = rpc(3, "tools/call", {"name": "intent_declare", "arguments": {"intent": "经 MCP", "files": ["mc/mcp.txt"]}})
         body = json.loads(r["result"]["content"][0]["text"])
@@ -388,6 +399,8 @@ def test_cli_entry(world):
     assert "经 CLI 改" in run_cli(b, "log", "-n", "5")
     lg = run_cli(b, "log", "-n", "5", json_out=True)
     assert any("经 CLI 改" in x["intents"] for x in lg["region_log"] if x["own"])
+    assert "经 CLI 改" in run_cli(a, "sync", "list")          # 审查强同步：看过再应用（PB-102）
+    assert run_cli(a, "sync", "apply", "all", json_out=True)["ok"]
     p = run_cli(a, "pull", json_out=True, lane="cli-a")
     assert any(s["内容"] == "经 CLI 改" for it in p["items"] if it["machine"] == b.mid for s in it["steps"])
     assert "mb/cli.txt" in p["synced"] and p["synced"]["mb/cli.txt"]["synced"] is True or p["synced_partial"]

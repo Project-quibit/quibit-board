@@ -313,3 +313,64 @@ def test_server_strips_code_but_syncs_docs(env,mode):
         run(main())
     finally:
         store.close()
+
+
+def test_p2p_relay_keys_and_self_host(env):
+    """PB-99 / PBS-41：主持代传组员的批、密钥只存密文、全员关闭与组织锁定。"""
+    from pbserver.member import policy
+    srv, d = env
+    store = Store(srv.db, proto.server_config(TEST_CFG))
+
+    async def main():
+        host, b = Client(srv.url, d["A"]), Client(srv.url, d["B"])
+        for cl in (host, b):
+            await cl.c.connect()
+        await host.c.request({"t": "subscribe", "region": "r1", "since": [0, 0]})
+        await b.c.request({"t": "subscribe", "region": "r1", "since": [0, 0]})
+        # B 关闭与服务器数据交换，批交给主持 A 代传
+        m = d["C"].put_msg("r1", path="c.py")
+        m.update(t="bundle.relay", id=host.c.next_id(), **{"from": d["C"].mid})
+        await host.c.send(m)
+        ack = (await host.wait(lambda x: x["t"] == "bundle.ack"))[0]
+        push = (await b.wait(lambda x: x["t"] == "push"))[0]
+        assert ack["seq"] == 1 and push["machine"] == d["C"].mid
+        # 伪造：A 拿 C 的名义代传 A 自己签的批
+        keep = (d["A"].mseq, d["A"].prev)
+        bad = d["A"].put_msg("r1", path="x.py")
+        d["A"].mseq, d["A"].prev = keep          # 被拒的批不算进 A 自己的链
+        bad.update(t="bundle.relay", id=host.c.next_id(), **{"from": d["C"].mid})
+        await host.c.send(bad)
+        nack = (await host.wait(lambda x: x["t"] == "bundle.nack"))[0]
+        assert nack["reason"] == "invalid"
+        # 密钥：只存密文，只发给对应设备
+        r = await host.c.request({"t": "p2p.key_put", "region": "r1", "network": "net12345678",
+                                  "wraps": [{"dev": d["B"].mid, "ct": b"\x01" * 48}, {"dev": "nobody", "ct": b"\x02"}]})
+        assert r["ok"] and r["stored"] == 1
+        r = await b.c.request({"t": "p2p.key_get", "region": "r1"})
+        assert r["network"] == "net12345678" and r["ct"] == b"\x01" * 48 and len(r["devices"]) == 3
+        # 全员关闭 → 大屏提示；有新数据 → 撤销
+        for cl in (host, b):
+            r = await cl.c.request({"t": "p2p.state", "region": "r1", "server_off": True})
+        assert r["effective"] and not r["locked"]
+        assert store.board_snapshot("r1", set())["self_host"] == {"locked": False, "effective": True, "history": True}
+        await host.put("r1", path="a2.py")
+        await host.wait(lambda x: x["t"] == "bundle.ack" and x.get("seq") == 2)
+        await asyncio.sleep(0.2)
+        assert store.board_snapshot("r1", set())["self_host"]["effective"] is False
+        for cl in (host, b):
+            await cl.c.close()
+        # 组织锁定：订阅被拒，开关报告仍可用
+        policy(store.db, "org")
+        store.db.execute("UPDATE policy SET mode='self_host' WHERE org='org'")
+        store.db.commit()
+        c = Client(srv.url, d["C"])
+        await c.c.connect()
+        r = await c.c.request({"t": "subscribe", "region": "r1", "since": [0, 0]})
+        assert r["ok"] is False and r["error"] == "self_host_only"
+        r = await c.c.request({"t": "p2p.key_get", "region": "r1"})
+        assert r["locked"] and r["effective"]
+        await c.c.close()
+    try:
+        run(main())
+    finally:
+        store.close()

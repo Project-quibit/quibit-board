@@ -56,7 +56,7 @@ def test_migration_and_version_reconfirm(tmp_path):
 def test_tty_refuses_non_interactive(tmp_path):
     d = str(tmp_path)
     F.save(d, {"on": {}, "log": []})
-    assert F.confirm_tty(d, "sync")["error"] == "not_interactive"
+    assert F.confirm_tty(d, "sync")["error"] == "need_confirm"
 
 
 def test_browser_confirm(tmp_path):
@@ -85,8 +85,8 @@ def test_browser_confirm(tmp_path):
 
 def test_mcp_has_no_enable(tmp_path):
     names = {t["name"]: t for t in mcp.TOOLS}
-    assert names["feature_manage"]["inputSchema"]["properties"]["action"]["enum"] == ["list", "request", "disable"]
-    assert names["client_update"]["inputSchema"]["properties"]["action"]["enum"] == ["status", "check"]
+    assert names["feature_manage"]["inputSchema"]["properties"]["action"]["enum"] == ["list", "request", "enable", "disable"]
+    assert names["client_update"]["inputSchema"]["properties"]["action"]["enum"] == ["status", "check", "apply", "auto_on", "auto_off", "rollback"]
 
 
 def _zip(files):
@@ -128,6 +128,7 @@ def test_update_view_and_reminder_once(tmp_path, monkeypatch):
     d = U.load()
     d["latest"] = {"version": "9.0.0", "date": "2027-01-01", "security": True, "notes": ""}
     d["last_check"] = 1e18
+    d["auto"] = False                                                    # 自动更新关着才逐次提醒（PB-104）
     U.save(d)
     v = U.check()
     assert v["newer"] and v["security"]
@@ -135,3 +136,15 @@ def test_update_view_and_reminder_once(tmp_path, monkeypatch):
     assert U.reminder_once(v) is None                                    # 同一版本只提醒一次
     assert U.status_line()["latest"] == "9.0.0"
     assert U.subscribe("client", False)["subs"]["client"] == "off"
+
+
+def test_agent_enable_pb101(tmp_path):
+    d = str(tmp_path)
+    F.save(d, {"on": {}, "log": []})
+    r = F.need_confirm("sync")
+    assert r["error"] == "need_confirm" and "sync" in r["proposal"]
+    assert F.confirm_agent(d, "sync")["ok"]
+    s = F.load(d)
+    assert F.is_on(s, "sync") and s["on"]["sync"]["via"] == "agent"
+    assert F.confirm_agent(d, "tasks")["ok"]          # 依赖已开，可以逐项开
+    assert F.confirm_agent(d, "rules")["error"] == "design_stage"

@@ -209,3 +209,67 @@ def team(action: str, arg: str = "", kind: str = "", name: str = "") -> dict:
         return _res(*post("team.link", org=arg, kind=kind, name=name or "*"),
                     keep=("kind", "name", "state", "install_url", "url", "head", "updated"))
     return {"ok": False, "error": "bad_action"}
+
+
+# ---------------------------------------------------------------- 组织策略（PB-100）
+
+POLICY_OPS = ("show", "mode", "kick", "fund", "plan")
+MODES = {"site": "本站同步代码", "github": "GitHub 协调同步代码", "manual": "只同步手册",
+         "self_host": "仅自主持协作（全组织不和服务器交换数据，服务器不提供手册备份、git 服务和实时大屏）"}
+
+
+def _team_of(org: str) -> tuple[dict | None, dict | None]:
+    st, r = post("state")
+    res = _res(st, {"state": r.get("state") or {}} if st == 200 else r)
+    if not res.get("ok"):
+        return None, res
+    for t in res.get("teams") or []:
+        if t.get("org") == org or t.get("name") == org:
+            return t, None
+    return None, {"ok": False, "error": "no_such_team", "agent_message": f"不在团队 {org} 里；pb team list 查看。"}
+
+
+def _describe(op: str, t: dict, value: str) -> str:
+    name = t.get("name") or t.get("org")
+    if op == "mode":
+        return f"把团队「{name}」的同步方式从「{MODES.get(t.get('mode'), t.get('mode'))}」改为「{MODES.get(value, value)}」，影响全组织。"
+    if op == "kick":
+        return f"把 {value} 移出团队「{name}」，24 小时内不能凭原邀请码回来。"
+    if op == "fund":
+        return f"从你的钱包往团队「{name}」的资金池贡献 {value} 积分。"
+    return f"用团队「{name}」的资金池开通或续期付费版（{'周' if value == 'week' else '月'}）。"
+
+
+def team_policy(op: str, org: str, value: str = "", confirmed: bool = False) -> dict:
+    """PB-100：查看和调整组织策略；改动带 confirmed 才提交（PB-101：agent 问过操作员、答应后带上）。"""
+    if not org:
+        return {"ok": False, "error": "need_team"}
+    t, err = _team_of(org)
+    if err:
+        return err
+    if op == "show":
+        keys = ("org", "name", "members", "regions", "links", "admin", "mode", "fund", "plan", "expiry", "exempt", "people")
+        return {"ok": True, "team": {k: t.get(k) for k in keys}, "mode_title": MODES.get(t.get("mode"), t.get("mode")),
+                "locked_self_host": t.get("mode") == "self_host"}
+    if op == "mode" and value not in MODES:
+        return {"ok": False, "error": "bad_mode", "modes": list(MODES)}
+    if op == "plan" and value not in ("week", "month"):
+        return {"ok": False, "error": "bad_plan"}
+    if op == "fund" and not (value.isdigit() and int(value) > 0):
+        return {"ok": False, "error": "bad_amount"}
+    if op in ("mode", "kick") and not t.get("admin"):
+        return {"ok": False, "error": "admin_only", "agent_message": "只有团队管理员能改同步方式和踢人（PB-70-4）。"}
+    send = value
+    if op == "kick":
+        hit = [p for p in t.get("people") or [] if value in (p.get("name"), p.get("id"))]
+        if len(hit) != 1:
+            return {"ok": False, "error": "bad_target", "people": [p.get("name") for p in t.get("people") or []]}
+        send = hit[0]["id"]
+    desc = _describe(op, t, value)
+    if not confirmed:
+        return {"ok": False, "error": "need_confirm", "change": desc,
+                "agent_message": "把 change 讲给操作员听；操作员答应后再带 --yes（MCP：confirmed=true）执行（PB-101）。"}
+    r = _res(*post({"fund": "contribute"}.get(op, op), org=t["org"], value=send))
+    if r.get("ok"):
+        r["done"] = desc
+    return r

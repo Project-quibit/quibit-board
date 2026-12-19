@@ -51,6 +51,7 @@ SERVER_DEFAULT = {
     "lease_sweep": 1.0,
     "pull_max": 500,
     "area_cooldown": 600,  # PB-50-3：工作区变化的冷却时间（秒）
+    "area_overlap_max": 4,  # PB-102-5：同一处最多几个工作区重叠
     "area_always": ["设计手册/**", "design/**"],  # PB-41：手册是所有工作区的共同部分
     "tiers": TIERS_DEFAULT,
 }

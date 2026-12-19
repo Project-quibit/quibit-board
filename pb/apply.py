@@ -1,13 +1,13 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""PBD-20. Apply only signed text changes between steps."""
+"""PBD-20 / PBD-34. Validate, merge and write one signed text change."""
 
 import os
 import subprocess
 import tempfile
 from pathlib import Path, PureWindowsPath
-from .gitlayer import blob_id, GitError
+from .gitlayer import blob_id
 from pbcore import content, globs
 
 
@@ -135,87 +135,3 @@ def apply_one(root, path, pair, hashes):
         finally:
             Path(tmp.name).unlink(missing_ok=True)
     return "applied"
-
-
-def drain(d):
-    result = []
-    cursor = d.state.get("written_seq", 0)
-    ref = f"refs/pb/{d.region}/mainline"
-    parent = d.git.rev(ref)
-    idx = d.git.shadow_index(d.region, "mainline")
-    if parent:
-        d.git.run("read-tree", parent, index=idx)
-    else:
-        d.git.shadow_init(idx)
-    for rec in list(d.rlog):
-        if d.local_leases:
-            break
-        if rec["seq"] <= cursor:
-            continue
-        entries = []
-        if rec.get("payload") and not rec["own"]:
-            try:
-                changes = content.decode(rec["payload"])
-            except Exception:
-                changes = {}
-                result.append(dict(seq=rec["seq"], status="invalid"))
-            expected = {}
-            for f in rec["files"]:
-                expected.setdefault(f.get("path"), [f.get("before"), None])[1] = f.get(
-                    "after"
-                )
-            for path, pair in changes.items():
-                if d.git.children and (not isinstance(path,str) or path.partition("/")[0] not in d.git.children or "/" not in path):
-                    continue
-                if not isinstance(path, str) or path not in expected:
-                    continue
-                try:
-                    if d.local_leases:
-                        return result
-                    status = apply_one(d.git.top, path, pair, expected[path])
-                    if status in ("applied", "unchanged"):
-                        remote = pair[1]
-                        oid = d.git.write_blob(remote) if remote is not None else None
-                        entries.append(("100644" if oid else "0", oid, path))
-                        d.chain.snap.set(path, ("100644", oid) if oid else None)
-
-                    if status == "applied" and protected(d.git.top, path):
-                        d.notice(
-                            "protected", "受保护路径被远端改动：" + path, path=path
-                        )
-                except (
-                    ValueError,
-                    OSError,
-                    GitError,
-                    subprocess.SubprocessError,
-                ) as exc:
-                    status = str(exc) if isinstance(exc, ValueError) else "write failed"
-                    d.notice("apply", path + " 保留原文：" + status, path=path)
-                if status == "conflict":
-                    d.state.setdefault("reports", []).append(
-                        dict(seq=rec["seq"], path=path)
-                    )
-                result.append(dict(seq=rec["seq"], path=path, status=status))
-        if rec["own"]:
-            for f in rec["files"]:
-                path, oid = f.get("path"), f.get("after")
-                if path and (oid or f.get("op") == "D"):
-                    try:
-                        target(d.git.top, path)
-                    except (OSError, ValueError):
-                        continue
-                    if oid and d.git.read_blob(oid) is None:
-                        continue
-                    entries.append(("100644" if oid else "0", oid, path))
-        if entries and not rec["own"]:
-            d.git.shadow_update(d.chain.index, entries)
-            d.chain.tree = d.git.shadow_write_tree(d.chain.index)
-            d.chain.snap.base_tree = d.chain.tree
-        if entries:
-            d.git.shadow_update(idx, entries)
-            tree = d.git.shadow_write_tree(idx)
-            commit = d.git.commit_tree(tree, parent, f"pb seq {rec['seq']}")
-            d.git.update_ref(ref, commit, parent or "")
-            parent = commit
-        d.state["written_seq"] = rec["seq"]
-    return result

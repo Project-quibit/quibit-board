@@ -120,7 +120,7 @@ def test_cli_covers_every_mcp_tool():
     """PB-65：CLI 和 MCP 一一对应，MCP 的每个工具都有同一个守护进程操作的 CLI 命令。"""
     from pb import mcp, cli
     import argparse, contextlib, io
-    cmds = {"declare", "commit", "pull", "area", "smoke", "smoke_list", "task", "negotiate", "status"}
+    cmds = {"declare", "commit", "pull", "area", "smoke", "smoke_list", "task", "negotiate", "status", "sync"}
     assert set(mcp.OPS.values()) <= cmds
     for argv in (["smoke", "--list", "ui"], ["task", "list"], ["task", "range", "t1", "ui", "src/**"],
                  ["negotiate", "yield", "ab"], ["commit", "x", "--revert", "ff"]):

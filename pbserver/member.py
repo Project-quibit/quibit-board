@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS policy(
 CREATE TABLE IF NOT EXISTS vouchers(hash TEXT PRIMARY KEY, value INTEGER, expires REAL);
 CREATE TABLE IF NOT EXISTS journal(account TEXT,org TEXT,kind TEXT,amount INTEGER,balance INTEGER,at REAL);
 CREATE TABLE IF NOT EXISTS kicks(org TEXT,account TEXT,hash TEXT,until REAL, PRIMARY KEY(org,account,hash));
+CREATE TABLE IF NOT EXISTS p2p_state(org TEXT, machine TEXT, server_off INTEGER, at REAL, xpub BLOB, xsig BLOB, PRIMARY KEY(org, machine));
 CREATE TABLE IF NOT EXISTS device_login(account TEXT PRIMARY KEY, code TEXT, until REAL, next REAL, delay INTEGER);
 """
 PRICES = {"week": 1000, "month": 3000}
@@ -58,9 +59,33 @@ def policy(db, org):
     return db.execute("SELECT * FROM policy WHERE org=?", (org,)).fetchone()
 
 
+def p2p_report(db, org, machine, off, now, xpub=None, xsig=None):
+    """PB-99-7：设备报告是否关闭与服务器数据交换（只含开关状态和它签过名的密钥交换公钥）。报告过的设备全关时记下时刻。"""
+    old = db.execute("SELECT xpub, xsig FROM p2p_state WHERE org=? AND machine=?", (org, machine)).fetchone()
+    if xpub is None and old:
+        xpub, xsig = old[0], old[1]
+    db.execute("INSERT OR REPLACE INTO p2p_state VALUES(?,?,?,?,?,?)", (org, machine, 1 if off else 0, now, xpub, xsig))
+    policy(db, org)
+    rows = db.execute("SELECT server_off FROM p2p_state WHERE org=?", (org,)).fetchall()
+    all_off = bool(rows) and all(r[0] for r in rows)
+    cur = db.execute("SELECT all_off_at FROM policy WHERE org=?", (org,)).fetchone()[0] or 0
+    db.execute("UPDATE policy SET all_off_at=? WHERE org=?", ((cur or now) if all_off else 0, org))
+
+
+def p2p_data(db, org):
+    """PB-99-7：服务器又收到数据批，说明有人开着，撤销「全员关闭」。"""
+    db.execute("UPDATE policy SET all_off_at=0 WHERE org=? AND all_off_at>0", (org,))
+
+
+def self_host_state(db, org):
+    p = policy(db, org)
+    locked = p["mode"] == "self_host"
+    return {"locked": locked, "effective": locked or bool(p["all_off_at"])}
+
+
 def members(db, org):
     return db.execute(
-        """SELECT m.account_id a,p.github,p.login,p.role,p.premium FROM org_members m
+        """SELECT m.account_id a,p.github,p.login,p.role,p.premium,p.nick FROM org_members m
         LEFT JOIN profiles p ON p.account=m.account_id WHERE m.org_id=?""",
         (org,),
     ).fetchall()
@@ -87,7 +112,7 @@ def view(db, org, account):
         plan=p["plan"],
         exempt=any(r["role"] == "admin" for r in people),
         people=[
-            dict(id=digest(r["a"]), name=r["login"] or r["a"].partition("@")[0])
+            dict(id=digest(r["a"]), name=r["nick"] or r["login"] or r["a"].partition("@")[0])
             for r in people
             if r["a"] != account
         ]
@@ -111,7 +136,7 @@ def profile(db, a):
     ensure_look(db, a)
     out = dict(
         db.execute(
-            "SELECT lang,hue,style,accepted,login,balance,premium,qualified,avatar FROM profiles WHERE account=?",
+            "SELECT lang,hue,style,accepted,login,balance,premium,qualified,avatar,nick FROM profiles WHERE account=?",
             (a,),
         ).fetchone()
     )
@@ -121,6 +146,25 @@ def profile(db, a):
 
 # ----2026-12-19 03:05 个人形象的自定义只存在本页，没有保存到服务器 PBE-39s
 _BIO, _TECH, _ACC = ("flagella", "arc", "fork", "thorn"), ("shell", "bracket", "diamond", "rod", "fin"), ("antenna", "halo", "crown", "orbit", "tail")
+
+
+NICK_MAX = 20
+NICK_RESERVED = ("逑比德", "quibit", "管理员", "官方")   # 含有就拒绝
+
+
+def clean_nick(text):
+    """WEB-63：账号名字。空串返回 None（恢复默认）。"""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", text)
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp") for c in t):
+        raise ValueError("nick")
+    t = " ".join(t.split())
+    if not t:
+        return None
+    low = "".join(t.lower().split())
+    if len(t) > NICK_MAX or "@" in t or any(w in low for w in NICK_RESERVED) or low in ("admin", "administrator") or not any(c.isalnum() for c in t):
+        raise ValueError("nick")
+    return t
 
 
 def clean_avatar(obj):
@@ -235,6 +279,8 @@ def action(st, a, op, org="", value=""):
     elif op == "avatar":                                      # PBE-39
         cfg, text = clean_avatar(json.loads(value))
         db.execute("UPDATE profiles SET avatar=?,hue=? WHERE account=?", (text, cfg["hue"], a))
+    elif op == "nick":                                        # WEB-63
+        db.execute("UPDATE profiles SET nick=? WHERE account=?", (clean_nick(value), a))
     elif op == "accept":
         db.execute("UPDATE profiles SET accepted=? WHERE account=?", (value, a))
     elif op == "role":
@@ -276,7 +322,7 @@ def action(st, a, op, org="", value=""):
         elif a not in managers(db, org):
             raise ValueError("admin only")
         elif op == "mode":
-            if value not in ("site", "github", "manual"):
+            if value not in ("site", "github", "manual", "self_host"):   # PB-100、PB-99-6
                 raise ValueError("bad mode")
             db.execute("UPDATE policy SET mode=? WHERE org=?", (value, org))
         elif op == "kick":

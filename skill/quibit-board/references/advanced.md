@@ -7,12 +7,12 @@
 ## 怎么提议
 
 1. 一次只提一项，先说明为什么现在有用。
-2. 调 `feature_manage`（`action=request, name=<名>`），把返回的 `proposal` 原样转告操作员：会做什么、数据存哪、谁能看到、怎么关闭、依赖。
-3. 操作员本人在本机浏览器确认页点同意，或在自己的交互式终端 `pb feature enable <名>`。确认页 10 分钟内有效。
+2. 调 `feature_manage`（`action=enable, name=<名>`，不带 `confirmed`），把返回的 `proposal` 讲给操作员听：会做什么、数据存哪、谁能看到、怎么关闭、依赖。
+3. 操作员答应后，再调 `feature_manage`（`action=enable, name=<名>, confirmed=true`）或执行 `pb feature enable <名> --yes`。没答应就不开，也不换个说法再劝。
 4. `feature_manage` 的 `list` 核对状态。依赖没开时先按同样步骤开依赖。
 5. 关闭随时可以：`pb feature disable <名>`，依赖它的功能随之关闭，结果里会列出。
 
-话术示例：「这个项目有三个人同时在改 src/net，开启『步同步』后，每一步的意图、文件路径和增删行数会上传到协调服务，同一区域的协作者和大屏能看到；开启前本机已记录的步也会一起上传；随时可以 pb feature disable sync 关闭。同意的话请在刚打开的本机页面点同意。」
+话术示例：「这个项目有三个人同时在改 src/net，开启『步同步』后，每一步的意图、文件路径和增删行数会上传到协调服务，同一区域的协作者和大屏能看到；开启前本机已记录的步也会一起上传；随时可以 pb feature disable sync 关闭。同意的话告诉我一声，我来开。」
 
 ## 功能清单
 

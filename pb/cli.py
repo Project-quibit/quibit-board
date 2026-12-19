@@ -68,7 +68,7 @@ def cmd_init(a) -> int:
         from . import features
         if not features.is_on(features.load(g.pb_dir), "sync"):
             res["next"] = ("步同步属于高级功能，默认关闭（PB-91）。先向操作员说明会上传什么，"
-                           "操作员同意后运行 pb feature request sync，由操作员在浏览器里点同意")
+                           "操作员同意后运行 pb feature enable sync --yes（PB-101）")
         if a.pair is not None:
             return _out(dict(res,registered=True),a.json)
         if a.json:
@@ -116,6 +116,30 @@ def r_area(res):
     print(f"工作区：{'、'.join(ar.get('globs') or [])}（手册始终可改）· 冷却剩余 {int(ar.get('cooldown_left', 0))} 秒")
 
 
+def r_sync(res):
+    if not res.get("ok"):
+        print(f"没有执行：{res.get('change') or res.get('suggest') or res.get('error')}")
+        if res.get("error") == "need_confirm":
+            print("操作员答应后加 --yes 再运行")
+        return
+    for it in res.get("items", []):
+        print(f"[{it['id']}] {it['path']}  来自 {it['from']}：{'；'.join(it['intent'])}（{res['source']}）")
+        for f in it.get("flags", []):
+            print(f"  注意：{f}")
+        print(it["diff"])
+    for c in res.get("changes", []):
+        print(f"{c['path']}：{SYNC_STATUS.get(c['status'], c['status'])}")
+    for x in res.get("rejected", []):
+        print(f"{x['path']}：没有写入")
+    if "mode" in res:
+        print(f"同步方式：{res['mode_name']}；待审 {res['review']} 项，工作区外攒着 {res['held']} 项")
+        for w in res["waiting"]:
+            print(f"  等待：{w['path']}，{w['why']}")
+
+
+SYNC_STATUS = {"applied": "已写入", "unchanged": "内容相同", "overwritten": "已用较新版本覆盖，原内容有备份"}
+
+
 def r_status(res):
     import time
     if res.get("pool_until",0)>time.time():
@@ -141,6 +165,12 @@ def r_status(res):
             print(f"  数据范围变了、需重新确认：{'、'.join(ft['reconfirm'])}")
         if ft.get("migrated"):
             print(f"  从旧版沿用（请操作员核对）：{'、'.join(ft['migrated'])}")
+    sy = res.get("sync")
+    if sy:
+        print(f"同步方式：{sy['mode_name']}；待审 {sy['review']} 项，等待 {len(sy['waiting'])} 项")
+    if res.get("p2p"):
+        pp = res["p2p"]
+        print(f"点对点协作：{pp['members']} 台在线，" + (("本机是协作主持者" if pp["host"] else "经协作主持者同步") if pp["star"] else "还没接通"))
     if res.get("update"):
         print(f"  {res['update']['text']}")
     if res.get("push"):
@@ -149,7 +179,9 @@ def r_status(res):
 
 def r_pull(res):
     if res.get("deferred"):
-        print("本机有活动步骤，写入已延后，请结束步骤后再 pull")
+        print("离线或正在打包，写入已延后")
+    if (res.get("sync") or {}).get("review"):
+        print(f"有 {res['sync']['review']} 项协作者改动等审查：pb sync list")
     for change in res.get("changes",[]):
         print(change.get("path",""),change["status"])
     print(f"[{res['state']}] {res['mode']}，已接收到 seq {res['applied_seq']}，新批 {len(res['items'])} 条")
@@ -233,6 +265,46 @@ def _probe(a, c) -> int:
     return code or (0 if res.get("ok") else 1)
 
 
+def _p2p(a) -> int:
+    from . import tunnel
+    g = Git(a.repo)
+    try:
+        pb_dir = g.pb_dir
+    finally:
+        g.close()
+    if a.cmd == "p2p":
+        if a.action == "status":
+            res = tunnel.status(pb_dir)
+        elif a.value not in ("off", "on"):
+            print("用法：pb p2p server off|on"); return 2
+        else:
+            from .mcp import _p2p_server
+            from .ipc import Client
+            c = Client(a.repo)
+            try:
+                res = _p2p_server(c, pb_dir, a.value == "off", "cli")
+            finally:
+                c.close()
+    elif a.action == "list":
+        res = tunnel.status(pb_dir)
+    elif a.action == "install":   # 下载约 30 MB 的官方组件；PB-101：操作员答应后 agent 带 --yes
+        res = tunnel.install() if a.yes else {"ok": False, "error": "need_confirm",
+                                               "change": f"从 EasyTier 官方 GitHub 发布页下载 {tunnel.VERSION} 版点对点组件（约 30 MB），核对哈希后装到本机用户目录。",
+                                               "agent_message": "讲给操作员听，答应后执行 pb tunnel install --yes。"}
+    elif a.action == "expose":
+        if not a.arg.isdigit():
+            print("用法：pb tunnel expose <端口> [--name 名] [--udp] [--to 设备…] [--ttl 小时] [--yes]"); return 2
+        res = tunnel.expose(pb_dir, int(a.arg), a.name, a.udp, a.to, int(a.ttl * 3600), confirmed=a.yes,
+                            via="agent" if a.yes else "cli")
+    elif a.action == "unexpose":
+        res = tunnel.unexpose(pb_dir, a.arg)
+    elif a.action == "open":
+        res = tunnel.open_(pb_dir, a.arg, a.local)
+    else:
+        res = tunnel.close(pb_dir, a.arg)
+    return _out(res, a.json, _plain)
+
+
 def _feature(a) -> int:
     """PB-91：pb feature list / request / enable / disable。"""
     from . import features
@@ -262,7 +334,9 @@ def _feature(a) -> int:
         return _out(res, a.json, lambda r: print(f"已关闭：{'、'.join(r['disabled']) or '（本来就关着）'}"
                                                  + (f"（连带关闭 {'、'.join(r['cascaded'])}）" if r["cascaded"] else "")))
     if a.action == "enable":
-        res = features.confirm_tty(pb_dir, a.name)
+        r = features.check_enable(features.load(pb_dir), a.name)
+        res = r if r is not None else (features.confirm_agent(pb_dir, a.name) if a.yes   # PB-101
+                                       else features.confirm_tty(pb_dir, a.name))
     else:
         if not a.json:
             print(features.proposal(a.name))
@@ -273,8 +347,12 @@ def _feature(a) -> int:
 
 
 def _update(a) -> int:
-    """PB-92：pb update status / check / subscribe / unsubscribe / apply / rollback。"""
+    """PB-92、PB-104：pb update status / check / auto on|off / subscribe / unsubscribe / apply / rollback。"""
     from . import update as U
+    if a.action == "auto":
+        if a.kind not in ("on", "off"):
+            return _out({"ok": False, "error": "usage", "message": "pb update auto on|off"}, a.json, None)
+        return _out(U.set_auto(a.kind == "on"), a.json, None)
     if a.action in ("status", "check"):
         res = U.check(force=a.action == "check")
 
@@ -282,6 +360,11 @@ def _update(a) -> int:
             print(f"当前 {r['current']}，发布源最新 {r.get('latest') or '未知'}" + ("（有更新）" if r["newer"] else ""))
             if r.get("error"):
                 print(f"  上次检查失败：{r['error']}（离线时跳过）")
+            print(f"  客户端自动更新：{'开' if r['auto'] else '关'}（pb update auto on|off）"
+                  + ("；这份是从 git 克隆运行的，不自动更新，用 git pull" if r["dev_checkout"] and r["auto"] else "")
+                  + (f"；已下载 {r['staged']}，空闲时安装" if r.get("staged") else ""))
+            if r.get("auto_error"):
+                print(f"  上次没装上：{r['auto_error']['text']}")
             print("  订阅：" + "，".join(f"{U.KINDS[k]} {'提醒' if v == 'notify' else '不提醒'}" for k, v in r["subs"].items()))
         return _out(res, a.json, show)
     if a.action in ("subscribe", "unsubscribe"):
@@ -341,21 +424,39 @@ def main(argv=None) -> int:
     p.add_argument("note", nargs="?", default="")
     sub.add_parser("status")
     sub.add_parser("push-hint", help="待推送检查（PB-94）：本仓各远程领先几个提交、未提交文件、上游仓本地改动；只读本机")
-    p = sub.add_parser("feature", help="高级功能（PB-91）：list / request <名> / enable <名>（只限交互式终端）/ disable <名>")
+    p = sub.add_parser("feature", help="高级功能（PB-91）：list / request <名>（本机确认页，可选）/ enable <名> [--yes] / disable <名>")
     p.add_argument("action", choices=["list", "request", "enable", "disable"])
     p.add_argument("name", nargs="?", default="")
     p.add_argument("--timeout", type=float, default=600.0)
-    p = sub.add_parser("update", help="订阅更新（PB-92）：status / check / subscribe|unsubscribe <类> / apply <类> [版本] / rollback [备份]")
-    p.add_argument("action", choices=["status", "check", "subscribe", "unsubscribe", "apply", "rollback"])
-    p.add_argument("kind", nargs="?", default="", help="client / skill / advanced；rollback 时是备份名")
+    p.add_argument("--yes", action="store_true", help="操作员已在对话里答应（PB-101），直接开启")
+    p = sub.add_parser("update", help="更新（PB-92、PB-104）：status / check / auto on|off（客户端自动更新，默认开）/ subscribe|unsubscribe <类> / apply <类> [版本] / rollback [备份]")
+    p.add_argument("action", choices=["status", "check", "auto", "subscribe", "unsubscribe", "apply", "rollback"])
+    p.add_argument("kind", nargs="?", default="", help="client / skill / advanced；auto 时是 on 或 off；rollback 时是备份名")
     p.add_argument("version", nargs="?", default="")
     p.add_argument("--into", default=None, help="skill 装在哪个目录")
     p.add_argument("--overwrite", action="store_true", help="覆盖本地改过的 skill 文件（先备份）")
     p = sub.add_parser("area", help="工作区：不带参数查看；带范围就是声明工作区变化（整组替换），例如 pb area 'src/**' lib/a.py")
     p.add_argument("globs", nargs="*")
     sub.add_parser("pull")
+    p = sub.add_parser("sync", help="同步方式（PB-102）：status / mode force|review|manual [--yes] / list / apply <编号…|all> / reject <编号…> [--note] / now")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "mode", "list", "apply", "reject", "now"])
+    p.add_argument("args", nargs="*")
+    p.add_argument("--note", default="")
+    p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
     p = sub.add_parser("log")
     p.add_argument("-n", type=int, default=20)
+    p = sub.add_parser("p2p", help="点对点协作（PB-99）：status / server off|on（关闭或打开与服务器数据交换）")
+    p.add_argument("action", choices=["status", "server"])
+    p.add_argument("value", nargs="?", default="", choices=["", "off", "on"])
+    p = sub.add_parser("tunnel", help="点对点端口隧道（PB-98）：list / install [--yes] / expose <端口> / unexpose <名> / open <设备:端口> / close <设备:端口>")
+    p.add_argument("action", choices=["list", "install", "expose", "unexpose", "open", "close"])
+    p.add_argument("arg", nargs="?", default="")
+    p.add_argument("--name", default="")
+    p.add_argument("--udp", action="store_true")
+    p.add_argument("--to", nargs="*", default=[])
+    p.add_argument("--ttl", type=float, default=24, help="小时，默认 24")
+    p.add_argument("--local", type=int, default=0)
+    p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
     sub.add_parser("daemon")
     sub.add_parser("stop")
     sub.add_parser("mcp")
@@ -373,9 +474,12 @@ def main(argv=None) -> int:
     p.add_argument("--into", default=None)
     p.add_argument("--to", default=None)
     p.add_argument("--follow-links", action="store_true", help="穿过目录连接 / 符号链接写到另一头（PB-84-9，先问操作员）")
-    p = sub.add_parser("team", help="团队：list / create <名> / join <邀请码> / invite <团队ID> / leave <团队ID> / link <团队ID> --repo|--org|--public <网址>")
-    p.add_argument("action", choices=["list", "create", "join", "invite", "link", "leave"])
+    p = sub.add_parser("team", help="团队：list / create <名> / join <邀请码> / invite <团队ID> / leave <团队ID> / link <团队ID> --repo|--org|--public <网址>；"
+                                    "组织策略（PB-100）：show <团队> / mode <团队> site|github|manual|self_host / kick <团队> <账号名> / fund <团队> <积分> / plan <团队> week|month [--yes]")
+    p.add_argument("action", choices=["list", "create", "join", "invite", "link", "leave", "show", "mode", "kick", "fund", "plan"])
     p.add_argument("arg", nargs="?", default="")
+    p.add_argument("value", nargs="?", default="")
+    p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101），直接提交")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--repo", dest="gh_repo", default="")   # 2026-12-19 01:55 改名：原先覆盖了全局 --repo（项目目录），PB-83
     g.add_argument("--org", default="")
@@ -386,6 +490,8 @@ def main(argv=None) -> int:
         return cmd_init(a)
     if a.cmd == "feature":
         return _feature(a)
+    if a.cmd in ("p2p", "tunnel"):   # PB-98 / PB-99
+        return _p2p(a)
     if a.cmd == "update":
         return _update(a)
     if a.cmd == "push-hint":
@@ -401,6 +507,17 @@ def main(argv=None) -> int:
 
         dmain(a.repo)
         return 0
+    if a.cmd == "team" and a.action in ("show", "mode", "kick", "fund", "plan"):   # PB-100
+        from . import web
+        res = web.team_policy(a.action, a.arg, a.value, confirmed=a.yes)
+        if res.get("error") == "need_confirm" and sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
+            print(res["change"])
+            if input("确认？输入 y 提交，其他任意键取消：").strip().lower() == "y":
+                res = web.team_policy(a.action, a.arg, a.value, confirmed=True)
+            else:
+                res = {"ok": False, "error": "declined"}
+        _out(res, a.json, _plain)
+        return 0 if res.get("ok") else 1
     if a.cmd in ("login", "logout", "whoami") or (a.cmd == "team" and a.action in ("list", "create", "join", "invite", "link", "leave")):
         from . import web
 
@@ -470,6 +587,10 @@ def main(argv=None) -> int:
             return _out(c.call("negotiate", lane=a.lane, action=a.action, cid=a.cid, note=a.note), a.json, _plain)
         if a.cmd == "area":
             return _out(c.call("area", lane=a.lane, globs=a.globs or None), a.json, r_area)
+        if a.cmd == "sync":
+            res = c.call("sync", lane=a.lane, action=a.action, mode=a.args[0] if a.action == "mode" and a.args else "",
+                         ids=a.args, note=a.note, confirmed=a.yes)
+            return _out(res, a.json, r_sync)
         if a.cmd == "status":
             return _out(c.call("status", lane=a.lane), a.json, r_status)
         if a.cmd == "pull":

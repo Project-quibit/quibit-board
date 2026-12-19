@@ -207,8 +207,16 @@ class Store:
         self.root = None if self.memory else os.path.join(os.path.dirname(os.path.abspath(path)), "teams")
         self.db = _open(path)          # 目录库
         self.db.executescript(DIR_SCHEMA + member.SCHEMA + pools.SCHEMA)
+        if "all_off_at" not in {r[1] for r in self.db.execute("PRAGMA table_info(policy)")}:   # PB-99-7
+            self.db.execute("ALTER TABLE policy ADD COLUMN all_off_at REAL DEFAULT 0")
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(p2p_state)")}
+        for c in ("xpub", "xsig"):   # PBT-2-1
+            if c not in cols:
+                self.db.execute(f"ALTER TABLE p2p_state ADD COLUMN {c} BLOB")
         if "avatar" not in {r[1] for r in self.db.execute("PRAGMA table_info(profiles)")}:   # PBE-39：完整形象
             self.db.execute("ALTER TABLE profiles ADD COLUMN avatar TEXT")
+        if "nick" not in {r[1] for r in self.db.execute("PRAGMA table_info(profiles)")}:     # WEB-63：自己取的名字
+            self.db.execute("ALTER TABLE profiles ADD COLUMN nick TEXT")
         # PB-85：补给以前没有形象的账号（每人各自随机）
         for (acc,) in self.db.execute("SELECT account_id FROM devices UNION SELECT account_id FROM org_members "
                                       "EXCEPT SELECT account FROM profiles WHERE hue IS NOT NULL").fetchall():
@@ -251,6 +259,7 @@ class Store:
         for c in ("repo", "parents", "subject"):      # PBS-33：往期历史
             if c not in cols:
                 t.execute(f"ALTER TABLE git_links ADD COLUMN {c} TEXT")
+        t.execute("CREATE TABLE IF NOT EXISTS p2p_keys (machine TEXT PRIMARY KEY, network TEXT, ct BLOB, by_machine TEXT, at REAL)")   # PBS-41：只存密文
         t.execute("CREATE TABLE IF NOT EXISTS index_ver (v INTEGER)")   # PBS-32：识别规则变了就清掉索引，按新规则补建
         v = t.execute("SELECT v FROM index_ver").fetchone()
         if not v or v[0] != refidx.INDEX_VER:
@@ -617,11 +626,12 @@ class Store:
             ls = t.execute("SELECT path, acquired_at FROM leases WHERE region_id=? AND holder_machine=? AND expires_at>?",
                            (region, mid, now)).fetchall()
             acts = [last_t, ar["t"] if ar else 0, sl["last_bundle_at"] or 0 if sl else 0] + [x["acquired_at"] for x in ls]
-            look = self.db.execute("SELECT hue,style,avatar FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
+            look = self.db.execute("SELECT hue,style,avatar,nick FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
             look = dict(look) if look else None
+            nick = look.pop("nick") if look else None              # WEB-63
             if look:
                 look["avatar"] = json.loads(look["avatar"]) if look.get("avatar") else None   # PBE-39
-            members.append({"appearance": look,"id": mid, "name": d["name"], "account": account_tag(d["account_id"]),   # PBE-33：不可逆标记，不露邮箱前缀
+            members.append({"appearance": look,"id": mid, "name": nick or d["name"], "device": d["name"], "account": account_tag(d["account_id"]),   # PBE-33：不可逆标记，不露邮箱前缀
                             "online": mid in online, "last_action": max(acts) or None,
                             "area": json.loads(ar["globs"]) if ar else [], "slot": bool(sl),
                             "leases": [x["path"] for x in ls][:32], "files": files[:32],
@@ -649,8 +659,66 @@ class Store:
             smoke[module]=[{k:v for k,v in json.loads(raw).items() if k in ("script","result","ms","time")}
                            for raw in (latest,previous) if raw]
         # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80e
-        return {"smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+        sh = member.self_host_state(self.db, org)   # PB-99-7
+        sh["history"] = bool(reg and reg["head_seq"])
+        return {"self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
                 "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits, **view}
+
+    # ---------------------------------------------------------------- 点对点协作（PB-99、PBS-41）
+
+    def self_host(self, region: str) -> dict:
+        return member.self_host_state(self.db, self._org_of(region))
+
+    def p2p_state(self, region: str, machine: str, off: bool, now: float | None = None, xpub=None, xsig=None) -> dict:
+        org = self._org_of(region)
+        member.p2p_report(self.db, org, machine, off, time.time() if now is None else now, xpub, xsig)
+        return {"ok": True, **member.self_host_state(self.db, org)}
+
+    def p2p_offs(self, region: str, machines: list) -> dict:
+        org = self._org_of(region)
+        rows = {r[0]: bool(r[1]) for r in self.db.execute("SELECT machine, server_off FROM p2p_state WHERE org=?", (org,))}
+        return {m: rows.get(m, False) for m in machines}
+
+    def p2p_data(self, region: str) -> None:
+        member.p2p_data(self.db, self._org_of(region))
+
+    def _board_devices(self, region: str) -> dict:
+        org = self._org_of(region)
+        rows = self.db.execute("SELECT d.machine_id, d.pubkey FROM devices d JOIN org_members m ON m.account_id=d.account_id "
+                               "WHERE m.org_id=? AND d.revoked_at IS NULL", (org,)).fetchall()
+        return {r["machine_id"]: bytes(r["pubkey"]) for r in rows if self.scope(r["machine_id"]) in (None, region)}
+
+    def p2p_key_put(self, region: str, machine: str, network: str, wraps: list, now: float | None = None) -> dict:
+        """PBS-41-1：网络密钥由设备生成，这里只存给每台设备的密文。"""
+        if not isinstance(network, str) or not 8 <= len(network) <= 64 or not network.isalnum():
+            raise StoreError("bad network")
+        devs = self._board_devices(region)
+        t = self._t(region)
+        now = time.time() if now is None else now
+        cur = t.execute("SELECT network FROM p2p_keys LIMIT 1").fetchone()
+        if cur and cur["network"] != network:   # 换了网络（轮换）：旧密文全部作废
+            t.execute("DELETE FROM p2p_keys")
+        n = 0
+        for w in wraps[:256]:
+            dev, ct = w.get("dev"), w.get("ct")
+            if dev in devs and isinstance(ct, (bytes, bytearray)) and 0 < len(ct) <= 512:
+                t.execute("INSERT OR REPLACE INTO p2p_keys VALUES (?,?,?,?,?)", (dev, network, bytes(ct), machine, now))
+                n += 1
+        t.commit()
+        return {"ok": True, "stored": n}
+
+    def p2p_key_get(self, region: str, machine: str) -> dict:
+        t = self._t(region)
+        r = t.execute("SELECT network, ct, by_machine FROM p2p_keys WHERE machine=?", (machine,)).fetchone()
+        devs = self._board_devices(region)
+        org = self._org_of(region)
+        names = {x[0]: x[1] for x in self.db.execute("SELECT machine_id, name FROM devices")}
+        xs = {x[0]: (x[1], x[2]) for x in self.db.execute("SELECT machine, xpub, xsig FROM p2p_state WHERE org=?", (org,))}
+        return {"ok": True, "network": r["network"] if r else None, "ct": bytes(r["ct"]) if r else None,
+                "by": r["by_machine"] if r else None, "any": t.execute("SELECT 1 FROM p2p_keys LIMIT 1").fetchone() is not None,
+                "have": [x[0] for x in t.execute("SELECT machine FROM p2p_keys")],
+                "devices": [{"machine": m, "pub": p, "name": names.get(m, ""), "xpub": xs.get(m, (None, None))[0], "xsig": xs.get(m, (None, None))[1]}
+                            for m, p in sorted(devs.items())], **self.self_host(region)}
 
     def enroll_web(self, pubkey: bytes, account: str, name: str) -> str:
         if len(pubkey) != 32:
@@ -730,6 +798,49 @@ class Store:
             return {"mseq": 0, "hash": ZERO32, "frozen": False}
         return {"mseq": r["last_mseq"], "hash": bytes(r["last_hash"]), "frozen": bool(r["frozen"])}
 
+    def chains(self, region: str) -> dict:
+        """每台设备在这份日志里的最大 mseq（PBS-42-2）。"""
+        return {r["machine_id"]: r["last_mseq"] for r in self._t(region).execute(
+            "SELECT machine_id, last_mseq FROM machine_chain WHERE region_id=?", (region,))}
+
+    def start_for(self, region: str, have: dict):
+        """PBT-7-4：第一次连这份日志的设备报自己每台设备收到第几批，从它缺的第一批开始补。返回 (seq, 日志哈希)。"""
+        prev = (0, ZERO32)
+        for r in self._t(region).execute("SELECT seq, machine_id, mseq, h FROM bundles_hot WHERE region_id=? ORDER BY seq", (region,)):
+            n = have.get(r["machine_id"], 0)
+            if not isinstance(n, int) or r["mseq"] > n:
+                break
+            prev = (r["seq"], bytes(r["h"]))
+        return prev
+
+    def host_setup(self, region: str, devices: list, mode: str, manual: list) -> None:
+        """PBT-7：主持本机的库只登记本板设备；名单里没有的设备不能再连。"""
+        if not self._org_of(region):
+            self.region_create(region, "host", "free")
+        self.member_add("host", "member")
+        keep = set()
+        for d in devices:
+            keep.add(self.enroll(bytes(d["pub"]), "member", d.get("name") or d["machine"][:8]))
+        for r in self.db.execute("SELECT machine_id, account_id FROM devices").fetchall():
+            if r["account_id"] == "member" and r["machine_id"] not in keep:
+                self.db.execute("UPDATE devices SET account_id='gone' WHERE machine_id=?", (r["machine_id"],))
+        member.policy(self.db, "host")
+        self.db.execute("UPDATE policy SET mode=?, manual=? WHERE org='host'", (mode, json.dumps(list(manual))))
+
+    def host_author(self, region: str, pk: bytes, name: str, now: float) -> str:
+        """灌进组内日志的批的作者。已离开本板的设备只留名字，不能连。"""
+        from pbcore.objects import machine_id_from_pub
+        mid = machine_id_from_pub(pk)
+        if self.device(mid) is None:
+            self.enroll(pk, "gone", name or mid[:8])
+        self.slot_acquire(region, mid, None, now)
+        return mid
+
+    def machine_rows(self, region: str, machine: str, mseq: int, limit: int = 500) -> list:
+        return self._pushes(self._t(region).execute(
+            "SELECT * FROM bundles_hot WHERE region_id=? AND machine_id=? AND mseq>=? ORDER BY mseq LIMIT ?",
+            (region, machine, mseq, limit)).fetchall())
+
     def hash_at(self, region: str, seq: int):
         if seq == 0:
             return ZERO32
@@ -761,14 +872,27 @@ class Store:
             try:
                 for i in idx:
                     it = items[i]
-                    results[i] = self._accept_one(t, it["region"], it["machine"], it["cb"], now)
+                    results[i] = self._accept_one(t, it["region"], it["machine"], it["cb"], now,
+                                                  rebase=bool(it.get("rebase")), open_chain=bool(it.get("open_chain")),
+                                                  mute=it.get("mute"))
                 self._commit(t)
             except Exception:
                 self._rollback(t)
                 raise
         return results
 
-    def _accept_one(self, db, region: str, machine: str, cb: CheckedBundle, now: float) -> dict:
+    @staticmethod
+    def _base_by_blob(db, region: str, cell: str, items: list) -> int:
+        """PBS-42-5：批里的 base_seq 可能是另一份日志的序号。改按内容找：作者改之前看到的那一版在本日志里是第几批写出来的。"""
+        before = items[0]["before"]
+        q = "after IS NULL" if before is None else "after=?"
+        r = db.execute(f"SELECT MAX(seq) s FROM line_touch WHERE region_id=? AND cell_id=? AND {q}",
+                       (region, cell) if before is None else (region, cell, before)).fetchone()
+        return r["s"] or 0
+
+    def _accept_one(self, db, region: str, machine: str, cb: CheckedBundle, now: float, rebase: bool = False,
+                    open_chain: bool = False, mute=None) -> dict:
+        """mute(设备)：和这台设备撞行时只记附注、不开冲突单，由另一边的协调者开（PBS-42-7）。"""
         dup = self.find_bundle(region, cb.bid)
         if dup:  # PBG-18-1 幂等：重发直接回原 seq
             return {"status": "dup", "seq": dup[0], "h": dup[1]}
@@ -783,9 +907,10 @@ class Store:
             # 同一个 mseq 出现两个不同哈希：分叉（PBG-18-2）
             self._freeze(region, machine, f"mseq {mseq} reused")
             return {"status": "nack", "reason": "fork", "expect": ch["mseq"] + 1}
-        if mseq > ch["mseq"] + 1:
+        fresh = open_chain and ch["mseq"] == 0   # 组内日志：别人补来的批可以从中间开始（PB-99-13）
+        if mseq > ch["mseq"] + 1 and not fresh:
             return {"status": "nack", "reason": "gap", "expect": ch["mseq"] + 1}
-        if prev != ch["hash"]:
+        if prev != ch["hash"] and not fresh:
             self._freeze(region, machine, f"prev mismatch at mseq {mseq}")
             return {"status": "nack", "reason": "fork", "expect": ch["mseq"] + 1}
 
@@ -802,6 +927,8 @@ class Store:
             (region, machine, now)).fetchall()
         fitems = file_items(cb.step_objs)
         for cell, path in cells:
+            if rebase:   # 手册条目格没有内容哈希可对，按没撞处理
+                base_seq = self._base_by_blob(db, region, cell, fitems[cell]) if cell in fitems else reg["head_seq"]
             r = db.execute(
                 "SELECT seq, machine_id FROM cell_touch WHERE region_id=? AND cell_id=? AND seq>? AND machine_id<>? "
                 "ORDER BY seq DESC LIMIT 1", (region, cell, base_seq, machine)).fetchone()
@@ -816,6 +943,7 @@ class Store:
                 # ----2026-12-18 16:20 只有改到同一行才算冲突，同一文件的不同行自动合并 PBG-34e
             if r:
                 concurrent.append([cell, r["seq"]])
+            if r and not (mute and mute(r["machine_id"])):
                 cid = conflict_id(region, cell, r["seq"], seq)
                 db.execute(
                     "INSERT OR IGNORE INTO conflicts VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
@@ -1189,7 +1317,30 @@ class Store:
                                     (region, machine)).fetchone()
         return self._area_view(r) if r else None
 
-    def area_set(self, region: str, machine: str, globs_: list, now: float, cooldown: float) -> dict:
+    def area_overlap(self, region: str, machine: str, globs_: list, online: set, limit: int):
+        """PB-102-5：加上这台后，有没有哪一处被超过 limit 个工作区覆盖。只数在线设备；整个仓库不计。"""
+        if globs_ == ["**"]:
+            return None
+        others = {a["machine"]: a["globs"] for a in self.areas_list(region)
+                  if a["machine"] != machine and a["machine"] in online and a["globs"] != ["**"]}
+        if len(others) < limit:
+            return None
+        marks = [r["path"] for r in self._t(region).execute(
+            "SELECT path FROM cells WHERE region_id=? AND kind='file'", (region,))]
+        for gs in [globs_, *others.values()]:
+            for g in gs:
+                if not any(c in g for c in "*?"):
+                    marks.append(g)
+                elif g.endswith("/**") and not any(c in g[:-3] for c in "*?"):
+                    marks.append(g[:-2] + "\x01")     # 目录范围的样本：还没有文件也能判
+        for p in marks:
+            if any(globs.match(g, p) for g in globs_):
+                hit = [m for m, gs in others.items() if any(globs.match(g, p) for g in gs)]
+                if len(hit) >= limit:
+                    return {"path": p.replace("\x01", "**"), "machines": sorted(hit)}
+        return None
+
+    def area_set(self, region: str, machine: str, globs_: list, now: float, cooldown: float, online=()) -> dict:
         """PB-50：每台机器在一个区域里只有一个当前工作区。每次声明变化都受冷却限制，
         第一次声明和重报相同的值除外。服务器的判定为准。"""
         cur = self.area_get(region, machine)
@@ -1198,6 +1349,10 @@ class Store:
             wait = cooldown - (now - last) if last else 0
             if wait > 0:
                 return {"ok": False, "error": "cooldown", "wait": round(wait, 1), "area": cur}
+            limit = self.cfg.get("area_overlap_max", 4)
+            full = self.area_overlap(region, machine, globs_, set(online), limit)
+            if full:
+                return {"ok": False, "error": "area_full", "limit": limit, **full, "area": cur}
             last = now
         self._t(region).execute(
             "INSERT INTO areas VALUES (?,?,?,?,?) ON CONFLICT(region_id, machine_id) DO UPDATE SET "
