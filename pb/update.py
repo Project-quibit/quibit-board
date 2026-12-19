@@ -89,8 +89,23 @@ def auto_on(d: dict | None = None) -> bool:
     return bool((d or load())["auto"]) and not dev_checkout()
 
 
+# ----2026-12-20 07:38 旧版更新程序不认识新增的目录，升级后缺 pbserver，这里补齐 BH-82s
+def incomplete() -> list:
+    """程序目录里缺哪些部分。0.5.x 的更新程序只认识 pb 和 pbcore。"""
+    return [x for x in CLIENT_DIRS if not os.path.isfile(os.path.join(client_root(), x, "__init__.py"))]
+
+
+def fetchable(version: str) -> bool:
+    """比现在新，或者就是现在这一版但本机文件不全。"""
+    a, b = vtuple(version), vtuple(disk_version())
+    return a > b or (a == b and bool(incomplete()))
+# ----2026-12-20 07:38 旧版更新程序不认识新增的目录，升级后缺 pbserver，这里补齐 BH-82e
+
+
 def due() -> bool:
     d = load()
+    if auto_on(d) and incomplete() and time.time() - d.get("repair_at", 0) >= 3600:
+        return True
     return (any(v == "notify" for v in d["subs"].values()) or auto_on(d)) and time.time() - d["last_check"] >= DAY
 
 
@@ -363,14 +378,14 @@ def stage(fetch=None) -> dict:
     """下载、验签、试加载；通过后存着等空闲时换上。只装更新的、没被跳过的版本。"""
     d = load()
     lt = (d.get("latest") or {}).get("version")
-    if not auto_on(d) or not lt or vtuple(lt) <= vtuple(__version__) or lt == d["skip"]:
+    if not auto_on(d) or not lt or not fetchable(lt) or lt == d["skip"]:
         return {"ok": True, "staged": None}
     err = None
     try:
         rel, data = (fetch or fetch_zip)(None)
         if not signed(rel, _sha(data)):
             err = "发布没有签名"
-        elif vtuple(rel["version"]) <= vtuple(__version__):
+        elif not fetchable(rel["version"]):
             return {"ok": True, "staged": None}
         else:
             err = try_load(data, rel["version"])
@@ -418,7 +433,7 @@ def swap() -> dict:
     try:
         d = load()
         st = d.get("staged")
-        if not st or not auto_on(d) or vtuple(st["version"]) <= vtuple(disk_version()):
+        if not st or not auto_on(d) or not fetchable(st["version"]):
             if st:
                 d.pop("staged", None)
                 save(d)
@@ -441,7 +456,8 @@ def swap() -> dict:
             save(d)
             return r
         d = load()
-        d["just"] = {"from": frm, "to": st["version"], "notes": st["notes"], "t": int(time.time())}
+        if frm != st["version"]:                   # 只是补齐文件时不说「已更新」
+            d["just"] = {"from": frm, "to": st["version"], "notes": st["notes"], "t": int(time.time())}
         save(d)
         try:
             os.unlink(st["path"])
@@ -470,6 +486,9 @@ def welcome(seen: dict) -> str | None:
         return (f"客户端已自动更新：{j['from']} → {j['to']}。请转告操作员。更新说明：{j['notes'].strip()[:200]}……"
                 f"不合适可以 pb update rollback 回退，pb update auto off 关闭自动更新。"
                 f"重开 agent 会话后才看得到新工具；skill 没有自动换，需要时 pb update apply skill|advanced --into <目录>")
+    miss = incomplete()
+    if miss and not auto_on(d) and not dev_checkout():
+        return (f"客户端文件不全（缺 {'、'.join(miss)}），点对点协作时当不了主持。请转告操作员，答应后执行 pb update apply client 补齐")
     if auto_on(d) and not d.get("auto_told"):
         d["auto_told"] = True
         save(d)

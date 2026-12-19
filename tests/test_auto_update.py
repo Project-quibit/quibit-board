@@ -137,6 +137,24 @@ def test_stage_swap_rollback_skip(home, monkeypatch):
     assert U.stage(fetch=lambda v: (release("0.9.1", z2), z2))["staged"] == "0.9.1"     # 更新的版本照常
 
 
+def test_repair_missing_dir(home):
+    """BH-82：0.5.x 升上来缺 pbserver，用同一版的包补齐；齐了就不再取。"""
+    cur = U.__version__
+    z = pack(home, cur)
+    d = U.load()
+    d["latest"]["version"] = cur
+    U.save(d)
+    get = lambda v: (release(cur, z), z)
+    assert U.stage(fetch=get)["staged"] is None and not U.incomplete()
+    shutil.rmtree(os.path.join(home, "pbserver"))
+    assert U.incomplete() == ["pbserver"] and U.due()
+    U.set_auto(False)
+    assert "pbserver" in U.welcome({})
+    U.set_auto(True)
+    assert U.stage(fetch=get)["staged"] == cur and U.swap()["ok"]
+    assert not U.incomplete() and not U.due() and "just" not in U.load()
+
+
 def test_daemon_updates_itself_when_idle(tmp_path):
     """真进程：守护进程从假发布源下载 0.9.0，声明中不动，空闲后换上并重启，第一个 agent 收到说明。"""
     root = tmp_path / "client"

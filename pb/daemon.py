@@ -1026,7 +1026,12 @@ class Daemon:
 
     @staticmethod
     def _check_update():
-        res = update.check()
+        miss = update.incomplete()
+        if miss:
+            d = update.load()
+            d["repair_at"] = time.time()
+            update.save(d)
+        res = update.check(force=bool(miss))
         st = update.stage()
         return {**res, "stage": st}
 
