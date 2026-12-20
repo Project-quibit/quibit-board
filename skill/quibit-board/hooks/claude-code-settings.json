@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pb chat wait --own --hook --timeout 1800",
+            "timeout": 1860
+          }
+        ]
+      }
+    ]
+  }
+}

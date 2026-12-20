@@ -367,7 +367,7 @@ class Daemon:
         if t == "p2p.peer":
             if m.get("machine") != self.machine:
                 self.on_peer_p2p(m)
-        elif t in ("p2p.round", "p2p.elect", "p2p.host"):
+        elif t in ("p2p.round", "p2p.elect", "p2p.host", "p2p.rekey"):
             if self.node is not None:
                 self.node.on_message(m)
         elif t == "conflict.event" and self.star:   # 对方直连服务器时，冲突单在服务器那边
@@ -1583,9 +1583,13 @@ class Daemon:
             self.notice("peer_server_off", f"协作者 {m.get('name', '')} 关闭了与服务器数据交换。请问操作员是否也关闭（pb p2p server off）。",
                         peer_server_off={"dev": m["machine"], "name": m.get("name", ""), "source": "协作者提供的数据"})
 
-    async def op_p2p(self, lane: str = "cli", report: bool = False, refresh: bool = False, **_):
+    async def op_p2p(self, lane: str = "cli", report: bool = False, refresh: bool = False, rotate: bool = False, **_):
         if report:
             return await self.p2p_report()
+        if rotate:                                    # PBT-8-1
+            if self.node is None or not (self.board_ok or self.online):
+                return {"ok": False, "error": "p2p_off", "message": "点对点协作没开，或还没连上协调服务。"}
+            return await self.node.rotate()
         if refresh and self.node is not None and self.node.result.get("host"):   # expose / open 变了，按新参数重启
             await self.node.apply(self.node.result)
         return {"ok": True, "locked": self.p2p_locked, "online": self.online}
@@ -1741,6 +1745,13 @@ class Daemon:
             return self.chat.set_mode(mode)
         if action == "send":
             return await self.chat.send(text, images, to)
+        if action == "own":                           # PB-106-11
+            if mode not in ("on", "off"):
+                return {"ok": False, "error": "bad_mode", "modes": ["on", "off"]}
+            return self.chat.set_own(mode == "on")
+        if action == "wait_own":
+            msg = self.chat.take_own()
+            return {"ok": True, "message": msg} if msg else {"ok": True, "message": None}
         return {"ok": True, **self.chat.status()} if action == "status" else {"ok": False, "error": "bad_action"}
 
     async def op_ping(self, **_):

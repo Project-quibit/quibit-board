@@ -69,6 +69,9 @@ class Node:
         elif m["t"] == "p2p.host":
             self.hosts[m["machine"]] = {"port": m["port"], "spk": bytes(m["spk"])}
             self.told.set()
+        elif m["t"] == "p2p.rekey":                   # PBT-8-3：有人换了网络密钥，按当前角色重新取钥重连
+            if self.result.get("host"):
+                asyncio.get_running_loop().create_task(self._reapply())
         elif m.get("term") == self.term:
             box = self.commits if m.get("phase") == "commit" else self.reveals
             box[m["machine"]] = bytes(m["v"])
@@ -156,6 +159,30 @@ class Node:
 
     # ---------------------------------------------------------------- 密钥（PBT-2-1）
 
+    async def _reapply(self):
+        try:
+            await self.apply(self.result)
+        except Exception:
+            log.exception("p2p rekey failed")
+
+    async def rotate(self) -> dict:
+        """PBT-8-1：本机生成新网络密钥，给板上每台签名核对通过的设备各加密一份。"""
+        r = await self.sig.request({"t": "p2p.key_get", "region": self.d.region}, timeout=5)
+        if not r.get("ok", True):
+            return {"ok": False, "error": r.get("error") or "key_get_failed"}
+        net = p2pkey.new_network()
+        devs = [dict(x, pub=bytes(x["pub"]), xpub=bytes(x["xpub"]) if x.get("xpub") else None,
+                     xsig=bytes(x["xsig"]) if x.get("xsig") else None) for x in r.get("devices", [])]
+        wr = p2pkey.wraps_for(net, devs)
+        if not any(w["dev"] == self.d.machine for w in wr):
+            return {"ok": False, "error": "no_own_key", "message": "本机还没向服务器报告点对点公钥，先开启 p2p 并上线一次。"}
+        res = await self.sig.request({"t": "p2p.key_put", "region": self.d.region, "network": net["network"], "wraps": wr}, timeout=5)
+        if not res.get("ok"):
+            return {"ok": False, "error": res.get("error") or "key_put_failed"}
+        if self.result.get("host"):
+            asyncio.get_running_loop().create_task(self._reapply())
+        return {"ok": True, "devices": len(wr), "skipped": len(devs) - len(wr)}
+
     async def devices(self) -> list:
         r = await self.sig.request({"t": "p2p.key_get", "region": self.d.region}, timeout=5)
         return [dict(x, pub=bytes(x["pub"])) for x in r.get("devices", [])]
@@ -176,6 +203,9 @@ class Node:
         devs = [dict(x, pub=bytes(x["pub"]), xpub=bytes(x["xpub"]) if x.get("xpub") else None,
                      xsig=bytes(x["xsig"]) if x.get("xsig") else None) for x in r.get("devices", [])]
         have = set(r.get("have") or []) if r.get("network") == net["network"] else set()
+        if create and have - {x["machine"] for x in devs}:   # PBT-8-2：持有当前密钥的设备有的已不在板上，主持换一把
+            net, have = p2pkey.new_network(), set()
+            self.d.notice("p2p", "有设备离开了协作板，已自动更换点对点网络密钥")
         missing = [x for x in devs if x["machine"] not in have]
         if missing:
             wr = p2pkey.wraps_for(net, missing)

@@ -79,7 +79,33 @@ const isNonCode = (f) => NONCODE.test(f);
 const SUB_AT = 30, SUB_MAX = 8, SUB_MIN = 3;
 // 自动分子模块：先按第一层目录分；某组仍多于 SUB_AT 个且有下级目录就再往下拆一层；
 // 组数超过 SUB_MAX 时把最小的几组并成「其他」；根目录散文件单独一组放最后
-function splitSubs(files) {
+// PB-43-5：按目录拆不开时按文件之间的引用聚类（标签传播），最多 SUB_MAX 组；孤立和太小的并进「（其他）」
+function refGroups(files, root, refs) {
+  if (!refs || !refs.length) return [];
+  const idx = new Map(files.map((f, i) => [root + f, i])), nb = files.map(() => new Map());
+  refs.forEach(([a, b]) => { const i = idx.get(a), j = idx.get(b); if (i == null || j == null || i === j) return;
+    nb[i].set(j, (nb[i].get(j) || 0) + 1); nb[j].set(i, (nb[j].get(i) || 0) + 1); });
+  const lab = files.map((_, i) => i);
+  for (let it = 0; it < 12; it++) {
+    let changed = false;
+    files.forEach((_, i) => { if (!nb[i].size) return; const w = new Map();
+      nb[i].forEach((n, j) => w.set(lab[j], (w.get(lab[j]) || 0) + n));
+      const best = [...w].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0][0];
+      if (best !== lab[i]) { lab[i] = best; changed = true; } });
+    if (!changed) break;
+  }
+  const by = new Map(); files.forEach((f, i) => { const k = nb[i].size ? lab[i] : -1; if (!by.has(k)) by.set(k, []); by.get(k).push(f); });
+  let list = [...by].filter(([k, fs]) => k >= 0 && fs.length >= SUB_MIN).sort((x, y) => y[1].length - x[1].length).map(([, fs]) => fs);
+  const rest = files.filter(f => !list.slice(0, SUB_MAX - 1).some(fs => fs.includes(f)));
+  list = list.slice(0, SUB_MAX - 1);
+  if (list.length < 2 && !(list.length === 1 && rest.length)) return [];
+  const base = (f) => f.split('/').pop();
+  return [...list.map((fs, j) => ({ k: '@' + j, fs, name: `引用组 ${j + 1}（${base([...fs].sort((a, b) => a.length - b.length)[0])} 等）` })),
+    ...(rest.length ? [{ k: '*', fs: rest }] : [])];
+}
+function splitSubs(files, how = 'auto', root = '', refs = null) {
+  if (how === 'none') return [];
+  if (how === 'refs') { const g = refGroups(files, root, refs); return g.map((x, j) => ({ name: x.k === '*' ? '（其他）' : x.name, files: x.fs, j })); }
   const key = (f, depth) => { const p = f.split('/'); return p.length > depth ? p.slice(0, depth).join('/') : '.'; };
   let groups = new Map(); files.forEach(f => { const k = key(f, 1); if (!groups.has(k)) groups.set(k, { k, depth: 1, fs: [] }); groups.get(k).fs.push(f); });
   for (let changed = true; changed;) {
@@ -98,22 +124,42 @@ function splitSubs(files) {
     list.forEach(g => (g.k !== '.' && (g.fs.length < SUB_MIN || keep.length >= SUB_MAX - 2) ? rest : keep).push(g));
     if (rest.length > 1) list = [...keep, { k: '*', fs: rest.flatMap(g => g.fs) }]; else list = [...keep, ...rest];
   }
+  if (list.length < 2 && how === 'auto') {                              // 文件都在同一层：改按引用聚类
+    const g = refGroups(files, root, refs); if (g.length) return g.map((x, j) => ({ name: x.k === '*' ? '（其他）' : x.name, files: x.fs, j }));
+  }
   return list.map((g, j) => ({ name: g.k === '.' ? '（根目录）' : g.k === '*' ? '（其他）' : g.k.replace(/\/…$/, '') + '/', files: g.fs, j }));
 }
+// PB-43-5：子模块索引、折叠状态（存在本浏览器）、子模块在画布上的位置
+const SUB_BY = {};
+const FOLDED = new Set((() => { try { return JSON.parse(localStorage.getItem('pb.fold') || '[]'); } catch (e) { return []; } })());
+const saveFold = () => { try { localStorage.setItem('pb.fold', JSON.stringify([...FOLDED].slice(-200))); } catch (e) {} };
+const SUB_HOW = { auto: '自动', dir: '按目录', refs: '按引用', none: '不分' };
+function subObj(id) {
+  const r = SUB_BY[id]; if (!r) return null;
+  const m = r.m; if (!m.subs || m.folded || !m.subs.includes(r.s)) return m;
+  return { id, x: m.x + 10 + (r.s.j % 2) * 110, y: m.y + 56 + Math.floor(r.s.j / 2) * 40, w: 104, h: 32, sub: true, parent: m };
+}
+const parentOf = (id) => (SUB_BY[id] ? SUB_BY[id].m.id : id);
+const rangeHas = (t, id) => (t.range || []).some(r => r === id || parentOf(r) === id);
 // ----2026-12-19 00:01 动态更新真实模块 BH-80s
 function prepareCodeModule(m,i) {
   m.hue = Math.round((205 + i * 137.508) % 360);
-  m.w = W; m.h = H;
-  if (m.files[1].length > SUB_AT) {
-    m.subs = splitSubs(m.files[1]).map(s => ({ ...s, id: m.id + '/' + s.name, noncode: s.files.filter(isNonCode).length > s.files.length * 0.6 }));
-    const rows = Math.ceil(m.subs.length / 2); m.w = 236; m.h = 58 + rows * 40;
+  m.w = W; m.h = H; m.subs = null; m.folded = false;
+  const how = (window.PB_LAYOUT || {})['subs:' + m.id] || 'auto';     // PB-43-5：板上保存的划分方式
+  if (m.files[1].length > SUB_AT || (how !== 'auto' && how !== 'none' && m.files[1].length >= 2 * SUB_MIN)) {
+    const subs = splitSubs(m.files[1], how, m.files[0] || '', window.PB_FILE_REFS);
+    if (subs.length >= 2) m.subs = subs.map(s => ({ ...s, id: m.id + '/' + s.name, noncode: s.files.filter(isNonCode).length > s.files.length * 0.6 }));
   }
+  (m.subs || []).forEach(s => { SUB_BY[s.id] = { m, s }; });
+  if (m.subs && FOLDED.has(m.id)) m.folded = true;
+  if (m.subs && !m.folded) { const rows = Math.ceil(m.subs.length / 2); m.w = 236; m.h = 58 + rows * 40; }
 }
 CODE_MODS.forEach(prepareCodeModule);
 // ----2026-12-19 00:01 动态更新真实模块 BH-80e
 // 自动排版（PB-52-8，2026-12-18 16:55 改为星型）：越多人同时在改、接口越多、越复杂的代码模块越靠中间；
 // 非代码（美术、文档、HF 桶）放最外圈，摆在与它相连的模块的方向上；最后把重叠的框推开
-function autoLayout(mods, edges) {
+function isTall() { const c = document.getElementById('cv'), r = c && c.getBoundingClientRect(); return !!r && r.height > r.width; }   // 同 portrait()，载入时还没定义
+function autoLayout(mods, edges, tall = isTall()) {                   // PBE-50：竖屏时纵向排开
   const by = Object.fromEntries(mods.map(m => [m.id, m])), nb = Object.fromEntries(mods.map(m => [m.id, new Set()]));
   edges.forEach(e => { if (by[e.a] && by[e.b]) { nb[e.a].add(e.b); nb[e.b].add(e.a); } });
   const editors = (m) => new Set([...(m.work || []).map(w => w[0]), ...TASKS_SEED.filter(t => (t.range || []).includes(m.id) && t.claimer).map(t => t.claimer),
@@ -136,7 +182,8 @@ function autoLayout(mods, edges) {
   const ang = {};
   order.forEach((id, k) => { const a = -Math.PI / 2 + 2 * Math.PI * k / order.length; ang[id] = a; });
   ang[hub.id] = null;
-  const place = (m, a, rad) => { m.x = C[0] + Math.cos(a) * rad - (m.w || W) / 2; m.y = C[1] + Math.sin(a) * rad * 0.82 - (m.h || H) / 2; };
+  const kx = tall ? 0.5 : 1, ky = tall ? 1.5 : 0.82;
+  const place = (m, a, rad) => { m.x = C[0] + Math.cos(a) * rad * kx - (m.w || W) / 2; m.y = C[1] + Math.sin(a) * rad * ky - (m.h || H) / 2; };
   place(hub, 0, 0); order.forEach(id => place(by[id], ang[id], r1));
   // 外圈：朝着相连模块的平均方向
   const r2 = r1 + Math.max(...mods.map(span)) * 0.9 + 40;
@@ -145,7 +192,7 @@ function autoLayout(mods, edges) {
     let a = ns.length ? Math.atan2(ns.reduce((s, id) => s + Math.sin(ang[id]), 0), ns.reduce((s, id) => s + Math.cos(ang[id]), 0)) : 2 * Math.PI * k / other.length;
     ang[m.id] = a; place(m, a, r2);
   });
-  if (edges.some(e => by[e.a] && by[e.b])) refineLayout(mods.filter(m => nb[m.id].size || m === hub), edges.filter(e => by[e.a] && by[e.b]), by);   // PBE-34；没连线的另放（PBE-36）
+  if (edges.some(e => by[e.a] && by[e.b])) refineLayout(mods.filter(m => nb[m.id].size || m === hub), edges.filter(e => by[e.a] && by[e.b]), by, LAYOUT_DIM, tall);   // PBE-34；没连线的另放（PBE-36）
   // 推开重叠：矩形两两检查，沿重叠较小的方向各让一半；中心模块不动
   const G = 36;
   for (let it = 0; it < 120; it++) {
@@ -169,7 +216,10 @@ function autoLayout(mods, edges) {
     const cw = Math.max(...lone.map(m => m.w || W)) + 24, ch = Math.max(...lone.map(m => m.h || H)) + 24;
     const rows = Math.max(1, Math.floor((my1 - my0) / ch)), cols = Math.ceil(lone.length / rows);
     lone.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'code' ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
-    lone.forEach((m, k) => { m.x = mx + 120 + Math.floor(k / rows) * cw; m.y = my0 + (k % rows) * ch; m.z = 0; m.lone = true; });
+    if (tall) {                                                         // PBE-50：竖屏时码放在主图下方
+      const mx0 = Math.min(...main.map(m => m.x)), per = Math.max(1, Math.floor((mx - mx0) / cw));
+      lone.forEach((m, k) => { m.x = mx0 + (k % per) * cw; m.y = my1 + 120 + Math.floor(k / per) * ch; m.z = 0; m.lone = true; });
+    } else lone.forEach((m, k) => { m.x = mx + 120 + Math.floor(k / rows) * cw; m.y = my0 + (k % rows) * ch; m.z = 0; m.lone = true; });
     void cols;
   }
   // ----2026-12-19 03:15 没连线的模块散在主图里 PBE-36e
@@ -179,7 +229,7 @@ function autoLayout(mods, edges) {
 // ----2026-12-19 03:00 按连线排版：力导向收拢 + 对换减少交叉 PBE-34s
 // PBE-35：排版按维数计算，现在画 2 维（LAYOUT_DIM=2），以后三维化只改成 3 并换渲染层；模块都带 z（2 维时为 0）
 const LAYOUT_DIM = 2;
-function refineLayout(mods, edges, by, dim = LAYOUT_DIM) {
+function refineLayout(mods, edges, by, dim = LAYOUT_DIM, tall = false) {
   const n = mods.length, idx = new Map(mods.map((m, i) => [m.id, i])), D = [...Array(dim).keys()];
   const sq = (k) => Math.sin(k * 2.399963) * 40;                      // 第三维的确定性初值（黄金角），不用随机数
   const P = mods.map((m, i) => D.map(d => d === 0 ? m.x + (m.w || W) / 2 : d === 1 ? m.y + (m.h || H) / 2 : (m.z ?? sq(i + d))));
@@ -187,7 +237,7 @@ function refineLayout(mods, edges, by, dim = LAYOUT_DIM) {
   const E = edges.map(e => [idx.get(e.a), idx.get(e.b), Math.log2(2 + (parseInt(e.label) || 1))]);
   const gap = 70, deg = mods.map(() => 0); E.forEach(([a, b]) => { deg[a]++; deg[b]++; });
   const sub = (a, b) => D.map(d => a[d] - b[d]), len = (v) => Math.hypot(...v) || 0.01;
-  const squash = D.map(d => d === 1 ? 1.3 : 1);                       // 屏幕偏宽：纵向收得更紧
+  const squash = D.map(d => d === (tall ? 0 : 1) ? (tall ? 3 : 1.3) : 1);   // 屏幕偏宽：纵向收得更紧；竖屏反过来（PBE-50）
   for (let it = 0, T = 60; it < 300; it++, T *= 0.985) {
     const F = P.map(() => D.map(() => 0));
     const c = D.map(d => P.reduce((s, p) => s + p[d], 0) / n);
@@ -322,16 +372,16 @@ const cvr = () => $('cv').getBoundingClientRect();
 const portrait = () => { const r = cvr(); return r.height > r.width; };   // PBE-47：画布高大于宽算竖屏
 const w2c = (wx, wy) => { const r = cvr(); return [r.left + vx + wx * vs, r.top + vy + wy * vs]; };
 const c2w = (cx, cy) => { const r = cvr(); return [(cx - r.left - vx) / vs, (cy - r.top - vy) / vs]; };
-const viewIds = (ids) => mode === 'manual' ? [...new Set(ids.map(c => CODE2DOC[c]).filter(Boolean))] : ids;
+const viewIds = (ids) => mode === 'manual' ? [...new Set(ids.map(c => CODE2DOC[c] || CODE2DOC[parentOf(c)]).filter(Boolean))] : ids;
 const CODE_BY = Object.fromEntries(CODE_MODS.map(m => [m.id, m]));
-const nameOf = (id) => (byId[id] || CODE_BY[id] || DOC_COLS.find(c => c.id === id))?.name || id || "未分类";
+const nameOf = (id) => SUB_BY[id] ? SUB_BY[id].m.name + ' / ' + SUB_BY[id].s.name : (byId[id] || CODE_BY[id] || DOC_COLS.find(c => c.id === id))?.name || id || "未分类";
 function viewMod(m) {
   if (mode === 'git') return byId['wip-' + m.k] || byId['c:' + window.PB_REPO.branches.main];
   if (mode === 'manual') { const e = byId[m.entry]; return (e && !e.hidden) ? e : byId[CODE2DOC[m.mod]]; }   // 条目被折叠时绕整份手册
-  return byId[m.mod];
+  return byId[m.mod] || subObj(m.mod);                                 // PB-43-5：绕具体子模块悬浮
 }
 function boxFor(ids) {
-  const ms = ids.map(id => byId[id]).filter(Boolean).map(boxOf);      // PBE-43：矩阵 / 弦图里按视图中的位置
+  const ms = ids.map(id => byId[id] || (altOn() ? byId[parentOf(id)] : subObj(id))).filter(Boolean).map(boxOf);      // PBE-43：矩阵 / 弦图里按视图中的位置；PB-43-5：子模块范围
   if (!ms.length) return { x0: 0, y0: 0, x1: 10, y1: 10 };
   return { x0: Math.min(...ms.map(m => m.x)) - 18, y0: Math.min(...ms.map(m => m.y)) - 30, x1: Math.max(...ms.map(m => m.x + (m.w || W))) + 18, y1: Math.max(...ms.map(m => m.y + (m.h || H))) + 18 };
 }
@@ -590,13 +640,22 @@ function drawBoard0() {
       mk('rect',{class:'areaFlag',x:-18,y,width:18,height:22,rx:4,fill:a.color},g);
       mk('text',{x:-9,y:y+15,'text-anchor':'middle',fill:'#11131c','font-weight':700,'font-size':13},g).textContent = a.key;
     });
-    mk('text', { class: 'k', x: 14, y: 46 }, g).textContent = KIND_NAME[m.kind] + ' · ' + m.files[1].length + ' 个文件' + (m.subs ? ` · 自动分为 ${m.subs.length} 个子模块` : '');
+    mk('text', { class: 'k', x: 14, y: 46 }, g).textContent = KIND_NAME[m.kind] + ' · ' + m.files[1].length + ' 个文件' + (m.subs ? ` · ${m.folded ? '已折叠' : '分为'} ${m.subs.length} 个子模块` : '');
+    if (m.subs) {                                                       // PB-43-5：右上角小三角折叠 / 展开
+      const fg = mk('g', { class: 'fold', transform: `translate(${m.w - 26} 8)` }, g);
+      mk('rect', { width: 20, height: 20, rx: 5 }, fg);
+      mk('path', { d: m.folded ? 'M7 5L14 10L7 15Z' : 'M5 7L15 7L10 14Z' }, fg);
+      mk('title', {}, fg).textContent = m.folded ? '展开子模块' : '折叠子模块';
+      fg.addEventListener('mousedown', (ev) => ev.stopPropagation());
+      fg.addEventListener('dblclick', (ev) => ev.stopPropagation());
+      fg.addEventListener('click', (ev) => { ev.stopPropagation(); toggleFold(m); });
+    }
     if (m.kind === 'code') {   // PB-52-14：冒烟测试状态，轻量客户端上报（smoke_report）
       const sm = m.smoke || { state: 'none', runs: [] }, nf = sm.runs.filter(x => x.result === 'fail').length, np = sm.runs.filter(x => x.result === 'pass').length;
       const txt = { built: `冒烟 ✓ ${np}/${sm.runs.length} · 构建完成`, failed: `冒烟 ✗ ${nf} 个失败`, testing: `冒烟测试中 ${np}/${sm.runs.length}`, none: '未做冒烟测试' }[sm.state];
-      mk('text', { class: 'smoke ' + sm.state, x: m.w - 12, y: m.subs ? 46 : m.h - 12, 'text-anchor': 'end' }, g).textContent = m.subs ? txt.split(' · ')[0] : txt;
+      mk('text', { class: 'smoke ' + sm.state, x: m.w - 12, y: m.subs && !m.folded ? 46 : m.h - 12, 'text-anchor': 'end' }, g).textContent = m.subs ? txt.split(' · ')[0] : txt;
     }
-    (m.subs || []).forEach(s => {
+    (m.folded ? [] : m.subs || []).forEach(s => {
       const sx = 10 + (s.j % 2) * 110, sy = 56 + Math.floor(s.j / 2) * 40;
       const sg = mk('g', { class: 'sub', transform: `translate(${sx} ${sy})` }, g);
       mk('rect', { width: 104, height: 32, rx: 7 }, sg);
@@ -611,6 +670,29 @@ function drawBoard0() {
     g.addEventListener('mouseleave', () => { if (!m.pinned) $('panel').classList.remove('on'); });
   });
   layoutEdges(); renderRanges();
+}
+function toggleFold(m) {
+  if (m.folded) FOLDED.delete(m.id); else FOLDED.add(m.id);
+  saveFold(); prepareCodeModule(m, CODE_MODS.indexOf(m)); drawBoard();
+}
+// PB-43-5：模块面板里改子模块划分；实时大屏经主页存到协调服务，演示页只在本页
+async function setSubsHow(m, how) {
+  const key = 'subs:' + m.id;
+  if (LIVE) {
+    if (!window.PBSetLayout) return say('现在改不了子模块划分');
+    const ok = await window.PBSetLayout(key, how);
+    if (!ok) return say('没存上：只有板上成员能改，或稍后再试');
+  }
+  window.PB_LAYOUT = Object.assign({}, window.PB_LAYOUT || {}); if (how === 'auto') delete window.PB_LAYOUT[key]; else window.PB_LAYOUT[key] = how;
+  prepareCodeModule(m, CODE_MODS.indexOf(m)); drawBoard(); showPanel(m, true);
+  say(`「${m.name}」的子模块改为${SUB_HOW[how]}` + (LIVE ? '，全板都会看到' : '（演示页只在本页生效）'));
+}
+// PB-43-5：实时大屏的任务范围如果正好是某个模块里的几个子目录，就记成子模块
+function subRangeOf(globs) {
+  const dirs = (globs || []).map(g => String(g).replace(/\*\*$/, '').replace(/\*$/, ''));
+  if (!dirs.length || dirs.some(d => !d.endsWith('/'))) return null;
+  const hit = dirs.map(d => { for (const m of CODE_MODS) for (const s of m.subs || []) if ((m.files[0] || '') + s.name === d) return s.id; return null; });
+  return hit.every(Boolean) && new Set(hit.map(parentOf)).size === 1 ? [...new Set(hit)] : null;
 }
 function drawManual() {
   layoutManual();
@@ -671,6 +753,12 @@ function showPanel(m, pin) {
     sub.appendChild(x);
   });
   li.appendChild(sub); ul.appendChild(li); p.appendChild(ul);
+  if (m.kind === 'code' && mode === 'code' && m.files[1].length >= 2 * SUB_MIN) {   // PB-43-5
+    const cur = (window.PB_LAYOUT || {})['subs:' + m.id] || 'auto', row = div('meta subhow', '子模块：');
+    Object.entries(SUB_HOW).forEach(([k, label]) => { const b = document.createElement('button'); b.textContent = label; b.className = k === cur ? 'on' : '';
+      b.onclick = (ev) => { ev.stopPropagation(); if (k !== cur) setSubsHow(m, k); }; row.appendChild(b); });
+    p.appendChild(row);
+  }
   const sm = m.smoke;
   if (m.kind === 'code' && sm) {
     const hd = { built: '冒烟测试：构建完成，下面是用过的脚本', failed: '冒烟测试：有失败', testing: '冒烟测试：进行中', none: '冒烟测试：还没有' }[sm.state];
@@ -893,10 +981,16 @@ function endSel() {
   if (Math.min(b.w,b.h) < Math.max(4,Math.min(12,12*vs))) return;
   if (LIVE) return liveRO();
   if (mode !== 'code') return say('任务范围在「代码模块」模式下画（手册和 git 模式只看）');
-  const ids = [...new Set(selMods(b).map(m => m.id))];
+  const hits = selMods(b);
+  let ids = [...new Set(hits.map(m => m.id))], subs = false;
+  if (hits.length === 1 && hits[0].subs && !hits[0].folded) {          // PB-43-5：框只罩住某模块里的几个子模块
+    const m = hits[0], r = cvr(), w0 = (b.x - r.left - vx) / vs, h0 = (b.y - r.top - vy) / vs, w1 = w0 + b.w / vs, h1 = h0 + b.h / vs;
+    const inner = m.subs.filter(s => { const q = subObj(s.id); return q.x < w1 && q.x + q.w > w0 && q.y < h1 && q.y + q.h > h0; });
+    if (h0 > m.y + 50 && inner.length && inner.length < m.subs.length) { ids = inner.map(s => s.id); subs = true; }
+  }
   if (!ids.length) return say('框里没有模块，没有建任务');
-  const tk = { id: newId(), title: '新任务（拖框画出的范围）', desc: '范围：' + ids.map(i => byId[i] ? byId[i].name : i).join('、'), state: 'pending', poster: 'me', range: ids, src: 'auto' };
-  TASKS.unshift(tk); renderTasks(); renderRanges(); toast(`画出范围 → ${tk.id}（${ids.length} 个模块），拖形象进框就能指派`);
+  const tk = { id: newId(), title: '新任务（拖框画出的范围）', desc: '范围：' + ids.map(nameOf).join('、'), state: 'pending', poster: 'me', range: ids, src: 'auto' };
+  TASKS.unshift(tk); renderTasks(); renderRanges(); toast(`画出范围 → ${tk.id}（${ids.length} 个${subs ? '子模块' : '模块'}），拖形象进框就能指派`);
 }
 window.addEventListener('mousemove', (e) => {
   if (adrag) return dragAvatarMove(e);
@@ -1131,7 +1225,7 @@ function taskBoxAt(x, y) { const p = taskPick(x, y); return p && p.t; }
 // 点在模块上时：放大看时模块赢；缩到 TASK_FIRST_AT 以下任务赢，先选范围里含这个模块的任务（范围最小的）
 function taskOverMod(x, y, m) {
   if (vs >= TASK_FIRST_AT || mode === 'git') return null;
-  const own = TASKS.filter(t => t.range && !t.unlisted && m && t.range.includes(m.id)).sort((a, b) => a.range.length - b.range.length);
+  const own = TASKS.filter(t => t.range && !t.unlisted && m && rangeHas(t, m.id)).sort((a, b) => a.range.length - b.range.length);
   return own[0] || taskBoxAt(x, y);
 }
 // ----2026-12-19 01:55 重叠的大框也能点到；缩小时任务优先于模块 PB-58-5e
@@ -1319,6 +1413,7 @@ function updateLiveModules(mods, edges, docs, probe) {
   STATIC_EDGES.length = 0; STATIC_EDGES.push(...(edges || [])); PROBE_EDGES.length = 0; PROBE_EDGES.push(...(probe || []));
   CODE_MODS.length=0;
   for(const key of Object.keys(CODE_BY)) delete CODE_BY[key];
+  for(const key of Object.keys(SUB_BY)) delete SUB_BY[key];
   mods.forEach((m,i)=>{
     const node={...m, files:[m.root,m.files]};
     prepareCodeModule(node,i);
@@ -1351,12 +1446,14 @@ const later = (fn) => (...a) => { if (!pressing) return fn(...a); held.delete(fn
 addEventListener('pointerdown', () => { pressing = true; }, true);
 ['pointerup', 'pointercancel'].forEach(t => addEventListener(t, () => { pressing = false; if (held.size) setTimeout(() => { if (pressing) return; const q = [...held]; held.clear(); q.forEach(([fn, a]) => fn(...a)); }); }, true));
 // ----2026-12-20 20:40 按住鼠标时轮询不重画，松开再补画 PBE-27-5e
-if (LIVE) window.PBLiveHooks = { updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges: later(renderRanges), drawBoard: later(drawBoard), ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
+if (LIVE) window.PBLiveHooks = { subRangeOf, updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges: later(renderRanges), drawBoard: later(drawBoard), ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
 drawBoard(); renderTasks();
 fitView();
 window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });
 { let wasP = portrait();                                              // PBE-47：跨过横竖屏界线时重画 git 树和手册
-  window.addEventListener('resize', () => { const p = portrait(); if (p === wasP) return; wasP = p; if (mode === 'git' || mode === 'manual') { drawBoard(); fitView(); } }); }
+  window.addEventListener('resize', () => { const p = portrait(); if (p === wasP) return; wasP = p;
+    if (mode === 'code') autoLayout(CODE_MODS, CODE_EDGES, p);          // PBE-50：代码模块图也跟着横竖重排
+    drawBoard(); fitView(); }); }
 Object.values(M).forEach(m => { const g = freeGoal(m, 0); m.x = m.ax = g[0]; m.y = m.ay = g[1]; });
 
 // ---------- 个人形象编辑 ----------

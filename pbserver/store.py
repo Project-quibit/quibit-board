@@ -251,6 +251,7 @@ class Store:
         else:
             t = Sandbox(self.root, dir_id).open_db(_open)   # PB-96：每个板一个沙箱，库连接只能碰自己的文件
         t.executescript(SCHEMA + chat.SCHEMA)
+        t.execute("CREATE TABLE IF NOT EXISTS board_layout (region TEXT, key TEXT, value TEXT, account TEXT, t REAL, PRIMARY KEY(region, key))")   # PBS-46-1
         chat.migrate(t)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
             t.execute("ALTER TABLE conflicts ADD COLUMN discussion TEXT")
@@ -664,8 +665,29 @@ class Store:
         # ----2026-12-18 23:59 大屏按模块同步冒烟摘要 BH-80e
         sh = member.self_host_state(self.db, org)   # PB-99-7
         sh["history"] = bool(reg and reg["head_seq"])
-        return {"chat": chat.snapshot(self, region, account_tag, now), "self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+        layout = {r[0]: r[1] for r in t.execute("SELECT key, value FROM board_layout WHERE region=?", (region,))}   # PBS-46-1
+        return {"layout": layout, "chat": chat.snapshot(self, region, account_tag, now), "self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
                 "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits, **view}
+
+    LAYOUT_VALUES = {"subs": ("auto", "dir", "refs", "none")}
+
+    def layout_set(self, region: str, account: str, key: str, value: str, now: float | None = None) -> dict:
+        """PBS-46-1：板的布局数据（现在只有子模块划分），成员才能改，全板共用。"""
+        if not account or not self.can_access(account, region):
+            return {"ok": False, "error": "not_member"}
+        kind, _, mod = key.partition(":") if isinstance(key, str) else ("", "", "")
+        if kind not in self.LAYOUT_VALUES or not 1 <= len(mod) <= 200 or value not in self.LAYOUT_VALUES[kind]:
+            return {"ok": False, "error": "bad_layout"}
+        t = self._t(region)
+        if value == "auto":
+            t.execute("DELETE FROM board_layout WHERE region=? AND key=?", (region, key))
+        elif t.execute("SELECT COUNT(*) FROM board_layout WHERE region=?", (region,)).fetchone()[0] >= 500 and \
+                not t.execute("SELECT 1 FROM board_layout WHERE region=? AND key=?", (region, key)).fetchone():
+            return {"ok": False, "error": "too_many"}
+        else:
+            t.execute("INSERT OR REPLACE INTO board_layout VALUES (?,?,?,?,?)", (region, key, value, account, time.time() if now is None else now))
+        t.commit()
+        return {"ok": True}
 
     # ---------------------------------------------------------------- 点对点协作（PB-99、PBS-41）
 
@@ -699,7 +721,8 @@ class Store:
         t = self._t(region)
         now = time.time() if now is None else now
         cur = t.execute("SELECT network FROM p2p_keys LIMIT 1").fetchone()
-        if cur and cur["network"] != network:   # 换了网络（轮换）：旧密文全部作废
+        rekey = bool(cur and cur["network"] != network)
+        if rekey:   # 换了网络（轮换）：旧密文全部作废
             t.execute("DELETE FROM p2p_keys")
         n = 0
         for w in wraps[:256]:
@@ -708,7 +731,7 @@ class Store:
                 t.execute("INSERT OR REPLACE INTO p2p_keys VALUES (?,?,?,?,?)", (dev, network, bytes(ct), machine, now))
                 n += 1
         t.commit()
-        return {"ok": True, "stored": n}
+        return {"ok": True, "stored": n, "rekey": rekey}
 
     def p2p_key_get(self, region: str, machine: str) -> dict:
         t = self._t(region)

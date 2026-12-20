@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS chat_mode (region TEXT, machine TEXT, mode TEXT NOT N
 def migrate(t) -> None:
     if "img" not in {r[1] for r in t.execute("PRAGMA table_info(chat)")}:   # PBS-44-9
         t.execute("ALTER TABLE chat ADD COLUMN img TEXT")
+    if "own" not in {r[1] for r in t.execute("PRAGMA table_info(chat_mode)")}:   # PBS-46-2
+        t.execute("ALTER TABLE chat_mode ADD COLUMN own INTEGER NOT NULL DEFAULT 0")
 
 
 def key(globs) -> str:
@@ -95,19 +97,26 @@ def channels(store, region, devs=None, areas=None) -> list:
     return [out["all"]] + sorted((c for k, c in out.items() if k != "all"), key=lambda c: c["globs"])
 
 
-def targets(store, region, ch, account, devs, areas) -> list:
+def targets(store, region, ch, account, devs, areas, machine=None) -> list:
     """该收到这条消息的设备（PBS-44-4）：工作区相符、接收选项相符、不是发言人自己的。"""
     off = {r["machine"]: r["at"] for r in store.db.execute(
         "SELECT machine, at FROM p2p_state WHERE org=? AND server_off=1", (store._org_of(region),))}
-    modes = {r["machine"]: r["mode"] for r in store._t(region).execute(
-        "SELECT machine, mode, t FROM chat_mode WHERE region=?", (region,))
-        if off.get(r["machine"], 0) <= r["t"]}        # 报告之后又关了与服务器数据交换的，收不到
+    rows = [r for r in store._t(region).execute("SELECT machine, mode, t, own FROM chat_mode WHERE region=?", (region,))
+            if off.get(r["machine"], 0) <= r["t"]]    # 报告之后又关了与服务器数据交换的，收不到
+    modes = {r["machine"]: r["mode"] for r in rows}
+    owns = {r["machine"] for r in rows if r["own"]}
     out = []
     for m, a, _ in devs:
         mode = modes.get(m, "off")                    # 没报告过的是旧客户端，收不到
         whole = key(areas.get(m, ["**"])) == "all"
-        if a == account or mode == "off":
+        if mode == "off":
             continue
+        # ----2026-12-21 06:27 操作员本人的话也能送到自己开了 own 的设备 PB-106-11s
+        if a == account:                              # 本人的话：只给开了 own 的设备，不管频道；发出这条的设备不收
+            if m in owns and m != machine:
+                out.append(m)
+            continue
+        # ----2026-12-21 06:27 操作员本人的话也能送到自己开了 own 的设备 PB-106-11e
         if ch == "all":
             ok = mode in ("all", "global") or whole   # 没声明工作区的设备，工作区就是全局
         else:
@@ -150,32 +159,36 @@ def post(store, region, account, ch, text, voice=False, now=None, img=None, mach
         return {"ok": False, "error": "bad_channel", "channels": [x["globs"] for x in chans]}
     if db.execute("SELECT COUNT(*) FROM chat WHERE region=? AND account=? AND t>?", (region, account, now - 60)).fetchone()[0] >= RATE:
         return {"ok": False, "error": "rate"}
-    dst = targets(store, region, ch, account, devs, areas)
+    dst = targets(store, region, ch, account, devs, areas, machine)
     cur = db.execute("INSERT INTO chat(region, ch, globs, account, text, voice, t, dst, img) VALUES (?,?,?,?,?,?,?,?,?)",
                      (region, ch, json.dumps(c["globs"], ensure_ascii=False), account, text, int(bool(voice)), now, json.dumps(dst),
                       json.dumps(img) if img else None))
     image.touch(store, region, img, now)
     r = db.execute("SELECT * FROM chat WHERE id=?", (cur.lastrowid,)).fetchone()
-    return {"ok": True, "id": r["id"], "dst": dst, "to": len({a for m, a, _ in devs if m in dst}), "msg": view(r, _name(store, account, devs))}
+    mine = [m for m, a, _ in devs if m in dst and a == account]
+    return {"ok": True, "id": r["id"], "dst": dst, "mine": mine, "to": len({a for m, a, _ in devs if m in dst and a != account}),
+            "msg": view(r, _name(store, account, devs))}
 
 
-def sync(store, region, machine, mode, after, now=None) -> dict:
+def sync(store, region, machine, mode, after, now=None, own=False) -> dict:
     """设备报告接收选项和收到哪里；返回该补送的消息（PBS-44-3）。"""
     now = time.time() if now is None else now
     if mode not in MODES:
         return {"ok": False, "error": "bad_mode"}
     db = store._t(region)
-    cur = db.execute("SELECT mode, t FROM chat_mode WHERE region=? AND machine=?", (region, machine)).fetchone()
+    own = 1 if own is True else 0
+    cur = db.execute("SELECT mode, t, own FROM chat_mode WHERE region=? AND machine=?", (region, machine)).fetchone()
     off = store.db.execute("SELECT at FROM p2p_state WHERE org=? AND machine=? AND server_off=1", (store._org_of(region), machine)).fetchone()
-    if cur is None or cur["mode"] != mode or (off and off["at"] > cur["t"]):   # 没变就不写库，免得每次重连都让大屏重新生成快照
-        db.execute("INSERT OR REPLACE INTO chat_mode VALUES (?,?,?,?)", (region, machine, mode, now))
+    if cur is None or cur["mode"] != mode or cur["own"] != own or (off and off["at"] > cur["t"]):   # 没变就不写库，免得每次重连都让大屏重新生成快照
+        db.execute("INSERT OR REPLACE INTO chat_mode(region, machine, mode, t, own) VALUES (?,?,?,?,?)", (region, machine, mode, now, own))
     last = db.execute("SELECT COALESCE(MAX(id),0) FROM chat WHERE region=?", (region,)).fetchone()[0]
     missed = []
     if mode != "off" and isinstance(after, int) and 0 <= after < last:
         devs = _devices(store, region)
         for r in db.execute("SELECT * FROM chat WHERE region=? AND id>? AND t>? ORDER BY id", (region, after, now - CATCH_UP)):
             if machine in json.loads(r["dst"]):
-                missed.append(view(r, _name(store, r["account"], devs)))
+                me = next((a for m, a, _ in devs if m == machine), None)
+                missed.append(dict(view(r, _name(store, r["account"], devs)), **({"mine": True} if me and me == r["account"] else {})))
     return {"ok": True, "last": last, "missed": missed}
 
 

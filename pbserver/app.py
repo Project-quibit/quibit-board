@@ -116,6 +116,8 @@ class Hub:
         self.p2p_term: dict = {}  # region -> 选举轮次
         self.p2p_host: dict = {}  # region -> 现任主持（由主持自己公告）
         self.p2p_asked: dict = {}  # region -> 上次应请求重选的时间
+        self.p2p_lock: dict = {}   # region -> 上一轮告诉设备的锁定状态（PBS-46-5）
+        self.p2p_rate: dict = {}   # region -> [窗口开始, 条数]（PBS-46-3）
         self.last_seen: dict = {}  # machine -> 断开时间
         self.buckets: dict = {}
         self.put_q: asyncio.Queue | None = None
@@ -638,6 +640,7 @@ async def p2p_round(hub, region: str):
     mode, manual = await hub.db(hub.store.content_policy, region)
     if hub.p2p_term.get(region) != term:   # 等库的时候又开了新一轮
         return
+    hub.p2p_lock[region] = lock
     for peer in ms.values():
         peer.send({"t": "p2p.round", "region": region, "term": term, "members": sorted(ms), "server_off": offs, "locked": lock,
                    "sync_mode": "site" if lock else mode, "manual": manual,
@@ -668,6 +671,14 @@ async def h_p2p(s: Session, m: dict):
     hub, t = s.hub, m.get("t")
     region = await _region_access(s, m)
     if region is None:
+        return
+    now = time.monotonic()                        # PBS-46-3：每块板的信令按 60 秒窗口限速
+    w = hub.p2p_rate.get(region)
+    if w is None or now - w[0] >= 60:
+        w = hub.p2p_rate[region] = [now, 0]
+    w[1] += 1
+    if w[1] > int(hub.cfg.get("p2p_rate", 240)):
+        s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "rate", "retry_after": round(60 - (now - w[0]), 1)})
         return
     try:
         if t == "p2p.state":
@@ -721,6 +732,10 @@ async def h_p2p(s: Session, m: dict):
                 res = {"ok": True}
         elif t == "p2p.key_put":
             res = await hub.db(hub.store.p2p_key_put, region, s.machine, m.get("network"), list(m.get("wraps") or []))
+            if res.pop("rekey", False):           # PBS-46-4：换了网络，叫在线设备重新取密钥
+                for peer in hub.p2p.get(region, {}).values():
+                    if peer is not s:
+                        peer.send({"t": "p2p.rekey", "region": region})
         else:
             res = await hub.db(hub.store.p2p_key_get, region, s.machine)
     except StoreError as e:
@@ -927,10 +942,11 @@ async def h_collab(s, m):
 def chat_out(hub, region, r) -> dict:
     """发言写库后推给在线的收件设备；返回给发言方的结果。"""
     msg = r.pop("msg", None)
+    mine = set(r.pop("mine", []))                 # PBS-46-2：发言人自己的设备，消息带 mine
     for mid in r.pop("dst", []):
         for x in list(hub.by_machine.get(mid, ())):
             if region in x.chat:
-                x.send({"t": "chat.msg", "region": region, **msg})
+                x.send({"t": "chat.msg", "region": region, **msg, **({"mine": True} if mid in mine else {})})
     return r
 
 
@@ -996,7 +1012,7 @@ async def h_chat(s, m):
         await hub.db(chat.got, hub.store, region, s.machine, m.get("ids"))
         s.send({"t": "res", "id": m.get("id"), "ok": True})
         return
-    r = await hub.db(chat.sync, hub.store, region, s.machine, m.get("mode"), m.get("after"))
+    r = await hub.db(chat.sync, hub.store, region, s.machine, m.get("mode"), m.get("after"), None, m.get("own") is True)
     s.chat.add(region)                            # 查完立刻登记：数据库线程只有一条，之前发的已在补送里，之后发的走推送
     missed = r.pop("missed", [])
     s.send({"t": "res", "id": m.get("id"), **r})
@@ -1170,7 +1186,24 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         except (ValueError, TypeError, AttributeError):
             return JSONResponse({"error": "bad_request"}, status_code=400)
         out = await asyncio.get_running_loop().run_in_executor(webx, web_run, op, account, arg, name)
+        for region in list(hub.p2p):              # PBS-46-5：组织切换了「仅自主持协作」，在线的组立刻开新一轮
+            if (await hub.db(hub.store.self_host, region))["locked"] != hub.p2p_lock.get(region):
+                await p2p_round(hub, region)
         return JSONResponse(out)
+
+    async def local_layout(request):   # PBS-46-1：子模块划分，只给本机主页进程
+        if outsider(request):
+            return PlainTextResponse("", status_code=404)
+        try:
+            if int(request.headers.get("content-length") or 0) > 4096:
+                raise ValueError
+            b = json.loads(await request.body())
+            account, key, value = b["account"], b["key"], b["value"]
+            if not all(isinstance(x, str) for x in (account, key, value)):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+        return JSONResponse(await hub.db(hub.store.layout_set, request.path_params["region"], account, key, value))
     # ----2026-12-20 21:30 主页不再直接打开协作板数据库，改走这里 PBS-45e
 
     from contextlib import asynccontextmanager
@@ -1185,7 +1218,7 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint)], lifespan=lifespan)
         app.state.hub = hub
         return app
-    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"]),
+    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"]), Route("/local/board/{region}/layout", local_layout, methods=["POST"]),
                             Route("/local/board/{region}/image", local_image, methods=["POST"]), Route("/local/board/{region}/image/{hash}", local_image, methods=["GET"]),
                             Route("/local/web", local_web, methods=["POST"])], lifespan=lifespan)
     app.state.hub = hub

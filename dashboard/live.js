@@ -128,6 +128,8 @@
   });
   if (!groups.size) { groups.set('root', { id: 'root', name: '根目录（还没有改动）', kind: 'code', root: '', prefixes: [''], files: [], work: [], smoke: { state: 'none', runs: [] } }); owners = [['', 'root']]; }
   people(s).forEach(m => (m.files || []).forEach(f => { const g = groups.get(modOf(f)); if (g) g.work.push([m.mine ? 'me' : m.key, g.root ? f.slice(g.root.length) : f, m.intent || '']); }));
+  window.PB_FILE_REFS = (s.refs || []).slice(0, 20000).map(([i, j]) => [s.paths[i], s.paths[j]]).filter(([a, b]) => a && b);   // PB-43-5
+  window.PB_LAYOUT = s.layout || {};
   window.PB_MODULES = { mods: [...groups.values()], edges: edgesOf(s), docs: docsOf(s), probe: probeOf(s) };
     for(const [module,runs] of Object.entries(s.smoke||{})){
       const g=groups.get(module==='.'?modOf('x'):modOf(module+'/x'));
@@ -243,6 +245,13 @@
   // ----2026-12-19 02:20 git 树只有接入后的提交，而且按时间连成一条线 PBE-31e
   window.PB_REPO = repoOf(snap0);
   window.PB_LIVE = { org: ORG, team: TEAM };
+  window.PBSetLayout = async (key, value) => {                      // PB-43-5、PBS-46-1
+    try {
+      const r = await fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'board.layout', org: ORG, key, value }) });
+      return r.ok && (await r.json()).ok === true;
+    } catch (e) { return false; }
+  };
 
   // ---------- 成员 ----------
   const cfgOf = (m) => m.appearance && m.appearance.avatar && Array.isArray(m.appearance.avatar.sym) ?
@@ -288,7 +297,7 @@
       ids.add(t.id);
       let x = T.find(y => y.id === t.id);
       if (!x) { x = { id: t.id }; T.push(x); }
-      const range = [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];
+      const range = (H.subRangeOf && H.subRangeOf(t.range)) || [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];   // PB-43-5
       Object.assign(x, { title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
         state: (t.members || []).length ? 'claimed' : 'pending', range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
     });
@@ -395,7 +404,7 @@
   let graphKey='',gitKey='';
   function apply(s) {
     // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80s
-    const next=JSON.stringify([scopes,s.paths,(s.refs||[]).length,(s.probe||[]).slice(0,80).map(r=>[r[2],Math.round(r[3])]),Object.keys(s.heads||{}).length,s.smoke,s.tasks,s.members.map(m=>[m.id,m.files,m.leases,m.area,m.intent])]);
+    const next=JSON.stringify([s.layout,scopes,s.paths,(s.refs||[]).length,(s.probe||[]).slice(0,80).map(r=>[r[2],Math.round(r[3])]),Object.keys(s.heads||{}).length,s.smoke,s.tasks,s.members.map(m=>[m.id,m.files,m.leases,m.area,m.intent])]);
     const git=JSON.stringify([s.commits,s.tasks,s.members.map(m=>[m.id,m.online,want(m,s).state])]);
     const graphChanged=graphKey!==next,gitChanged=gitKey!==git;
     if(graphChanged){regroup(s);H.updateLiveModules(window.PB_MODULES.mods, window.PB_MODULES.edges, window.PB_MODULES.docs, window.PB_MODULES.probe);}

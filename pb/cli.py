@@ -229,6 +229,38 @@ def r_log(res):
         print(f"窗口内待发 {res['pending_steps']} 步")
 
 
+HOOK_REASON = ("操作员本人在协作板大屏上发来一句话（账号由服务器核对）：\n{text}\n"
+               "按你和操作员事先的约定处理；没有约定就转告操作员后停下。")
+
+
+def _chat_wait(a) -> int:
+    """PB-106-11、PBC-14-2：等操作员本人发来的话。给 hook 用：出任何问题都安静退出，不挡住 agent 停下。"""
+    import time as _t
+    from .ipc import Client
+    if not a.own:
+        print("用法：pb chat wait --own [--timeout 秒] [--hook]")
+        return 2
+    end = _t.monotonic() + max(0.0, a.timeout)
+    c = None
+    while True:
+        try:
+            c = c or Client(a.repo, autostart=False)   # 不是接入协作板的目录也安静退出
+            r = c.call("chat", lane=a.lane, action="wait_own")
+        except Exception:
+            return 0
+        msg = r.get("message") if isinstance(r, dict) else None
+        if msg:
+            text = str(msg.get("text") or "")
+            if a.hook:
+                print(json.dumps({"decision": "block", "reason": HOOK_REASON.format(text=text)}, ensure_ascii=False))
+            else:
+                print(json.dumps(msg, ensure_ascii=False) if a.json else f"[{msg.get('channel')}] {msg.get('from')}：{text}")
+            return 0
+        if _t.monotonic() >= end:
+            return 0
+        _t.sleep(2)
+
+
 def r_chat_send(r):
     mb = lambda n: f"{n / 1048576:.1f} MB"
     for x in r.get("compressed") or []:
@@ -337,6 +369,13 @@ def _p2p(a) -> int:
         res = tunnel.unexpose(pb_dir, a.arg)
     elif a.action == "open":
         res = tunnel.open_(pb_dir, a.arg, a.local)
+    elif a.action == "rotate":   # PBT-8-1
+        from .ipc import Client
+        c = Client(a.repo)
+        try:
+            res = c.call("p2p", lane=a.lane, rotate=True)
+        finally:
+            c.close()
     else:
         res = tunnel.close(pb_dir, a.arg)
     return _out(res, a.json, _plain)
@@ -481,8 +520,11 @@ def main(argv=None) -> int:
     p.add_argument("--note", default="")
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
     p = sub.add_parser("chat", help="大屏聊天（PB-105）：pb chat 查看；pb chat mode off|area|all|global；pb chat send \"文字\" [--image 图片 …] [--to area|all|范围]")
-    p.add_argument("action", nargs="?", default="status", choices=["status", "mode", "send"])
-    p.add_argument("mode", nargs="?", default="", help="mode 的选项，或 send 的文字")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "mode", "send", "own", "wait"])
+    p.add_argument("mode", nargs="?", default="", help="mode 的选项、own 的 on|off，或 send 的文字")
+    p.add_argument("--own", action="store_true", help="wait：等操作员本人在大屏上发的话（PB-106-11）")
+    p.add_argument("--timeout", type=float, default=1800, help="wait：最多等多少秒，默认 1800")
+    p.add_argument("--hook", action="store_true", help="wait：按 Claude Code Stop hook 的格式输出")
     p.add_argument("--image", action="append", default=[], help="要发的图片，最多 4 张；超过 50 MB 自动压缩")
     p.add_argument("--to", default="area", help="area 自己的工作区（默认），all 全局，或用逗号隔开的范围")
     p = sub.add_parser("log")
@@ -490,8 +532,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("p2p", help="点对点协作（PB-99）：status / server off|on（关闭或打开与服务器数据交换）")
     p.add_argument("action", choices=["status", "server"])
     p.add_argument("value", nargs="?", default="", choices=["", "off", "on"])
-    p = sub.add_parser("tunnel", help="点对点端口隧道（PB-98）：list / install [--yes] / expose <端口> / unexpose <名> / open <设备:端口> / close <设备:端口>")
-    p.add_argument("action", choices=["list", "install", "expose", "unexpose", "open", "close"])
+    p = sub.add_parser("tunnel", help="点对点端口隧道（PB-98）：list / install [--yes] / expose <端口> / unexpose <名> / open <设备:端口> / close <设备:端口> / rotate（换互联网络密钥）")
+    p.add_argument("action", choices=["list", "install", "expose", "unexpose", "open", "close", "rotate"])
     p.add_argument("arg", nargs="?", default="")
     p.add_argument("--name", default="")
     p.add_argument("--udp", action="store_true")
@@ -611,6 +653,8 @@ def main(argv=None) -> int:
         from .mcp import serve
 
         return serve(a.repo)
+    if a.cmd == "chat" and a.action == "wait":
+        return _chat_wait(a)
     c = client(a)
     try:
         if a.cmd == "declare":
