@@ -70,7 +70,15 @@ def run(args) -> int:
 
 
 def _web(st, args) -> int:
+    out = web_call(st, args.op, args.account, args.arg, args.name)
+    print(json.dumps(out, ensure_ascii=True))
+    return 0 if "error" not in out else 1
+
+
+def web_call(st, op: str, account: str, arg: str = "", name: str = "") -> dict:   # PBS-45：命令行和 /local/web 共用
+    import types
     from .store import StoreError
+    args = types.SimpleNamespace(op=op, account=account, arg=arg, name=name)
     try:
         if args.op in ("identity-start","identity-poll"):
             out = ghapp.identity(st.db,args.account,args.op=="identity-start")
@@ -106,6 +114,10 @@ def _web(st, args) -> int:
             out = st.team_leave(args.arg, args.account)
         elif args.op == "link":                       # PBS-26：--arg 团队 ID，--name repo:owner/name 或 org:name
             kind, _, name = args.name.partition(":")
+            # ----2026-12-20 21:50 非成员也能让服务器去外站查仓库：先核成员再外查 BH-84s
+            if not st.is_member(args.arg, args.account):
+                raise StoreError("not a member")
+            # ----2026-12-20 21:50 非成员也能让服务器去外站查仓库：先核成员再外查 BH-84e
             if kind == "pub":                         # PB-83：先在库外核对公开仓，再记账
                 from . import pubrepo
                 try:
@@ -125,8 +137,7 @@ def _web(st, args) -> int:
             out = {"error": "op"}
     except (StoreError, ValueError, ghapp.GhError) as e:
         out = {"error": str(e)}
-    print(json.dumps(out, ensure_ascii=True))
-    return 0 if "error" not in out else 1
+    return out
 
 
 def add_parser(sub):

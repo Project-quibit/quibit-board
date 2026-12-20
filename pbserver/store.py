@@ -175,6 +175,8 @@ def account_tag(account):
     import hashlib
     return hashlib.sha256(("pb-acct:" + (account or "").strip().lower()).encode()).hexdigest()[:12]
 
+GIT_MAX = 50000   # BH-84：每个区域最多保留的提交记录
+
 class StoreError(Exception):
     pass
 
@@ -1712,7 +1714,11 @@ class Store:
         t = self._t(region)
         repo = str(m.get("repo") or "")[:40]
         n = 0
-        for c in (m.get("commits") or [])[:100]:
+        # ----2026-12-20 22:05 提交记录每个区域没有上限，成员可以无限写满磁盘：每区域最多 GIT_MAX 条 BH-84s
+        room = GIT_MAX - t.execute("SELECT COUNT(*) FROM git_links WHERE region_id=?", (region,)).fetchone()[0]
+        commits = m.get("commits") if isinstance(m.get("commits"), list) else []
+        # ----2026-12-20 22:05 提交记录每个区域没有上限，成员可以无限写满磁盘：每区域最多 GIT_MAX 条 BH-84e
+        for c in commits[:max(0, min(100, room))]:
             if not isinstance(c, dict):
                 continue
             cid = str(c.get("commit", ""))[:64]
@@ -1735,6 +1741,10 @@ class Store:
         repo, cid = str(link.get("repo") or "")[:40], str(link.get("commit", ""))[:64]
         if t.execute("SELECT 1 FROM git_links WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=?", (region, cid, repo)).fetchone():
             return                                  # PBS-33：历史里已经有了
+        # ----2026-12-20 22:05 提交记录每个区域没有上限，成员可以无限写满磁盘：每区域最多 GIT_MAX 条 BH-84s
+        if t.execute("SELECT COUNT(*) FROM git_links WHERE region_id=?", (region,)).fetchone()[0] >= GIT_MAX:
+            return
+        # ----2026-12-20 22:05 提交记录每个区域没有上限，成员可以无限写满磁盘：每区域最多 GIT_MAX 条 BH-84e
         t.execute('INSERT INTO git_links(region_id, machine_id, commit_id, author_name, t, mseq_from, mseq_to, files, "add", del, repo, parents, subject) '
                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             region, machine, cid, str(link.get("author", ""))[:100],

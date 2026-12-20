@@ -43,7 +43,8 @@ def free_port():
 
 
 class Server:
-    def __init__(self, workdir, cfg=None, port=None):
+    def __init__(self, workdir, cfg=None, port=None, args=(), env=None):
+        self.args, self.env = list(args), dict(env or {})   # PBS-45：令牌文件
         self.dir = str(workdir)
         os.makedirs(self.dir, exist_ok=True)
         self.db = os.path.join(self.dir, "board.db")
@@ -55,10 +56,10 @@ class Server:
         self.p = None
 
     def start(self):
-        env = dict(os.environ, PYTHONPATH=ROOT)
+        env = dict(os.environ, PYTHONPATH=ROOT, **self.env)
         self.log = open(os.path.join(self.dir, "server.log"), "ab")
         self.p = subprocess.Popen([sys.executable, "-m", "pbserver", "serve", "--db", self.db, "--port",
-                                   str(self.port), "--config", self.cfgpath], cwd=ROOT, env=env,
+                                   str(self.port), "--config", self.cfgpath, *self.args], cwd=ROOT, env=env,
                                   stdout=self.log, stderr=self.log)
         deadline = time.time() + 15
         while time.time() < deadline:

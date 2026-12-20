@@ -687,8 +687,30 @@ function showPanel(m, pin) {
       p.appendChild(tl);
     }
   }
-  p.classList.add('on');
+  p.classList.add('on'); p.classList.toggle('pin', !!pin); placePanel(m);   // PBE-27-5：只是悬停时面板不挡鼠标
 }
+// ----2026-12-20 20:40 面板不盖住它说明的模块，双击才能落在同一个模块上 PBE-27-5s
+function placePanel(m) {
+  const p = $('panel'); ['left', 'right', 'top', 'bottom', 'maxHeight'].forEach(k => p.style[k] = '');
+  const host = p.offsetParent; if (!m.el || !host) return;
+  const br = host.getBoundingClientRect(), mr = m.el.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
+  const rest = document.querySelector('.rest'), rb = rest && rest.getClientRects().length ? rest.getBoundingClientRect().bottom - br.top + 10 : 14;
+  const spots = [{ right: 14, top: 14 }, { left: 14, top: rb }, { right: 14, bottom: 44 }];   // 右上 → 左侧休息区下方 → 右下
+  const others = MODS.filter(x => x !== m && x.el).map(x => x.el.getBoundingClientRect());
+  const over = (s) => {
+    const hh = Math.min(h, br.height - (s.top != null ? s.top : s.bottom) - 14);
+    const x = s.left != null ? br.left + s.left : br.right - s.right - w, y = s.top != null ? br.top + s.top : br.bottom - s.bottom - hh;
+    const a = (r) => Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + hh, r.bottom) - Math.max(y, r.top));
+    return a(mr) * 1000 + others.reduce((n, r) => n + a(r), 0);      // 先不挡它说明的模块，再尽量少挡别的
+  };
+  const best = spots.reduce((a, b) => over(b) < over(a) ? b : a);   // 挡得一样多时用靠前的
+  if (best === spots[0]) return;
+  for (const k in best) p.style[k] = best[k] + 'px';
+  if (best.left != null) p.style.right = 'auto';
+  if (best.bottom != null) p.style.top = 'auto';
+  p.style.maxHeight = `calc(100% - ${(best.top != null ? best.top : best.bottom) + 14}px)`;
+}
+// ----2026-12-20 20:40 面板不盖住它说明的模块，双击才能落在同一个模块上 PBE-27-5e
 $('cv').addEventListener('click', () => { focusMod(null); MODS.forEach(x => { x.pinned = false; if (x.el) x.el.classList.remove('sel'); }); $('panel').classList.remove('on'); });
 
 // ---------- git 树模式（PB-35） ----------
@@ -1323,7 +1345,13 @@ function updateLiveModules(mods, edges, docs, probe) {
   ((docs&&docs.edges)||[]).forEach(e=>MAN_EDGES.push(e));
 }
 // ----2026-12-19 00:01 后续快照也更新模块、手册和 Git 树 BH-80e
-if (LIVE) window.PBLiveHooks = { updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges, drawBoard, ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
+// ----2026-12-20 20:40 按住鼠标时轮询不重画，松开再补画；按下和松开落在不同元素上浏览器就不发 click/dblclick PBE-27-5s
+let pressing = false; const held = new Map();
+const later = (fn) => (...a) => { if (!pressing) return fn(...a); held.delete(fn); held.set(fn, a); };
+addEventListener('pointerdown', () => { pressing = true; }, true);
+['pointerup', 'pointercancel'].forEach(t => addEventListener(t, () => { pressing = false; if (held.size) setTimeout(() => { if (pressing) return; const q = [...held]; held.clear(); q.forEach(([fn, a]) => fn(...a)); }); }, true));
+// ----2026-12-20 20:40 按住鼠标时轮询不重画，松开再补画 PBE-27-5e
+if (LIVE) window.PBLiveHooks = { updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges: later(renderRanges), drawBoard: later(drawBoard), ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
 drawBoard(); renderTasks();
 fitView();
 window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });

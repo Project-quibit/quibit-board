@@ -84,7 +84,7 @@ body.alledges .edge.taper.weak{opacity:.5}
 .range rect{fill:rgba(255,255,255,.015);stroke-dasharray:7 5;stroke-width:1.6}
 .range text{font-size:11px;user-select:none}
 .panel{position:absolute;right:14px;top:14px;width:290px;max-height:calc(100% - 28px);overflow:auto;background:rgba(16,13,19,.96);border:1px solid var(--line2);border-radius:12px;padding:14px 16px;display:none;z-index:var(--z-board-ui)}
-.panel.on{display:block}
+.panel.on{display:block}.panel:not(.pin){pointer-events:none}
 .panel h3{margin:0 0 4px;font-size:14px}.panel .meta{color:var(--fg3);font-size:12px;margin-bottom:10px}
 .panel ul{list-style:none;padding-left:14px;margin:2px 0}.panel>ul{padding-left:0}
 .panel li{font-size:12.5px;color:var(--fg2);white-space:nowrap}

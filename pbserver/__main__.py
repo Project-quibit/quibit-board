@@ -23,7 +23,7 @@ def serve(args) -> int:
     if args.config:
         with open(args.config, encoding="utf-8") as f:
             cfg = json.load(f)
-    app = create_app(args.db, cfg, args.key)
+    app = create_app(args.db, cfg, args.key, args.link_token)
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level, ws="websockets",
                 ws_max_size=proto.MAX_MESSAGE + 65536, ws_ping_interval=None, lifespan="on")
     return 0
@@ -38,6 +38,7 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--config")
     s.add_argument("--key")
+    s.add_argument("--link-token", help="主页与协作板之间的令牌文件（PBS-45）")
     s.add_argument("--log-level", default="warning")
     s.set_defaults(func=serve)
     admin.add_parser(sub)

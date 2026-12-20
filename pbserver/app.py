@@ -22,7 +22,12 @@ from pbcore import objects as O, proto, content, cbor
 from pbcore.ratelimit import TokenBucket
 
 from .store import Store, StoreError
-from . import chat, member, ghapp, pools, image
+from . import chat, member, ghapp, pools, image, linktoken, admin
+
+try:                                    # PBS-49：自建部署可选的连接检查，仓库里不带
+    from . import site_guard
+except ImportError:
+    site_guard = None
 
 log = logging.getLogger("pbserver")
 
@@ -340,11 +345,16 @@ async def handle(ws: WebSocket, hub: Hub):
     if proto.SUBPROTOCOL not in ws.scope.get("subprotocols", []):
         await ws.close(code=1002)
         return
+    if site_guard and site_guard.refuse(ws.headers):       # PBS-49
+        await ws.close(code=1008)
+        return
     await ws.accept(subprotocol=proto.SUBPROTOCOL)
     s = Session(hub, ws)
     sender = asyncio.create_task(s.sender())
     try:
         if await handshake(s):
+            if site_guard:
+                site_guard.connected(s.machine, ws.headers)
             await serve(s)
     except (WebSocketDisconnect, ConnectionError, asyncio.TimeoutError, asyncio.CancelledError):
         pass
@@ -372,6 +382,15 @@ async def handle(ws: WebSocket, hub: Hub):
             await ws.close()
         except Exception:
             pass
+
+
+# ----2026-12-20 22:05 消息里本该是字节串的字段若是大整数，bytes(n) 会分配 n 字节，登记过设备就能拖垮服务 BH-84s
+def _bin(x) -> bytes:
+    """只认字节串；别的类型一律当坏消息。"""
+    if isinstance(x, (bytes, bytearray, memoryview)):
+        return bytes(x)
+    raise TypeError("bytes expected")
+# ----2026-12-20 22:05 消息里本该是字节串的字段若是大整数，bytes(n) 会分配 n 字节，登记过设备就能拖垮服务 BH-84e
 
 
 async def recv(s: Session, timeout: float) -> dict:
@@ -403,7 +422,7 @@ async def handshake(s: Session) -> bool:
     dev = await hub.db(hub.store.device, m["machine"])
     ok = (a.get("t") == "auth" and dev is not None and dev["revoked_at"] is None
           and time.time() - t0 <= hub.cfg["nonce_ttl"]
-          and O.verify(bytes(dev["pubkey"]), bytes(a.get("sig", b"")),
+          and O.verify(bytes(dev["pubkey"]), _bin(a.get("sig", b"")),
                        nonce + m["machine"].encode() + proto.version_str(ver).encode()
                        + (b"|host|" + hub.server_pk if hub.host_mode else b"")))   # 签名带上主持的公钥：主持不能拿组员的签名去冒充它登录服务器
     if not ok:
@@ -438,7 +457,7 @@ async def serve(s: Session):
             until=await hub.meter(region,s.traffic.pop(region,0))
             if until and t in ("bundle.put", "bundle.relay"):   # PBS-41-3：代传也受流量池约束
                 try:
-                    seq=cbor.loads(m["b"])["mseq"]
+                    seq=cbor.loads(_bin(m["b"]))["mseq"]
                 except Exception:
                     seq=0
                 s.send({"t":"bundle.nack","id":m.get("id"),"region":region,"mseq":seq,
@@ -500,12 +519,12 @@ async def h_subscribe(s: Session, m: dict):
     h = m.get("h") or O.ZERO32
     start_h = None
     if hub.host_mode and isinstance(m.get("have"), dict):   # PBT-7-4
-        ok = int(since[1]) > 0 and not (await hub.db(hub.store.subscribe_snapshot, region, int(since[0]), int(since[1]), bytes(h), 1))[1]
+        ok = int(since[1]) > 0 and not (await hub.db(hub.store.subscribe_snapshot, region, int(since[0]), int(since[1]), _bin(h), 1))[1]
         if not ok:
             n, start_h = await hub.db(hub.store.start_for, region, m["have"])
             since, h = [(await hub.db(hub.store.head, region))["epoch"], n], start_h
     hd, reset, start, rows = await hub.db(hub.store.subscribe_snapshot, region, int(since[0]), int(since[1]),
-                                          bytes(h), hub.cfg["pull_max"])
+                                          _bin(h), hub.cfg["pull_max"])
     now = time.time()
     leases = await hub.db(hub.store.leases_list, region, now)
     conflicts = await hub.db(hub.store.conflicts_list, region, "open")
@@ -541,10 +560,12 @@ async def h_put(s: Session, m: dict, who: dict | None = None):
         s.send({"t": "bundle.nack", "id": rid, "region": region, "mseq": 0, "reason": "not_subscribed"})
         return
     try:
-        steps = [bytes(x) for x in m.get("steps", [])]
+        if not isinstance(m.get("steps", []), list):
+            raise TypeError("steps")
+        steps = [_bin(x) for x in m.get("steps", [])]
         patch = m.get("patch")
-        cb = O.check_bundle(bytes(m["b"]), bytes(m["sig"]), steps, who["pub"],
-                            patch=bytes(patch) if patch is not None else None)
+        cb = O.check_bundle(_bin(m["b"]), _bin(m["sig"]), steps, who["pub"],
+                            patch=_bin(patch) if patch is not None else None)
         if cb.meta["region"] != region or cb.meta["machine"] != who["machine"]:
             raise O.ObjError("region or machine mismatch")
     except (O.ObjError, KeyError, TypeError) as e:
@@ -995,9 +1016,9 @@ class Feeder:
             fut.set_result(m)
 
     async def put(self, region: str, push: dict) -> dict:
-        pk, patch = bytes(push["pk"]), push.get("patch")
-        cb = O.check_bundle(bytes(push["b"]), bytes(push["sig"]), [bytes(x) for x in push["steps"]], pk,
-                            patch=bytes(patch) if patch is not None else None)
+        pk, patch = _bin(push["pk"]), push.get("patch")
+        cb = O.check_bundle(_bin(push["b"]), _bin(push["sig"]), [_bin(x) for x in push["steps"]], pk,
+                            patch=_bin(patch) if patch is not None else None)
         if cb.meta["region"] != region or cb.meta["machine"] != O.machine_id_from_pub(pk):
             raise O.ObjError("region or machine mismatch")
         mid = await self.hub.db(self.hub.store.host_author, region, pk, push.get("name", ""), time.time())
@@ -1019,10 +1040,13 @@ HANDLERS = {
 }
 
 
-def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = None) -> Starlette:
+def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = None, link_token: str | None = None) -> Starlette:
     cfg = proto.server_config(cfg)
     key_path = key_path or os.path.join(os.path.dirname(os.path.abspath(db_path)), "server.key")
     hub = Hub(db_path, cfg, key_path)
+    token = linktoken.read_token(link_token)                  # PBS-45：主页与协作板之间的令牌，不配置时只看来源
+    webx = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pb-web")
+    webst: list = []
 
     async def ws_endpoint(ws: WebSocket):
         await handle(ws, hub)
@@ -1033,7 +1057,8 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
     async def local_board(request):   # PB-68：只给本机主页进程用；经隧道来的请求带 Cloudflare 头，一律拒绝
         h = request.headers
         if (request.client is None or request.client.host not in ("127.0.0.1", "::1")
-                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor"))):
+                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor"))
+                or not linktoken.token_ok(token, h.get("x-pb-link"))):
             return PlainTextResponse("", status_code=404)
         region = request.path_params["region"]
         online = {m for m, ss in hub.by_machine.items() if any(region in getattr(x, "regions", {}) for x in ss)}   # 只算连着这个区域的
@@ -1057,7 +1082,8 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
     async def local_doc(request):   # PBS-34：同 local_board，只给本机主页进程
         h = request.headers
         if (request.client is None or request.client.host not in ("127.0.0.1", "::1")
-                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor"))):
+                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor"))
+                or not linktoken.token_ok(token, h.get("x-pb-link"))):
             return PlainTextResponse("", status_code=404)
         loop = asyncio.get_running_loop()
         text = await loop.run_in_executor(hub.dbx, hub.store.doc_text, request.path_params["region"], request.query_params.get("path", ""))
@@ -1068,7 +1094,8 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
     def outsider(request):   # PBS-44-2：只给本机主页进程；自定义头让浏览器里的网页没法直接调用
         h = request.headers
         return (request.client is None or request.client.host not in ("127.0.0.1", "::1") or h.get("x-pb-local") != "1"
-                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor", "origin")))
+                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor", "origin"))
+                or not linktoken.token_ok(token, h.get("x-pb-link")))
 
     async def local_image(request):   # PBS-44-9：聊天图片，传和取；边收边写盘，不整份放内存
         if outsider(request):
@@ -1124,6 +1151,28 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         r = await hub.db(chat.post, hub.store, region, account, ch, b.get("text"), b.get("voice") is True, None, b.get("img"))
         return JSONResponse(chat_out(hub, region, r))
 
+    # ----2026-12-20 21:30 主页不再直接打开协作板数据库，改走这里 PBS-45s
+    def web_run(op, account, arg, name):
+        if not webst:
+            webst.append(Store(db_path, cfg))
+        return admin.web_call(webst[0], op, account, arg, name)
+
+    async def local_web(request):
+        if token is None or outsider(request):
+            return PlainTextResponse("", status_code=404)
+        try:
+            if int(request.headers.get("content-length") or 0) > 16384:
+                raise ValueError
+            b = json.loads(await request.body())
+            op, account, arg, name = (b.get(k, "") for k in ("op", "account", "arg", "name"))
+            if not all(isinstance(x, str) for x in (op, account, arg, name)) or not op or not account:
+                raise ValueError
+        except (ValueError, TypeError, AttributeError):
+            return JSONResponse({"error": "bad_request"}, status_code=400)
+        out = await asyncio.get_running_loop().run_in_executor(webx, web_run, op, account, arg, name)
+        return JSONResponse(out)
+    # ----2026-12-20 21:30 主页不再直接打开协作板数据库，改走这里 PBS-45e
+
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -1137,6 +1186,7 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         app.state.hub = hub
         return app
     app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"]),
-                            Route("/local/board/{region}/image", local_image, methods=["POST"]), Route("/local/board/{region}/image/{hash}", local_image, methods=["GET"])], lifespan=lifespan)
+                            Route("/local/board/{region}/image", local_image, methods=["POST"]), Route("/local/board/{region}/image/{hash}", local_image, methods=["GET"]),
+                            Route("/local/web", local_web, methods=["POST"])], lifespan=lifespan)
     app.state.hub = hub
     return app
