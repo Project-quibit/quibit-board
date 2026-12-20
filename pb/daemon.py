@@ -20,6 +20,7 @@ from pbcore.ratelimit import TokenBucket
 from . import codeowners, features, pushhint, secretscan, stepcap, update
 from .chain import Chain, Entry
 from .chat import Chat
+from . import power
 from .chainlock import ChainLock
 from .gitlayer import Git
 from .localstore import RecordFile, load_config, load_or_create_key, read_json, write_json
@@ -228,8 +229,9 @@ class Daemon:
         port = self.ipc_server.sockets[0].getsockname()[1]
         write_json(os.path.join(self.pb_dir, "daemon.json"),
                    {"port": port, "token": self.token, "pid": os.getpid(), "machine": self.machine})
+        power.remember_repo(self.git.top)          # PBD-37-3
         tasks = [asyncio.create_task(x) for x in (self.net_loop(), self.flush_loop(), self.renew_loop(),
-                                                  self.ping_loop())]
+                                                  self.ping_loop(), self.power_loop())]
         text = update.welcome(self.state.setdefault("seen", {}))
         if text:
             self.hello = text
@@ -1257,6 +1259,12 @@ class Daemon:
                 for tgt in [t for t, v in self.server_leases.items() if v["id"] not in ok]:
                     self.server_leases.pop(tgt)
 
+    async def power_loop(self):
+        """PBD-37-2：整个客户端被禁用（pb off）就保存状态退出。"""
+        while not power.disabled():
+            await asyncio.sleep(2)
+        self.stop_event.set()
+
     async def ping_loop(self):
         while True:
             await asyncio.sleep(float(self.cfg["ping_interval"]))
@@ -1727,10 +1735,12 @@ class Daemon:
         return {"ok": False, "pending": len(self.pending), "outbox": len(self.outbox),
                 "applied_seq": self.state["applied_seq"], "state": self.conn_state}
 
-    async def op_chat(self, action: str = "status", mode: str = "", **_):
-        """PBC-12：聊天接收选项。"""
+    async def op_chat(self, action: str = "status", mode: str = "", text: str = "", images=None, to="area", **_):
+        """PBC-12：聊天接收选项；send 替操作员发言（PB-105-15）。"""
         if action == "mode":
             return self.chat.set_mode(mode)
+        if action == "send":
+            return await self.chat.send(text, images, to)
         return {"ok": True, **self.chat.status()} if action == "status" else {"ok": False, "error": "bad_action"}
 
     async def op_ping(self, **_):
@@ -1871,6 +1881,8 @@ def _jsonable(o):
 
 def main(repo: str):
     logging.basicConfig(level=os.environ.get("PB_LOG", "WARNING"))
+    if power.disabled():                          # PB-108：禁用后不再拉起
+        return
     d = Daemon(repo)
     try:
         asyncio.run(d.run())

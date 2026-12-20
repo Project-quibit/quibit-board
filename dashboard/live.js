@@ -403,8 +403,7 @@
     // ----2026-12-19 00:01 仅在内容变更时重绘对应图层 BH-80e
     let badge = document.getElementById('poolNotice');
     if (!badge) {
-      badge=document.createElement('aside'); badge.id='poolNotice';
-      badge.style.cssText='position:fixed;bottom:12px;right:12px;z-index:80;color:#c9ecff;background:#15283d;padding:8px 14px;border-radius:8px;pointer-events:none';
+      badge=document.createElement('aside'); badge.id='poolNotice';   // 位置在 index.html，给聊天小栏让位（PBE-49-10）
       document.body.appendChild(badge);
     }
     const notices=[];
@@ -518,9 +517,19 @@
     if (info) { info.replaceChildren(); const b = document.createElement('strong'); b.textContent = '实时大屏';
       const sp = document.createElement('span'); sp.textContent = `${TEAM} · 除聊天外只读`; const st = document.createElement('span'); st.id = 'liveState';
       info.append(b, sp, st); }
-    if (window.PBChat) PBChat.init({ me: ME, store: 'pb-chat-' + ORG, chat: snap0.chat, locked: chatLock(snap0), api: {   // PB-105
-      send: (ch, text, voice) => fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({ op: 'board.chat', org: ORG, ch, text, voice }) }).then(chatRes),
+    if (window.PBChat) PBChat.init({ me: ME, chat: snap0.chat, locked: chatLock(snap0), api: {   // PB-105
+      send: (ch, text, voice, img) => fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ op: 'board.chat', org: ORG, ch, text, voice, img }) }).then(chatRes),
+      src: (h, thumb) => `/board/image/${ORG}/${h}` + (thumb ? '?thumb=1' : ''),   // PB-105-14
+      upload: (blob, thumb, prog) => new Promise((ok) => {
+        const x = new XMLHttpRequest(), tn = thumb ? thumb.size : 0;
+        x.open('POST', `/board/image?org=${encodeURIComponent(ORG)}&thumb=${tn}`); x.setRequestHeader('X-CSRF-Token', csrf);
+        x.upload.onprogress = (e) => { if (e.lengthComputable) prog(e.loaded / e.total); };
+        x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
+          ok(x.status === 200 ? j : { error: x.status === 429 ? 'rate' : x.status === 413 ? 'too_big' : x.status === 401 || x.status === 403 ? 'login' : x.status === 404 ? 'not_member' : j.error || 'off' }); };
+        x.onerror = () => ok({ error: 'off' });
+        x.send(thumb ? new Blob([thumb, blob]) : blob);
+      }),
       stt: (wav) => fetch('/board/stt?org=' + encodeURIComponent(ORG), { method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'audio/wav', 'X-CSRF-Token': csrf }, body: wav }).then(chatRes) } });
     apply(snap0); finishPair(); setTimeout(poll, 2000);

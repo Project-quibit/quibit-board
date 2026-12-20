@@ -249,6 +249,7 @@ class Store:
         else:
             t = Sandbox(self.root, dir_id).open_db(_open)   # PB-96：每个板一个沙箱，库连接只能碰自己的文件
         t.executescript(SCHEMA + chat.SCHEMA)
+        chat.migrate(t)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
             t.execute("ALTER TABLE conflicts ADD COLUMN discussion TEXT")
         cols = {r[1] for r in t.execute("PRAGMA table_info(board_tasks)")}

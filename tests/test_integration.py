@@ -348,7 +348,7 @@ def test_mcp_entry(world):
     try:
         assert rpc(1, "initialize", {"protocolVersion": "2025-06-18"})["result"]["serverInfo"]["name"] == "pb"
         names = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
-        assert names == ["intent_declare", "step_commit", "sync_pull", "chat_manage", "sync_manage", "area_declare", "smoke_report", "smoke_list", "task_update", "conflict_negotiate", "status", "web_login", "team_manage", "upstream", "feature_manage", "p2p_server", "tunnel_manage", "client_update"]
+        assert names == ["intent_declare", "step_commit", "sync_pull", "chat_manage", "sync_manage", "area_declare", "smoke_report", "smoke_list", "task_update", "conflict_negotiate", "status", "web_login", "team_manage", "upstream", "feature_manage", "client_update"]   # 点对点没开：不列 p2p_server、tunnel_manage（PB-109-1）
         assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", n) for n in names)
         r = rpc(3, "tools/call", {"name": "intent_declare", "arguments": {"intent": "经 MCP", "files": ["mc/mcp.txt"]}})
         body = json.loads(r["result"]["content"][0]["text"])

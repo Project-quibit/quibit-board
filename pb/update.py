@@ -311,6 +311,9 @@ def apply(kind: str, version: str | None = None, into: str | None = None, overwr
             lt = (d.get("latest") or {}).get("version")
             d["skip"] = lt if lt and vtuple(lt) > vtuple(rel["version"]) else None
     save(d)
+    if into:                                      # PBD-37-4：禁用客户端时按它找 skill
+        from . import power
+        power.remember_skills(into)
     return {"ok": True, "kind": kind, "version": rel["version"], "written": [w[0] for w in writes],
             "conflicts": conflicts, "backup": bdir if manifest else None,
             **({"unsigned": True} if rel.get("signed") is False else {}),

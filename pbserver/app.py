@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -22,7 +22,7 @@ from pbcore import objects as O, proto, content, cbor
 from pbcore.ratelimit import TokenBucket
 
 from .store import Store, StoreError
-from . import chat, member, ghapp, pools
+from . import chat, member, ghapp, pools, image
 
 log = logging.getLogger("pbserver")
 
@@ -56,6 +56,7 @@ class Session:
         self.gap_sent = False
         self.traffic = {}
         self.chat: set = set()   # 报告过聊天接收选项的区域（PBS-44-3）
+        self.img_up = None       # 正在分片传的图（PBS-44-11）
         self.closed = False
 
     def send(self, msg: dict, droppable: bool = False, region=None, seq=None) -> bool:
@@ -352,6 +353,8 @@ async def handle(ws: WebSocket, hub: Hub):
         s.close_soon("protocol")
     finally:
         s.closed = True
+        if s.img_up:
+            image.drop(s.img_up["tmp"])
         for region in list(s.regions):
             if region in s.traffic:
                 await hub.meter(region,s.traffic.pop(region))
@@ -377,7 +380,7 @@ async def recv(s: Session, timeout: float) -> dict:
         raise ConnectionError("message too large")
     m=proto.unpack(data)
     key=m.get("region") or next(iter(s.regions),None)
-    if isinstance(key,str) and (key in s.regions or m.get("t")=="subscribe"):
+    if isinstance(key,str) and (key in s.regions or m.get("t")=="subscribe") and m.get("t")!="chat.img":   # PBS-44-11：传图不计入流量池
         s.traffic[key]=s.traffic.get(key,0)+len(data)
     return m
 
@@ -900,6 +903,68 @@ async def h_collab(s, m):
                 peer.send({"t":"task.notice","region":region,"text":res["agent_message"]})
 
 
+def chat_out(hub, region, r) -> dict:
+    """发言写库后推给在线的收件设备；返回给发言方的结果。"""
+    msg = r.pop("msg", None)
+    for mid in r.pop("dst", []):
+        for x in list(hub.by_machine.get(mid, ())):
+            if region in x.chat:
+                x.send({"t": "chat.msg", "region": region, **msg})
+    return r
+
+
+async def h_chat_post(s, m):
+    """PBS-44-11：设备替操作者发言，账号取自连接。"""
+    hub, region = s.hub, _region_ok(s, m)
+    if not region or hub.host_mode:
+        s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "no_chat"})
+        return
+    ch = m.get("ch") if isinstance(m.get("ch"), (str, list)) else "area"
+    r = chat_out(hub, region, await hub.db(chat.post, hub.store, region, s.account, ch, m.get("text") or "", False, None, m.get("img"), s.machine))
+    if "id" in r:
+        r["n"] = r.pop("id")                          # id 是协议保留字段
+    s.send({"t": "res", "id": m.get("id"), **r})
+
+
+async def h_chat_img(s, m):
+    """PBS-44-11：设备分片传图，一条连接同时只传一张；这部分流量不计入流量池。"""
+    hub, region = s.hub, _region_ok(s, m)
+    up, data = s.img_up, m.get("data")
+    if not region or hub.host_mode or not isinstance(data, (bytes, bytearray)) or len(data) > image.CHUNK:
+        s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "bad_request"})
+        return
+    if m.get("seq") == 0:
+        if up:
+            image.drop(up["tmp"])
+        b = await hub.db(image.begin, hub.store, region, s.account)
+        if not b["ok"]:
+            s.img_up = None
+            s.send({"t": "res", "id": m.get("id"), **b})
+            return
+        thumb = m.get("thumb")
+        up = s.img_up = {"region": region, "tmp": b["tmp"], "seq": 0, "n": 0, "h": hashlib.sha256(),
+                         "thumb": bytes(thumb) if isinstance(thumb, (bytes, bytearray)) and len(thumb) <= image.MAX_THUMB else None}
+    elif not up or up["region"] != region or m.get("seq") != up["seq"]:
+        s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "bad_request"})
+        return
+    up["n"] += len(data)
+    if up["n"] > image.MAX_BYTES:
+        image.drop(up["tmp"])
+        s.img_up = None
+        s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "too_big", "limit": image.MAX_BYTES})
+        return
+    up["h"].update(data)
+    with open(up["tmp"], "ab") as f:
+        f.write(data)
+    up["seq"] += 1
+    if not m.get("last"):
+        s.send({"t": "res", "id": m.get("id"), "ok": True})
+        return
+    s.img_up = None
+    r = await hub.db(image.finish, hub.store, region, s.account, up["tmp"], up["h"].hexdigest(), up["n"], up["thumb"])
+    s.send({"t": "res", "id": m.get("id"), **r})
+
+
 async def h_chat(s, m):
     """PBS-44-3、PBS-44-5：设备报告接收选项，补送漏掉的；agent 取走后回执。"""
     hub, region = s.hub, _region_ok(s, m)
@@ -950,7 +1015,7 @@ HANDLERS = {
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
     "bundle.relay": h_relay, "p2p.state": h_p2p, "p2p.key_put": h_p2p, "p2p.key_get": h_p2p, "p2p.elect": h_p2p, "p2p.host": h_p2p, "p2p.reelect": h_p2p,
-    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "team.link_pub": h_link_pub,
+    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "chat.post": h_chat_post, "chat.img": h_chat_img, "team.link_pub": h_link_pub,
 }
 
 
@@ -1000,10 +1065,52 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
             return PlainTextResponse("", status_code=404)
         return JSONResponse({"text": text})
 
-    async def local_chat(request):   # PBS-44-2：只给本机主页进程；自定义头让浏览器里的网页没法直接调用
+    def outsider(request):   # PBS-44-2：只给本机主页进程；自定义头让浏览器里的网页没法直接调用
         h = request.headers
-        if (request.client is None or request.client.host not in ("127.0.0.1", "::1") or h.get("x-pb-local") != "1"
-                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor", "origin"))):
+        return (request.client is None or request.client.host not in ("127.0.0.1", "::1") or h.get("x-pb-local") != "1"
+                or any(k in h for k in ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "cf-visitor", "origin")))
+
+    async def local_image(request):   # PBS-44-9：聊天图片，传和取；边收边写盘，不整份放内存
+        if outsider(request):
+            return PlainTextResponse("", status_code=404)
+        region = request.path_params["region"]
+        if request.method == "GET":
+            got = await hub.db(image.path, hub.store, region, request.path_params.get("hash", ""), request.query_params.get("thumb") == "1")
+            return FileResponse(got[1], media_type=got[0]) if got else PlainTextResponse("", status_code=404)
+        try:
+            meta = json.loads(request.headers.get("x-pb-meta") or "")
+            account, tn = meta["account"], int(meta.get("thumb") or 0)
+            size = int(request.headers.get("content-length") or 0) - tn
+            if not isinstance(account, str) or not 0 <= tn <= image.MAX_THUMB:
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+        if size > image.MAX_BYTES:
+            return JSONResponse({"ok": False, "error": "too_big", "limit": image.MAX_BYTES})
+        b = await hub.db(image.begin, hub.store, region, account)
+        if not b["ok"]:
+            return JSONResponse(b)
+        head, n, hs = bytearray(), 0, hashlib.sha256()
+        try:
+            with open(b["tmp"], "wb") as f:
+                async for part in request.stream():
+                    if len(head) < tn:
+                        k = tn - len(head)
+                        head += part[:k]
+                        part = part[k:]
+                    n += len(part)
+                    if n > image.MAX_BYTES:
+                        raise ValueError
+                    hs.update(part)
+                    f.write(part)
+        except Exception:
+            image.drop(b["tmp"])
+            return JSONResponse({"ok": False, "error": "too_big" if n > image.MAX_BYTES else "bad_request"})
+        return JSONResponse(await hub.db(image.finish, hub.store, region, account, b["tmp"], hs.hexdigest(), n, bytes(head) or None))
+
+    async def local_chat(request):
+        h = request.headers
+        if outsider(request):
             return PlainTextResponse("", status_code=404)
         try:
             if int(h.get("content-length") or 0) > 8192:
@@ -1014,13 +1121,8 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
-        r = await hub.db(chat.post, hub.store, region, account, ch, b.get("text"), b.get("voice") is True)
-        msg = r.pop("msg", None)
-        for mid in r.pop("dst", []):
-            for s in list(hub.by_machine.get(mid, ())):
-                if region in s.chat:
-                    s.send({"t": "chat.msg", "region": region, **msg})
-        return JSONResponse(r)
+        r = await hub.db(chat.post, hub.store, region, account, ch, b.get("text"), b.get("voice") is True, None, b.get("img"))
+        return JSONResponse(chat_out(hub, region, r))
 
     from contextlib import asynccontextmanager
 
@@ -1034,6 +1136,7 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint)], lifespan=lifespan)
         app.state.hub = hub
         return app
-    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"])], lifespan=lifespan)
+    app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"]),
+                            Route("/local/board/{region}/image", local_image, methods=["POST"]), Route("/local/board/{region}/image/{hash}", local_image, methods=["GET"])], lifespan=lifespan)
     app.state.hub = hub
     return app

@@ -18,6 +18,10 @@ from .gitlayer import Git
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+class ClientDisabled(RuntimeError):
+    """PB-108：操作员用 pb off 禁用了整个客户端。"""
+
+
 class DaemonUnavailable(RuntimeError):
     pass
 
@@ -67,6 +71,9 @@ class Client:
                 self.close()
             else:
                 return self
+        from . import power
+        if power.disabled():
+            raise ClientDisabled(power.MESSAGE)
         if self._try_connect():
             return self
         if not self.autostart:
@@ -79,13 +86,19 @@ class Client:
             time.sleep(0.05)
         raise DaemonUnavailable("daemon did not start")
 
-    def call(self, op: str, **args):
+    def call(self, op: str, _timeout: float | None = None, **args):
         self.connect()
+        if _timeout:
+            self.sock.settimeout(_timeout)            # 发图要等压缩和上传
         self.f.write((json.dumps({"token": self.token, "op": op, "args": args, **({"chat": True} if self.chat else {})},
                                  ensure_ascii=False) + "\n")
                      .encode("utf-8"))
         self.f.flush()
-        line = self.f.readline()
+        try:
+            line = self.f.readline()
+        finally:
+            if _timeout and self.sock:
+                self.sock.settimeout(self.timeout)
         if not line:
             raise DaemonUnavailable("daemon closed the connection")
         return json.loads(line)

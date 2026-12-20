@@ -96,6 +96,24 @@ def client(a):
     return c
 
 
+def r_power(r):
+    sk = lambda xs: "".join(f"\n  {x}" for x in xs)
+    if "enabled" in r:
+        print("客户端：" + ("启用" if r["enabled"] else "禁用（pb on 启用）") + (f"\n收起的 skill：{sk(r['skills_aside'])}" if r.get("skills_aside") else ""))
+    elif "was_off" in r:
+        print(("客户端已启用" if r["was_off"] else "客户端本来就是启用的") + (f"；放回 skill：{sk(r['skills'])}" if r["skills"] else ""))
+        if r.get("kept_aside"):
+            print(f"原处已有新装的 skill，旧的留在：{sk(r['kept_aside'])}")
+        if r.get("into"):
+            i = r["into"]
+            print(f"skill 已装到 {i['path']}" if i["ok"] else f"没装 skill：{i.get('message') or ('已有 ' + i['path'])}")
+        print("重开 agent 会话后才看得到 skill 和工具")
+    else:
+        print(r.get("message") or f"客户端已禁用：停了 {r['stopped']} 个守护进程" + (f"；收起 skill：{sk(r['skills'])}" if r["skills"] else "；没找到要收起的 skill"))
+        if not r.get("already"):
+            print("pb on 启用；重开 agent 会话后 skill 才会消失")
+
+
 def r_declare(res):
     print(f"[{res.get('state')}] 已声明：{', '.join(res.get('granted', [])) or '无'}（{res.get('mode', '')}）")
     for c in res.get("local_conflicts", []):
@@ -209,6 +227,18 @@ def r_log(res):
         print(f"未确认 mseq {u['mseq']}  {'；'.join(u['intents'])}")
     if res["pending_steps"]:
         print(f"窗口内待发 {res['pending_steps']} 步")
+
+
+def r_chat_send(r):
+    mb = lambda n: f"{n / 1048576:.1f} MB"
+    for x in r.get("compressed") or []:
+        print(f"已把 {x['file']} 从 {mb(x['from'])} 压到 {mb(x['to'])}")
+    if r.get("ok"):
+        print(f"已发送，{r.get('to', 0)} 位协作者的 agent 会收到" if r.get("to") else "已发送，但现在这个频道没有人接收")
+    elif r.get("error") == "bad_channel":
+        print("没有这个频道。现有：" + "；".join("、".join(g) for g in r.get("channels") or []))
+    else:
+        print("没发出去：" + (r.get("message") or r.get("error") or "未知原因") + (f"\n安装：{r['install']}" if r.get("install") else ""))
 
 
 def _plain(res):
@@ -450,9 +480,11 @@ def main(argv=None) -> int:
     p.add_argument("args", nargs="*")
     p.add_argument("--note", default="")
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
-    p = sub.add_parser("chat", help="大屏聊天的接收选项（PB-105）：pb chat 查看；pb chat mode off|area|all|global")
-    p.add_argument("action", nargs="?", default="status", choices=["status", "mode"])
-    p.add_argument("mode", nargs="?", default="")
+    p = sub.add_parser("chat", help="大屏聊天（PB-105）：pb chat 查看；pb chat mode off|area|all|global；pb chat send \"文字\" [--image 图片 …] [--to area|all|范围]")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "mode", "send"])
+    p.add_argument("mode", nargs="?", default="", help="mode 的选项，或 send 的文字")
+    p.add_argument("--image", action="append", default=[], help="要发的图片，最多 4 张；超过 50 MB 自动压缩")
+    p.add_argument("--to", default="area", help="area 自己的工作区（默认），all 全局，或用逗号隔开的范围")
     p = sub.add_parser("log")
     p.add_argument("-n", type=int, default=20)
     p = sub.add_parser("p2p", help="点对点协作（PB-99）：status / server off|on（关闭或打开与服务器数据交换）")
@@ -469,6 +501,10 @@ def main(argv=None) -> int:
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
     sub.add_parser("daemon")
     sub.add_parser("stop")
+    sub.add_parser("off", help="禁用整个客户端（PB-108）：停掉本机所有守护进程，收起高级 skill（quibit-board）")
+    p = sub.add_parser("on", help="启用整个客户端（PB-108）：放回收起的 skill")
+    p.add_argument("--into", default=None, help="另外把 quibit-board skill 装到这个目录")
+    sub.add_parser("power", help="查看客户端是启用还是禁用（PB-108）")
     sub.add_parser("mcp")
     p = sub.add_parser("login", help="登录官网（PB-69），成功后自动登记本机")
     p.add_argument("email")
@@ -496,6 +532,13 @@ def main(argv=None) -> int:
     g.add_argument("--public", default="", help="关联公开仓（PB-83）：Hugging Face / GitHub / GitLab 网址或 hf:/gh:/gl: 简写")
     a = ap.parse_args(argv)
 
+    if a.cmd in ("on", "off", "power"):           # PB-108：禁用时也能用
+        from . import power
+        res = power.off(a.repo) if a.cmd == "off" else power.on(a.repo, a.into) if a.cmd == "on" else power.status()
+        return _out(res, a.json, r_power)
+    from . import power
+    if power.disabled() and a.cmd not in ("mcp", "daemon"):   # PB-108-2：mcp 在工具调用时回报，守护进程自己不起
+        return _out({"ok": False, "error": "client_disabled", "message": power.MESSAGE}, a.json, lambda r: print(r["message"]))
     if a.cmd == "init":
         return cmd_init(a)
     if a.cmd == "feature":
@@ -598,6 +641,9 @@ def main(argv=None) -> int:
         if a.cmd == "area":
             return _out(c.call("area", lane=a.lane, globs=a.globs or None), a.json, r_area)
         if a.cmd == "chat":
+            if a.action == "send":
+                return _out(c.call("chat", _timeout=900, lane=a.lane, action="send", text=a.mode,
+                                   images=[os.path.abspath(x) for x in a.image], to=a.to), a.json, r_chat_send)
             return _out(c.call("chat", lane=a.lane, action=a.action, mode=a.mode), a.json,
                         lambda r: print(f"聊天频道：{r['mode_name']}；还有 {r['waiting']} 条等转达" if r.get("ok")
                                         else "可选：off 不接收、area 只接收工作区内消息、all 接收工作区与全局消息、global 只接收全局消息"))

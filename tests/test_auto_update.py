@@ -56,7 +56,7 @@ def home(tmp_path, monkeypatch):
         shutil.copytree(os.path.join(ROOT, d), root / d, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(U, "client_root", lambda: str(root))
     d = U.load()
-    d["latest"], d["last_check"] = {"version": "0.9.0", "date": "", "notes": "", "security": False}, time.time()
+    d["latest"], d["last_check"] = {"version": "0.98", "date": "", "notes": "", "security": False}, time.time()
     U.save(d)
     return str(root)
 
@@ -65,10 +65,10 @@ def test_default_on_and_switch(home):
     assert U.load()["auto"] and U.auto_on()
     assert "自动安装" in U.status_line()["text"] and U.reminder_once(U.check()) is None
     assert U.set_auto(False)["auto"] is False and not U.auto_on()
-    assert "操作员要求时" in U.status_line()["text"] and "0.9.0" in U.reminder_once(U.check())   # 关掉后回到只提醒
+    assert "操作员要求时" in U.status_line()["text"] and "0.98" in U.reminder_once(U.check())   # 关掉后回到只提醒
     U.set_auto(True)
     os.mkdir(os.path.join(home, ".git"))                       # 从 git 克隆运行：不自动更新
-    assert not U.auto_on() and "git pull" in U.reminder_once({**U.check(), "latest": "0.9.1"})
+    assert not U.auto_on() and "git pull" in U.reminder_once({**U.check(), "latest": "0.99"})
 
 
 def test_unsubscribed_stays_off(tmp_path, monkeypatch):
@@ -79,19 +79,19 @@ def test_unsubscribed_stays_off(tmp_path, monkeypatch):
 
 
 def test_bad_packages_are_refused(home):
-    good = pack(home, "0.9.0")
+    good = pack(home, "0.98")
     before = open(os.path.join(home, "pb", "cli.py"), "rb").read()
-    other = O.sign(O.Ed25519PrivateKey.generate(), U.sign_text("0.9.0", hashlib.sha256(good).hexdigest())).hex()
+    other = O.sign(O.Ed25519PrivateKey.generate(), U.sign_text("0.98", hashlib.sha256(good).hexdigest())).hex()
     cases = [
-        ((release("0.9.0", good, sig=False), good), "没有签名"),
-        (({**release("0.9.0", good), "sig": other}, good), "签名不对"),
-        (({**release("0.8.0", good), "version": "0.9.0"}, good), "签名不对"),          # 旧签名不能挪给别的版本号
-        ((release("0.9.0", good), good + b"x"), "签名不对"),
+        ((release("0.98", good, sig=False), good), "没有签名"),
+        (({**release("0.98", good), "sig": other}, good), "签名不对"),
+        (({**release("0.97", good), "version": "0.98"}, good), "签名不对"),          # 旧签名不能挪给别的版本号
+        ((release("0.98", good), good + b"x"), "签名不对"),
     ]
-    bad = pack(home, "0.9.0", {"pb/cli.py": "import no_such_mod_x\n"})
-    cases.append(((release("0.9.0", bad), bad), "缺少依赖 no_such_mod_x"))
-    wrong = pack(home, "0.9.5")
-    cases.append(((release("0.9.0", wrong), wrong), "不一致"))
+    bad = pack(home, "0.98", {"pb/cli.py": "import no_such_mod_x\n"})
+    cases.append(((release("0.98", bad), bad), "缺少依赖 no_such_mod_x"))
+    wrong = pack(home, "0.985")
+    cases.append(((release("0.98", wrong), wrong), "不一致"))
     for ret, why in cases:
         r = U.stage(fetch=lambda v, ret=ret: ret)
         assert not r["ok"] and why in r["message"], (why, r)
@@ -107,13 +107,13 @@ def test_bad_packages_are_refused(home):
 
 
 def test_stage_swap_rollback_skip(home, monkeypatch):
-    z = pack(home, "0.9.0")
-    assert U.stage(fetch=lambda v: (release("0.9.0", z), z))["staged"] == "0.9.0"
+    z = pack(home, "0.98")
+    assert U.stage(fetch=lambda v: (release("0.98", z), z))["staged"] == "0.98"
     p = U.load()["staged"]["path"]
     keep = open(p, "rb").read()
     open(p, "ab").write(b"tampered")                           # 存着的包被改过：不装
     assert not U.swap()["ok"] and U.disk_version() == U.__version__
-    assert U.stage(fetch=lambda v: (release("0.9.0", z), z))["staged"] == "0.9.0" and open(p, "rb").read() == keep
+    assert U.stage(fetch=lambda v: (release("0.98", z), z))["staged"] == "0.98" and open(p, "rb").read() == keep
     n = {"i": 0}
     real = U._put
 
@@ -126,16 +126,16 @@ def test_stage_swap_rollback_skip(home, monkeypatch):
     r = U.swap()
     assert r["error"] == "write_failed" and U.disk_version() == U.__version__          # 写坏就还原
     monkeypatch.setattr(U, "_put", real)
-    U.stage(fetch=lambda v: (release("0.9.0", z), z))
-    assert U.swap()["ok"] and U.disk_version() == "0.9.0"
+    U.stage(fetch=lambda v: (release("0.98", z), z))
+    assert U.swap()["ok"] and U.disk_version() == "0.98"
     assert U.rollback()["ok"] and U.disk_version() == U.__version__
-    assert U.stage(fetch=lambda v: (release("0.9.0", z), z))["staged"] is None          # 回退过的不再自动装
+    assert U.stage(fetch=lambda v: (release("0.98", z), z))["staged"] is None          # 回退过的不再自动装
     assert "操作员要求时" in U.status_line()["text"]
     d = U.load()
-    d["latest"]["version"] = "0.9.1"
+    d["latest"]["version"] = "0.99"
     U.save(d)
-    z2 = pack(home, "0.9.1")
-    assert U.stage(fetch=lambda v: (release("0.9.1", z2), z2))["staged"] == "0.9.1"     # 更新的版本照常
+    z2 = pack(home, "0.99")
+    assert U.stage(fetch=lambda v: (release("0.99", z2), z2))["staged"] == "0.99"     # 更新的版本照常
 
 
 def test_repair_missing_dir(home):
@@ -165,7 +165,7 @@ def test_repair_missing_dir(home):
 
 
 def test_daemon_updates_itself_when_idle(tmp_path):
-    """真进程：守护进程从假发布源下载 0.9.0，声明中不动，空闲后换上并重启，第一个 agent 收到说明。"""
+    """真进程：守护进程从假发布源下载 0.98，声明中不动，空闲后换上并重启，第一个 agent 收到说明。"""
     root = tmp_path / "client"
     for d in U.CLIENT_DIRS:
         shutil.copytree(os.path.join(ROOT, d), root / d, ignore=shutil.ignore_patterns("__pycache__"))
@@ -189,9 +189,9 @@ def test_daemon_updates_itself_when_idle(tmp_path):
     s = s.replace(f'API = "{U.API}"', f'API = "{base}"').replace(U.RELEASE_PK, O.pub_bytes(KEY).hex())
     assert base in s
     up.write_text(s, encoding="utf-8")
-    z = box["zip"] = pack(str(root), "0.9.0")
-    r = release("0.9.0", z)
-    box["rel"] = {"tag_name": "v0.9.0", "published_at": "2027-01-01T00:00:00Z",
+    z = box["zip"] = pack(str(root), "0.98")
+    r = release("0.98", z)
+    box["rel"] = {"tag_name": "v0.98", "published_at": "2027-01-01T00:00:00Z",
                   "body": f"新功能\n客户端包 SHA-256：{r['sha256']}\n客户端包签名：{r['sig']}\n",
                   "assets": [{"name": "c.zip", "browser_download_url": base + "/c.zip", "size": len(z)}]}
     repo = str(mkrepo(tmp_path / "repo"))
@@ -224,14 +224,14 @@ def test_daemon_updates_itself_when_idle(tmp_path):
         home = tmp_path / "home" / "update.json"
         until(lambda: json.loads(home.read_text(encoding="utf-8")).get("staged"))
         time.sleep(2.5)
-        assert c.call("ping")["pid"] == pid and '"0.9.0"' not in (root / "pb" / "__init__.py").read_text(encoding="utf-8")
+        assert c.call("ping")["pid"] == pid and '"0.98"' not in (root / "pb" / "__init__.py").read_text(encoding="utf-8")
         open(os.path.join(repo, "x.txt"), "w").write("1\n")
         assert c.call("commit", lane="a", intent="改一个文件", files=["x.txt"])["ok"]
         pid2 = until(lambda: (lambda p: p if p != pid else None)(c.call("ping")["pid"]))
         assert pid2 != pid and proc.wait(10) == 0
-        assert '"0.9.0"' in (root / "pb" / "__init__.py").read_text(encoding="utf-8")
+        assert '"0.98"' in (root / "pb" / "__init__.py").read_text(encoding="utf-8")
         st = c.call("status", lane="b")
-        assert any("客户端已自动更新" in m["text"] and "0.9.0" in m["text"] for m in st["inbox"]), st["inbox"]
+        assert any("客户端已自动更新" in m["text"] and "0.98" in m["text"] for m in st["inbox"]), st["inbox"]
         assert st["update"] is None
         c.call("shutdown")
     finally:

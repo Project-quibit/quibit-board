@@ -242,3 +242,94 @@ def test_star_members_receive_through_signal(tmp_path):
         until(lambda: waiting(ms[1]) == 1, what="b receives again")
     finally:
         finish(srv, ms)
+
+
+# ---------- 文字清理与图片（PBS-44-8、PBS-44-9、PBS-44-11） ----------
+def png(w=4, h=3, pad=0):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * w for _ in range(h))
+    ch = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+    return (b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw))
+            + (ch(b"tEXt", b"x\x00" + b"0" * pad) if pad else b"") + ch(b"IEND", b""))
+
+
+def test_clean_keeps_emoji_and_drops_hiding_chars():
+    flag = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+    fam = "👨\u200d👩\u200d👧"
+    assert chat.clean(f"{fam} {flag} ❤️ 🫨 \U0001FAE9 مي\u200cخواهم 葛\U000E0100") == f"{fam} {flag} ❤️ 🫨 \U0001FAE9 مي\u200cخواهم 葛\U000E0100"
+    assert chat.clean("a\u202eb\u200bc\U000E0041\U000E0042d\x07e\tf") == "abcde f"     # 方向控制、零宽空格、标签藏字、控制字符
+    assert chat.clean("a\U000E0101") == "a"                                             # 变体选择符只能跟在汉字后面
+    assert chat.clean("\u200d\u3164\u2800 \ufe0f") == ""                                 # 只剩看不见的字符算空
+
+
+def test_image_store_rules(tmp_path):
+    from pbserver import image
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    st.region_create("r", "org", "free")
+    for a in ("x", "y"):
+        st.member_add("org", a)
+    assert image.put(st, "r", "stranger", png())["error"] == "not_member"
+    assert image.put(st, "r", "x", b"not an image")["error"] == "bad_image"
+    assert image.put(st, "r", "x", b'<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "b">]><svg/>')["error"] == "bad_image"
+    svg = image.put(st, "r", "x", b'<?xml version="1.0"?>\n<!-- c --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"/>')
+    assert svg["ok"] and svg["mime"] == "image/svg+xml"
+    big = image.put(st, "r", "x", png(pad=600_000), thumb=png(600, 2))
+    assert big["error"] == "bad_image"                                                   # 预览图超过 512 像素
+    a = image.put(st, "r", "x", png(pad=600_000), thumb=png(8, 6))
+    assert a["ok"] and image.put(st, "r", "y", png(pad=600_000))["hash"] == a["hash"]     # 同一张只存一份
+    st.p2p_state("r", "m1", False, 1)
+    r = chat.post(st, "r", "x", "all", "", img=[a["hash"], svg["hash"]])
+    assert r["ok"] and r["msg"]["text"] == "[图片 2 张，在大屏上看]"
+    assert chat.post(st, "r", "x", "all", "看图", img=["0" * 32])["error"] == "bad_image"
+    shown = chat.snapshot(st, "r", lambda a: a)["msgs"]["all"][0]["img"]
+    assert [(x["k"], x["w"], x["ht"], x["p"]) for x in shown] == [("image/png", 4, 3, True), ("image/svg+xml", 30, 20, False)]
+    assert image.path(st, "r", a["hash"], thumb=True)[0] == "image/png"
+    orphan = image.put(st, "r", "x", png(5, 5))["hash"]
+    now = time.time()
+    chat.purge(st, now + image.ORPHAN + 5)                    # 没发出去的过一天删，发出去的留着
+    assert image.path(st, "r", orphan) is None and image.path(st, "r", a["hash"])
+    chat.purge(st, now + chat.KEEP + image.ORPHAN + 5)        # 消息过期后图也删
+    assert image.path(st, "r", a["hash"]) is None
+    st.close()
+
+
+def test_device_sends_text_and_images(trio, tmp_path):
+    srv, (a, b, c) = trio
+    small, big = tmp_path / "s.png", tmp_path / "b.png"
+    small.write_bytes(png())
+    big.write_bytes(png(pad=700_000))
+    time.sleep(0.5)
+    for m in (a, b, c):                                         # 前面的测试留下的先取走
+        take(m)
+    r = a.call("chat", action="send", text="看这两张 🎉", images=[str(small), str(big)], to="all")
+    assert r["ok"] and r["to"] == 2, r
+    until(lambda: waiting(b) == 1, what="device post")
+    assert take(b) == ["看这两张 🎉\n[图片 2 张，在大屏上看]"]
+    take(c)
+    m = http(srv, "")["chat"]["msgs"]["all"][-1]
+    assert m["n"] == "ca" and [x["b"] for x in m["img"]] == [len(png()), len(png(pad=700_000))]
+    assert m["img"][1]["p"]                                     # 大图带了预览图（本机装了 Pillow）
+    req = urllib.request.Request(f"http://127.0.0.1:{srv.port}/local/board/{REGION}/image/{m['img'][1]['h']}", headers={"X-PB-Local": "1"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        assert resp.read() == big.read_bytes()
+    assert a.call("chat", action="send", text="x", to="nowhere/**")["error"] == "bad_channel"
+    assert a.call("chat", action="send", images=[str(tmp_path / "none.png")])["error"] == "no_file"
+    (tmp_path / "t.txt").write_text("hi")
+    assert a.call("chat", action="send", images=[str(tmp_path / "t.txt")])["error"] == "bad_image"
+
+
+def test_imgfit_shrinks_over_limit(tmp_path):
+    pytest.importorskip("PIL")
+    from PIL import Image
+    from pb import imgfit
+    src, gif = tmp_path / "a.png", tmp_path / "a.gif"
+    Image.effect_noise((900, 700), 80).convert("RGB").save(src)
+    r = imgfit.fit(str(src), str(tmp_path / "a.webp"), 200_000)
+    assert r["ok"] and r["bytes"] <= 200_000 and os.path.getsize(tmp_path / "a.webp") == r["bytes"]
+    fr = [Image.effect_noise((300, 200), 60 + i).convert("RGB") for i in range(12)]
+    fr[0].save(gif, save_all=True, append_images=fr[1:], duration=80, loop=0)
+    r = imgfit.fit(str(gif), str(tmp_path / "g.webp"), os.path.getsize(gif) // 3)
+    with Image.open(tmp_path / "g.webp") as w:
+        assert r["ok"] and w.is_animated and r["frames"] == w.n_frames >= 2
+    assert imgfit.thumb(str(src), str(tmp_path / "t.webp"))["ok"] and os.path.getsize(tmp_path / "t.webp") <= imgfit.THUMB_MAX
