@@ -534,7 +534,7 @@ def main(argv=None) -> int:
     p.add_argument("--into", default="", help="enable：skill 装到哪个目录")
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
     p.add_argument("--paid", action="store_true", help="操作员已答应按超出免费额度计费（KT-5）")
-    p = sub.add_parser("update", help="更新（PB-92、PB-104）：status / check / auto on|off（客户端自动更新，默认开）/ subscribe|unsubscribe <类> / apply <类> [版本] / rollback [备份]")
+    p = sub.add_parser("update", help="更新（PB-92、PB-104）：status / check / auto on|off（客户端自动更新，默认关）/ subscribe|unsubscribe <类> / apply <类> [版本] / rollback [备份]")
     p.add_argument("action", choices=["status", "check", "auto", "subscribe", "unsubscribe", "apply", "rollback"])
     p.add_argument("kind", nargs="?", default="", help="client / skill / advanced；auto 时是 on 或 off；rollback 时是备份名")
     p.add_argument("version", nargs="?", default="")

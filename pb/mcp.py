@@ -126,7 +126,7 @@ TOOLS = [
          "to": {"type": "array", "items": {"type": "string"}}, "ttl_hours": {"type": "number"},
          "target": {"type": "string"}, "local": {"type": "integer"},
          "confirmed": {"type": "boolean", "description": "expose：操作员已在对话里答应"}}, "required": ["action"]}},
-    {"name": "client_update", "description": "客户端更新。客户端默认自动更新：status 查看，check 立即检查发布源；"
+    {"name": "client_update", "description": "客户端更新。自动更新默认关闭，有新版只提醒：status 查看，check 立即检查发布源；"
                                            "auto_off 关闭、auto_on 开启自动更新，apply 立即更新，rollback 回到上一版，这四项只在操作员要求时用。"
                                            "skill 不自动更新，操作员明确说「更新」后在命令行执行 pb update apply skill|advanced --into <目录>。",
      "inputSchema": {"type": "object", "properties": {

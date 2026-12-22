@@ -57,12 +57,25 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(U, "client_root", lambda: str(root))
     d = U.load()
     d["latest"], d["last_check"] = {"version": "0.98", "date": "", "notes": "", "security": False}, time.time()
+    d["auto"] = True                                           # 默认关（PB-104-1），这些用例测开着时的行为
     U.save(d)
     return str(root)
 
 
-def test_default_on_and_switch(home):
-    assert U.load()["auto"] and U.auto_on()
+def test_default_is_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("PB_HOME", str(tmp_path / "new"))
+    monkeypatch.setattr(U, "client_root", lambda: str(tmp_path))
+    assert U.load()["auto"] is False and not U.auto_on()
+    d = U.load()
+    d["latest"], d["last_check"] = {"version": "0.98", "date": "", "notes": "", "security": False}, time.time()
+    U.save(d)
+    assert "操作员要求时" in U.status_line()["text"] and "0.98" in U.reminder_once(U.check())   # 新版仍会提醒
+    (tmp_path / "new" / "update.json").write_text(json.dumps({"auto": True}))
+    assert U.auto_on()                                         # 以前装的机器保持原来的设置
+
+
+def test_switch(home):
+    assert U.auto_on()
     assert "自动安装" in U.status_line()["text"] and U.reminder_once(U.check()) is None
     assert U.set_auto(False)["auto"] is False and not U.auto_on()
     assert "操作员要求时" in U.status_line()["text"] and "0.98" in U.reminder_once(U.check())   # 关掉后回到只提醒
@@ -156,9 +169,9 @@ def test_repair_missing_dir(home):
     d = U.load()
     d.pop("auto_told")
     U.save(d)
-    assert "默认开启" in U.welcome(seen) and "默认开启" in U.welcome(seen)      # 没送到就还会再说
+    assert "自动更新开着" in U.welcome(seen) and "自动更新开着" in U.welcome(seen)      # 没送到就还会再说
     assert U.stage(fetch=get)["staged"] == cur and U.swap()["ok"]
-    assert "默认开启" in U.welcome(seen)
+    assert "自动更新开着" in U.welcome(seen)
     U.welcomed(seen)
     assert U.welcome(seen) is None
     assert not U.incomplete() and not U.due() and "just" not in U.load()
@@ -198,6 +211,7 @@ def test_daemon_updates_itself_when_idle(tmp_path):
     env = dict(os.environ, PB_HOME=str(tmp_path / "home"), PYTHONPATH=str(root), PB_UPDATE_CHECK="1")
     subprocess.run([sys.executable, "-m", "pb", "--repo", repo, "--json", "init", "--server", "ws://127.0.0.1:9",
                     "--region", "r", "--name", "m"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, "-m", "pb", "--repo", repo, "update", "auto", "on"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
     cp = os.path.join(repo, ".git", "pb", "config.json")
     cfg = json.load(open(cp, encoding="utf-8"))
     cfg.update(update_tick=0.3, update_quiet=1.0)

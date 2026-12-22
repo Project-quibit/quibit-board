@@ -1,7 +1,7 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""订阅更新（PB-92）和客户端自动更新（PB-104，默认开启，可关闭）。skill 只提醒，操作员要求时才更新。
+"""订阅更新（PB-92）和客户端自动更新（PB-104，默认关闭，可开启）。skill 只提醒，操作员要求时才更新。
 
 检查只请求版本号、更新说明和文件哈希，不上传任何项目内容和使用数据。
 """
@@ -46,7 +46,7 @@ def load() -> dict:
     d.setdefault("last_check", 0)
     d.setdefault("notified", [])
     d.setdefault("installed", {})
-    d.setdefault("auto", d["subs"].get("client") != "off")   # PB-104-1：默认开启；已退订客户端更新的保持关闭
+    d.setdefault("auto", False)   # PB-104-1：默认关闭，有新版只提醒；以前装的机器已存过这一项，保持原样
     d.setdefault("skip", None)
     return d
 
@@ -494,7 +494,7 @@ def welcome(seen: dict) -> str | None:
     if miss and not auto_on(d) and not dev_checkout():
         return (f"客户端文件不全（缺 {'、'.join(miss)}），点对点协作时当不了主持。请转告操作员，答应后执行 pb update apply client 补齐")
     if auto_on(d) and not d.get("auto_told"):
-        return "客户端自动更新默认开启：每天检查一次，有新版在空闲时自动安装，旧版会备份。请转告操作员；不想要就 pb update auto off"
+        return "客户端自动更新开着：每天检查一次，有新版在空闲时自动安装，旧版会备份。请转告操作员；不想要就 pb update auto off"
     return None
 
 

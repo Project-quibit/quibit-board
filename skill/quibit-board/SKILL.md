@@ -59,7 +59,7 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - `tunnel_manage`：把本机端口开放给协作者（`expose`，先讲 `change`，答应后带 `confirmed=true`）、撤回、连到协作者开放的端口。
 
 ## 更新
-客户端默认自动更新，装完会有提醒，原样转告操作员。操作员不想要就 `client_update action=auto_off`，要回上一版就 `action=rollback`。skill 不自动更新：操作员明确说「更新」后，再运行 `pb update apply skill|advanced --into <目录>`。
+客户端的自动更新默认关闭：有新版只提醒，原样转告操作员，操作员说「更新」才 `client_update action=apply`。操作员想自动装就 `action=auto_on`（装完会有提醒，照样转告），关掉用 `auto_off`，要回上一版就 `action=rollback`。skill 不自动更新：操作员明确说「更新」后，再运行 `pb update apply skill|advanced --into <目录>`。
 
 ## 示例
 - 意图：「登录超时从 30 秒改为 60 秒，慢网络下常超时（NET-12）」。

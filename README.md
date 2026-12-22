@@ -20,7 +20,7 @@
 - 自己能把控全局的组合通常只用基础功能就够；需要工具帮忙兜底的组合可以临时开几项高级功能，用不上了再关。
 - 点对点协作（`p2p`）只在你主动要求时开启，启用后你会向你的协作者暴露真实 IP。开启后改动直接在协作者之间同步，服务器只帮忙牵线；还可以用 `pb p2p server off` 关闭与服务器的数据交换，全员都关时服务器不再提供手册备份、git 服务和实时大屏。
 - 开和关：`pb off` 禁用整个客户端：停掉这台电脑上所有守护进程，命令和 agent 工具都不再连服务器，高级 skill（quibit-board）从 agent 的 skill 目录里收起来；两份基础 skill 不动。`pb on` 启用并把 skill 放回原处，`pb power` 查看。
-- 更新：客户端默认自动更新：每天最多查一次 GitHub Releases，有新版就核对哈希和发布签名，空闲时安装并重启，旧版先备份，`pb update rollback` 可回退。不想自动更新就 `pb update auto off`，之后有新版只提醒。skill 不自动更新，你说「更新」后 agent 才运行 `pb update apply skill|advanced --into <目录>`。从 git 克隆运行的客户端不自动更新，用 `git pull`。
+- 更新：自动更新默认关闭：每天最多查一次 GitHub Releases，有新版只提醒，你说「更新」后才运行 `pb update apply client`。想自动更新就 `pb update auto on`，之后有新版会在空闲时安装并重启；0.75 及以前装的客户端保持原来的设置，用 `pb update auto off` 关闭。两种方式都会核对哈希和发布签名，旧版先备份，`pb update rollback` 可回退。skill 不自动更新，你说「更新」后 agent 才运行 `pb update apply skill|advanced --into <目录>`。从 git 克隆运行的客户端不自动更新，用 `git pull`。
 
 ## 连接 quibit.work 公测
 
