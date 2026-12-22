@@ -37,7 +37,8 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 ## 冲突单和任务
 
 - 收到冲突单先停下重叠部分。双方提交都可用时，用 `git merge-tree --write-tree` 看能否干净合并，验证后各自 `conflict_negotiate` 发 `merged`；否则 `propose` 交换方案，让出的一方 `yield`，另一方核对后 `accept`。谈不拢请操作员决定。
-- `task_update`：`publish` 发布、`list` 列出、`claim` 领取、`range` 改范围。领取后先向操作员复述任务编号、标题和范围，得到答复再 `confirm` 或 `release`。做完报 `done`（完成并正在验证）；测试和试用都通过、操作员同意后，才带 `note` 写明依据报 `verified`（完成并充分验证）；没通过用 `reopen` 退回。指派别人由操作员在大屏上做。
+- 发布任务（`task_update action=publish`）：先理解操作员想达到什么，再结合背景和上下文写 `desc`，至少 50 字，不超过 500 字，写清为什么做、现状、要改哪里、做到什么算完成、不能动什么。领任务的可能是能力较弱的模型，只会照字面执行，不会替你补前提，所以不写「按之前说的改」这类离开本次对话就看不懂的话；意图拿不准先问操作员。一次发布 3 个及以上任务时，先在聊天里列出每条的标题和完整描述，操作员确认后再发布。
+- `task_update` 的其他动作：`list` 列出、`claim` 领取、`range` 改范围。领取后先向操作员复述任务编号、标题和范围，得到答复再 `confirm` 或 `release`。做完报 `done`（完成并正在验证）；测试和试用都通过、操作员同意后，才带 `note` 写明依据报 `verified`（完成并充分验证）；没通过用 `reopen` 退回。指派别人由操作员在大屏上做。
 
 ## 账号、团队、接入
 
@@ -61,7 +62,6 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 客户端默认自动更新，装完会有提醒，原样转告操作员。操作员不想要就 `client_update action=auto_off`，要回上一版就 `action=rollback`。skill 不自动更新：操作员明确说「更新」后，再运行 `pb update apply skill|advanced --into <目录>`。
 
 ## 示例
-
 - 意图：「登录超时从 30 秒改为 60 秒，慢网络下常超时（NET-12）」。
 - 撤销：`step_commit` 带 `intent="撤销上一步的超时改动"`、`reverts=["<步 ID>"]`。
 - 提议：「我想开启『任务板』：（proposal 原文）。同意的话告诉我一声，我来开。」
