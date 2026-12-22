@@ -16,6 +16,8 @@ TAG = b"quibit-compute-1\0"
 MAX_ENV = 640 * 1024                            # CA-3-3
 MAX_TTL = 24 * 3600
 SKEW = 120
+CHUNK = 512 * 1024                              # 结果分块（CA-13）
+MAX_FILE, MAX_FILES, MAX_RUN, KEEP = 50 * 1024 * 1024, 100, 200 * 1024 * 1024, 72 * 3600   # CA-13-4、5
 ROLES = ("client", "agent", "node")
 KINDS = {"run": "agent", "cancel": "agent", "hello": "agent", "beat": "agent", "update": "client",
          "start": "node", "stop": "node", "ask": "node", "report": "client"}   # 种类 -> 收件角色
@@ -110,6 +112,12 @@ def repeatable(workflow: dict, asked: bool) -> bool:
 def slash(name: str) -> str:
     """Windows 和 Linux 上子目录的写法不同，比对时统一。"""
     return name.replace("\\", "/")
+
+
+def file_name(x) -> str:
+    """结果文件名：只留文件名，去掉各系统不允许的写法。"""
+    x = re.sub(r"[^\w.-]", "_", slash(str(x)).rsplit("/", 1)[-1])[-120:].strip(".") or "file"
+    return "_" + x if C._RESERVED.fullmatch(x.split(".")[0]) else x
 
 
 def prepare(req: dict) -> dict:

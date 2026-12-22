@@ -304,6 +304,7 @@ class Hub:
             try:
                 await self.db(renew)
                 await self.db(chat.purge, self.store)   # PBS-44-1
+                await self.db(compute.purge, self.store)   # PBS-54-4
             except (ValueError, sqlite3.Error):
                 log.exception("renewal failed")
             path=await self.db(owners)
@@ -1119,6 +1120,14 @@ async def h_compute(s, m):
             r = await hub.db(compute.post, st, region, s.account, s.pub, m)
         elif op == "take":
             r = await hub.db(compute.take, st, region, s.pub, m)
+        elif op == "put":
+            r = await hub.db(compute.put, st, region, s.pub, m)
+        elif op == "files":
+            r = await hub.db(compute.files, st, region, s.account)
+        elif op == "fetch":
+            r = await hub.db(compute.fetch, st, region, s.account, m)
+        elif op == "discard":
+            r = await hub.db(compute.discard, st, region, s.account, m.get("run"))
         else:
             r = await hub.db(compute.pools, st, region)
     except comfy.C.ComfyError as e:
@@ -1160,7 +1169,7 @@ HANDLERS = {
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
     "bundle.relay": h_relay, "p2p.state": h_p2p, "p2p.key_put": h_p2p, "p2p.key_get": h_p2p, "p2p.elect": h_p2p, "p2p.host": h_p2p, "p2p.reelect": h_p2p,
-    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "chat.post": h_chat_post, "chat.img": h_chat_img, **{f"thesis.{x}": h_thesis for x in ("begin", "blob", "commit", "list", "get", "read", "share", "delete")}, **{f"compute.{x}": h_compute for x in ("post", "take", "pools")}, **{f"comfy.{x}": h_comfy for x in ("push", "list", "get", "log", "delete")}, "team.link_pub": h_link_pub,
+    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "chat.post": h_chat_post, "chat.img": h_chat_img, **{f"thesis.{x}": h_thesis for x in ("begin", "blob", "commit", "list", "get", "read", "share", "delete")}, **{f"compute.{x}": h_compute for x in ("post", "take", "pools", "put", "files", "fetch", "discard")}, **{f"comfy.{x}": h_comfy for x in ("push", "list", "get", "log", "delete")}, "team.link_pub": h_link_pub,
 }
 
 
@@ -1276,6 +1285,9 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
             return JSONResponse({"flows": await hub.db(comfy.mine, hub.store, q.get("account") or "")})
         if request.path_params["what"] == "compute":   # PBS-53-5
             return PlainTextResponse(await hub.db(compute.page, hub.store, q.get("account") or ""))
+        if request.path_params["what"] == "file":      # PBS-54-5
+            got = await hub.db(compute.locate, hub.store, q.get("region") or "", q.get("account"), q.get("run"), q.get("sha"))
+            return FileResponse(got[1], media_type="application/octet-stream", filename=got[0]) if got else PlainTextResponse("", status_code=404)
         text = await hub.db(comfy.page, hub.store, q.get("account"), q.get("region"), q.get("flow"), q.get("v"))
         return PlainTextResponse(text or "", status_code=200 if text else 404)
 

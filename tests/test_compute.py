@@ -355,6 +355,35 @@ def test_cancel_and_expire(tmp_path):
     assert w.mem.one("SELECT COUNT(*) FROM run WHERE body IS NOT NULL")[0] == 0
 
 
+def test_upload_queue_resumes_and_keeps_failures(tmp_path):   # CA-13
+    w = World(tmp_path, a=dict(rate=1))
+    n, run = w.nodes["a"], "ab" * 16
+    d = tmp_path / "a" / "results" / run
+    d.mkdir(parents=True)
+    body = os.urandom(K.CHUNK + 5)
+    (d / "x.png").write_bytes(body), (d / "y.png").write_bytes(b"y")
+    for name, b in (("x.png", body), ("y.png", b"y")):
+        n.db.execute("INSERT INTO up VALUES (?,?,?,?,?,?,0)", (run, C.sha(b), name, len(b), "wait", w.t))
+    p = n.next_put()
+    assert p["off"] == 0 and len(p["data"]) == K.CHUNK
+    n.put_ok(p, {"have": K.CHUNK})
+    assert n.next_put()["data"] == body[K.CHUNK:]
+    n.db.close()
+    n = w.nodes["a"] = w.node("a")                                   # 重启：从头问一次，服务器告诉它接到哪
+    p = n.next_put()
+    assert p["off"] == 0
+    n.put_ok(p, {"have": K.CHUNK})
+    n.put_ok(n.next_put(), {"done": True})
+    p = n.next_put()
+    assert p["name"] == "y.png" and d.exists()
+    n.put_bad(p, "full")
+    assert n.next_put() is None
+    w.t += 601
+    p = n.next_put()
+    n.put_bad(p, "too_big")
+    assert n.next_put() is None and (d / "y.png").exists()           # 传不上去的留在本机
+
+
 # ------------------------------------------------------------------ 信任
 
 def test_rejects_strangers_tampering_replay(tmp_path):   # CA-12-6

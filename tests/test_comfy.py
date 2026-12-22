@@ -225,7 +225,80 @@ def test_box_rules(team):
     assert "<script" not in h and "<b>" not in h and "&lt;script&gt;" in h and "script" not in SC.page(st, "eve")
 
 
+# ------------------------------------------------------------------ 结果转交（CA-13、PBS-54）
+
+def started(st, a, b):
+    """alice 发起、b 设备既是调度端又是节点。返回运行号。"""
+    B = b.pub.hex()
+    w, ps = C.apply({}, {}, {"format": 1, "base": C.state_hash({}, {}), "intent": "", "ops": OPS})
+    run = K.make(a.key, "run", B, "r", {"doc": C.seal(a.key, "图", w, ps, []), "params": {}, "priority": 1, "may_repeat": False})
+    SC.post(st, "r", "alice", a.pub, {"doc": C.canon(run)})
+    go = lambda d, who, to: SC.post(st, "r", who, d.pub, {"doc": C.canon(K.make(d.key, "start", to, "r", {"request": run, "attempt": 1, "before": 0}))})
+    return run["id"], go
+
+
+def test_result_rules(team, monkeypatch):
+    srv, st, a, b, c = team
+    st.member_add("org", "carol")
+    rid, go = started(st, a, b)
+    data = os.urandom(K.CHUNK + 1000)
+    sha = C.sha(data)
+    m = {"run": rid, "sha": sha, "name": "..\\..\\图 1.png", "size": len(data)}
+    put = lambda d, off, x, **kw: SC.put(st, "r", d.pub, {**m, "off": off, "data": x, **kw})
+    with pytest.raises(ValueError, match="not_allowed"):
+        put(b, 0, data[:K.CHUNK])                                    # 还没派到
+    go(a, "alice", a.pub.hex())                                      # 不是调度端发的 start 不算数
+    with pytest.raises(ValueError, match="not_allowed"):
+        put(a, 0, b"x")
+    go(b, "bob", b.pub.hex())
+    assert put(b, 0, data[:K.CHUNK]) == {"ok": True, "have": K.CHUNK}
+    assert not SC.files(st, "r", "alice")["runs"]                    # 没传完看不到
+    assert put(b, 0, data[:K.CHUNK]) == {"ok": True, "have": K.CHUNK}   # 重传不重复写，告诉它从哪接
+    assert put(b, K.CHUNK, data[K.CHUNK:])["done"] and put(b, 0, b"")["done"]
+    f = SC.files(st, "r", "alice")["runs"][0]
+    assert f["name"] == "图" and f["files"][0]["name"] == "图_1.png"
+    assert SC.locate(st, "r", "alice", rid, sha)[0] == "图_1.png"
+    for who in ("bob", "carol", "eve", "", None):                    # 同团队、算力主人、外人都不行
+        assert SC.locate(st, "r", who, rid, sha) is None
+        assert who is None or not [r for r in SC.files(st, "r", who)["runs"]]
+    with pytest.raises(ValueError):
+        SC.discard(st, "r", "bob", rid)
+    for bad in ({"run": "../x"}, {"sha": "..", "off": 0}, {"size": -1}, {"size": K.MAX_FILE + 1, "sha": "1" * 64}, {"off": -1}, {"data": "x"}, {"data": b"x" * (K.CHUNK + 1)}):
+        with pytest.raises(ValueError):
+            SC.put(st, "r", b.pub, {**m, "off": 0, "data": b"", **bad})
+    with pytest.raises(ValueError, match="bad_blob"):
+        put(b, 0, b"abc", sha="2" * 64, size=3)
+    assert put(b, 0, b"abc", sha=C.sha(b"abc"), size=3)["done"]
+    monkeypatch.setattr(SC, "MAX_TEAM", len(data) + 3)
+    with pytest.raises(ValueError, match="full"):
+        put(b, 0, b"q", sha=C.sha(b"q"), size=1)
+    page = SC.page(st, "alice")
+    assert f"/compute/file/r/{rid}/{sha}" in page and "我的结果" not in SC.page(st, "bob")
+    path = SC.locate(st, "r", "alice", rid, sha)[1]
+    late = time.time() + K.KEEP + 10
+    assert SC.locate(st, "r", "alice", rid, sha, late) is None and os.path.exists(path)
+    SC.purge(st, late)
+    assert not os.path.exists(path) and not os.listdir(os.path.dirname(path))
+    # 提前删除之后，没传完的也不再收
+    assert put(b, 0, b"abc", sha=C.sha(b"abc"), size=3)["done"]
+    assert SC.discard(st, "r", "alice", rid)["deleted"] == 1
+    with pytest.raises(ValueError, match="not_allowed"):
+        put(b, 0, b"abc", sha=C.sha(b"abc"), size=3)
+
+
+def test_forget_account_deletes_results(team):
+    srv, st, a, b, c = team
+    rid, go = started(st, a, b)
+    go(b, "bob", b.pub.hex())
+    assert SC.put(st, "r", b.pub, {"run": rid, "sha": C.sha(b"abc"), "name": "a", "size": 3, "off": 0, "data": b"abc"})["done"]
+    path = SC.locate(st, "r", "alice", rid, C.sha(b"abc"))[1]
+    SC.forget(st, "alice")
+    assert not os.path.exists(path) and not SC.files(st, "r", "alice")["runs"]
+
+
 # ------------------------------------------------------------------ 全链路
+
+PNG = os.urandom(K.CHUNK * 10 + 77)                                  # 要分两轮以上才传完
 
 class FakeComfy(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -254,7 +327,7 @@ class FakeComfy(http.server.BaseHTTPRequestHandler):
             self.out({p: {"status": {"status_str": "success", "completed": True, "messages": [["execution_start", {"timestamp": t - 500}], ["execution_success", {"timestamp": t}]]},
                           "outputs": {"9": {"images": [{"filename": "../../evil.png", "subfolder": "", "type": "output"}]}}}})
         else:
-            self.out(b"PNG")
+            self.out(PNG)
 
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -303,7 +376,23 @@ def test_end_to_end_through_real_server(team, tmp_path, monkeypatch):
             time.sleep(0.3)
         r = r["runs"][0]
         assert r["state"] == "done" and r["run"] == rid and r["node"] == "机房一号", r
-        assert r["outputs"][0]["name"] == "evil.png" and os.listdir(tmp_path / "node" / "results" / rid) == ["evil.png"]
+        assert r["outputs"][0]["name"] == "evil.png"
+        for _ in range(60):
+            f = a("fetch", rid[:8])
+            if f["ok"]:
+                break
+            assert f["error"] in ("missing", "offline"), f
+            time.sleep(0.3)
+        dst = os.path.join(a.repo, "comfy-results", rid[:8])
+        with open(os.path.join(dst, "evil.png"), "rb") as h:
+            assert h.read() == PNG
+        assert os.listdir(dst) == ["evil.png"] and not (tmp_path / "node" / "results" / rid).exists()   # 传完本机不留
+        assert subprocess.run(["git", "status", "--porcelain", "comfy-results"], cwd=a.repo, capture_output=True).stdout == b""
+        with open(os.path.join(dst, "evil.png"), "wb") as h:
+            h.write(b"mine")
+        assert a("fetch", rid)["error"] == "exists_local" and a("fetch", rid, str(tmp_path / "out"))["ok"]
+        assert a("discard", rid)["error"] == "need_confirm" and a("discard", rid, confirmed=True)["deleted"] == 1
+        assert a("fetch", rid, str(tmp_path / "out2"))["error"] == "missing" and a("fetch", rid, str(tmp_path / "out"))["ok"]
         assert len(ui.jobs) == 1 and next(iter(ui.jobs.values()))[0]["4"]["inputs"]["steps"] == 5
         for _ in range(60):
             n = a("nodes")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import time
 import uuid
@@ -18,6 +19,7 @@ BEAT, CAPS, KEEP = 20, 300, 86400
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run(run TEXT, attempt INTEGER, state TEXT, t REAL, pid TEXT, models TEXT, warm INTEGER, x TEXT, PRIMARY KEY(run, attempt));
 CREATE TABLE IF NOT EXISTS stopped(run TEXT PRIMARY KEY, t REAL);
+CREATE TABLE IF NOT EXISTS up(run TEXT, sha TEXT, name TEXT, size INTEGER, state TEXT, t REAL, retry REAL, PRIMARY KEY(run, sha));
 CREATE TABLE IF NOT EXISTS outbox(n INTEGER PRIMARY KEY, doc TEXT, exp REAL);
 """
 
@@ -32,6 +34,7 @@ class Node:
         self.db.row_factory = sqlite3.Row
         self.db.executescript("PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;" + SCHEMA)
         self.cap, self.cap_at, self.beat_at, self.warm, self.external, self.dirty, self.missed = None, -1e9, -1e9, "", False, True, 0
+        self.off = {}
 
     # -------------------------------------------------------------- 台账和发件箱
 
@@ -58,6 +61,41 @@ class Node:
 
     def busy(self):
         return self.current() is not None
+
+    # -------------------------------------------------------------- 上传结果（CA-13）
+
+    def next_put(self):
+        """下一块；没有要传的返回 None。"""
+        while r := self.db.execute("SELECT * FROM up WHERE state='wait' AND retry<=? ORDER BY t, name LIMIT 1", (self.now(),)).fetchone():
+            off = self.off.get((r["run"], r["sha"]), 0)
+            try:
+                with open(os.path.join(self.home, "results", r["run"], r["name"]), "rb") as f:
+                    f.seek(off)
+                    return {"run": r["run"], "sha": r["sha"], "name": r["name"], "size": r["size"], "off": off, "data": f.read(K.CHUNK)}
+            except OSError:
+                self._up(r["run"], r["sha"], "kept")
+        return None
+
+    def put_ok(self, p, r):
+        if r.get("done"):
+            return self._up(p["run"], p["sha"], "ok")
+        have = r.get("have")
+        self.off[p["run"], p["sha"]] = have if type(have) is int and 0 <= have <= p["size"] else 0
+
+    def put_bad(self, p, error):
+        """团队空间满了过一会儿再试，保留期内一直试；别的原因就留在本机。"""
+        r = self.db.execute("SELECT t FROM up WHERE run=? AND sha=?", (p["run"], p["sha"])).fetchone()
+        if error == "full" and self.now() - r["t"] < K.KEEP:
+            self.db.execute("UPDATE up SET retry=? WHERE run=? AND sha=?", (self.now() + 600, p["run"], p["sha"]))
+        else:
+            self._up(p["run"], p["sha"], "kept")
+
+    def _up(self, run, sha, state):
+        self.off.pop((run, sha), None)
+        self.db.execute("UPDATE up SET state=? WHERE run=? AND sha=?", (state, run, sha))
+        if not self.db.execute("SELECT 1 FROM up WHERE run=? AND state!='ok'", (run,)).fetchone():
+            shutil.rmtree(os.path.join(self.home, "results", run), ignore_errors=True)   # 全传上去了，本机不留（CA-13-8）
+            self.db.execute("DELETE FROM up WHERE run=?", (run,))
 
     # -------------------------------------------------------------- 收信
 
@@ -225,6 +263,8 @@ class Node:
                         if isinstance(o, dict) and o.get("filename") and o.get("type") != "temp" and len(outs) < 100:
                             outs.append(self.api.save(o, folder))
             self.warm = r["models"]
+            for o in outs:                      # CA-13：排队传到服务器
+                self.db.execute("INSERT OR IGNORE INTO up VALUES (?,?,?,?,?,?,0)", (r["run"], o["sha256"], o["name"], o["bytes"], "wait" if o["bytes"] <= K.MAX_FILE else "kept", now))
             return end("done", secs=round(secs, 2), outputs=outs)
         self.warm = ""
         err = ev.get("execution_error") or {}

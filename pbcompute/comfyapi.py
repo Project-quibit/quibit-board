@@ -105,7 +105,7 @@ class Comfy:
 
     def save(self, out, folder) -> dict:
         """把一个结果文件存到本机，返回名字、大小、哈希。"""
-        name = re.sub(r"[^\w.-]", "_", os.path.basename(K.slash(str(out["filename"]))))[-120:].lstrip(".") or "file"
+        name = K.file_name(out["filename"])
         os.makedirs(folder, exist_ok=True)
         base, k = name, 1
         while os.path.exists(os.path.join(folder, name)):

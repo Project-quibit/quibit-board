@@ -42,6 +42,24 @@ async def exchange(call, actor, role, ack) -> list:
     return done
 
 
+async def upload(call, node) -> bool:
+    """传几块结果就回去处理别的，免得心跳和取消被大文件堵住。还有没传完的返回 True。"""
+    for _ in range(8):
+        p = await asyncio.to_thread(node.next_put)
+        if p is None:
+            return False
+        try:
+            r = await call("put", **p)
+        except Fail as e:
+            if e.res["error"] == "offline":
+                raise
+            log("结果没有传上去：", e.res["error"])
+            await asyncio.to_thread(node.put_bad, p, e.res["error"])
+        else:
+            await asyncio.to_thread(node.put_ok, p, r)
+    return True
+
+
 async def _think(actor):
     job = actor.think()
     if job:
@@ -72,12 +90,13 @@ async def serve(pb_dir, actor, role, reload=lambda: None, stop=None):
                     if role == "node":
                         await asyncio.to_thread(actor.step)
                     ack = await exchange(call, actor, role, ack)
+                    more = role == "node" and await upload(call, actor)
                     wait = RETRY[0]
                     if role == "agent":
                         actor.tick()
                         if thinking is None or thinking.done():
                             thinking = asyncio.create_task(_think(actor))
-                    if not ack and not (role == "agent" and actor.outbox()):
+                    if not ack and not more and not (role == "agent" and actor.outbox()):
                         await nap(ACTIVE if actor.busy() else IDLE)
         except Fail as e:
             log("连接中断，稍后重试：", e.res["error"])

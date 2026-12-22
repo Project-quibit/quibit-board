@@ -114,9 +114,9 @@ TOOLS = [
          "dir": {"type": "string", "description": "课题目录，默认项目根"}, "board": {"type": "string", "description": "板号；目录提交过就不用"},
          "store": {"type": "string", "enum": ["server", "local"]}, "confirmed": {"type": "boolean"}, "paid": {"type": "boolean"}}, "required": ["action"]}},
     {"name": "comfy_manage", "description": "ComfyUI 工作流的构建、传送和运行。new 新建；import 导入 API 格式文件；patch 应用 diff 脚本（diff 直接给对象，或 file）；diff 导出差异；check 检查并给出 base；"
-                                            "build 签名打包；verify 验包；trust / untrust 信任名单（name=公钥）；push、pull、list、log、delete 连服务器，操作员要求时才用。pool 选定算力调度端（name=公钥）；run 把工作流交给它运行，runs 看状态和没派出去的原因，cancel（name=运行号）、nodes 看机器。返回 need_confirm 时讲给操作员听，答应后再带 confirmed。",
+                                            "build 签名打包；verify 验包；trust / untrust 信任名单（name=公钥）；push、pull、list、log、delete 连服务器，操作员要求时才用。pool 选定算力调度端（name=公钥）；run 把工作流交给它运行，runs 看状态和没派出去的原因，cancel、nodes 看机器，fetch 取回结果文件，discard 从服务器提前删除（name=运行号）。返回 need_confirm 时讲给操作员听，答应后再带 confirmed。",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["pool", "run", "runs", "cancel", "nodes", "new", "import", "patch", "diff", "check", "build", "verify", "trust", "untrust", "push", "pull", "status", "list", "log", "delete"]},
+         "action": {"type": "string", "enum": ["pool", "run", "runs", "cancel", "nodes", "fetch", "discard", "new", "import", "patch", "diff", "check", "build", "verify", "trust", "untrust", "push", "pull", "status", "list", "log", "delete"]},
          "name": {"type": "string"}, "file": {"type": "string", "description": "相对项目根"},
          "diff": {"type": "object", "description": "{format:1, base, intent, ops:[…]}；op 有 add_node、remove_node、replace_node、set_input、remove_input、connect{from:[节点,序号],to:[节点,输入]}、disconnect、set_title、set_param、remove_param"},
          "params": {"type": "object", "description": "run：要替换的已登记参数"}, "priority": {"type": "integer", "enum": [0, 1, 2]}, "may_repeat": {"type": "boolean"},

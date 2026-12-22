@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -328,7 +329,7 @@ async def start(repo, pb_dir, name, params, priority, may_repeat, confirmed) -> 
     risk = [f["message"] for f in C.having(p["findings"], "host")]
     if not confirmed:
         raise Fail("need_confirm", change=f"在调度端 {to[:12]}… 上运行 {name}", params=params, repeatable=p["repeatable"], risks=risk,
-                   agent_message="讲给操作员听：工作流（含提示词）会经服务器交给算力机执行。" + ("" if p["repeatable"] else "含第三方或收费节点，断线后不会自动重跑。") + "答应后带 --yes（MCP confirmed=true）。")
+                   agent_message="讲给操作员听：工作流（含提示词）会经服务器交给算力机执行；结果文件在服务器上留 72 小时，只有本账号能取。" + ("" if p["repeatable"] else "含第三方或收费节点，断线后不会自动重跑。") + "答应后带 --yes（MCP confirmed=true）。")
     d = _state(pb_dir)                            # 先记下再寄：寄出后断线也查得到
     d.setdefault("runs", {})[m["id"]] = {"name": name, "agent": to, "t": m["t"], "state": "posting"}
     d["runs"] = dict(sorted(d["runs"].items(), key=lambda x: -x[1]["t"])[:50])
@@ -362,17 +363,15 @@ async def runs(pb_dir) -> dict:
     say = lambda x: WHY.get(x, x) if isinstance(x, str) else x
     return {"ok": True, "runs": [{"run": k, **{a: b for a, b in r.items() if b and a not in ("agent", "at", "why", "code")},
                                   **({"why": {n: say(x) for n, x in r["why"].items()}} if isinstance(r.get("why"), dict) and r["why"] else {}), **({"code": r["code"], "reason": say(r["code"])} if r.get("code") else {})}
-                                 for k, r in rs.items()], "note": "结果文件留在执行它的算力机上（CA-11-1）"}
+                                 for k, r in rs.items()], "note": "完成的用 pb comfy fetch <运行号> 取回，或在网页 /compute 下载；服务器只留 72 小时（CA-13）"}
 
 
 async def cancel(pb_dir, run) -> dict:
-    hit = [k for k in _state(pb_dir).get("runs", {}) if run and k.startswith(run)]
-    if len(hit) != 1:
-        raise Fail("not_found", message="没有这个运行号，或前缀不唯一")
-    m = K.make(load_or_create_key(), "cancel", _state(pb_dir)["runs"][hit[0]]["agent"], load_config(pb_dir).get("region") or "", {"run": hit[0]})
+    rid = _pick(pb_dir, run)
+    m = K.make(load_or_create_key(), "cancel", _state(pb_dir)["runs"][rid]["agent"], load_config(pb_dir).get("region") or "", {"run": rid})
     async with RunLink(pb_dir) as call:
         await call("post", doc=C.canon(m))
-    return {"ok": True, "run": hit[0], "message": "已通知调度端取消"}
+    return {"ok": True, "run": rid, "message": "已通知调度端取消"}
 
 
 async def nodes(pb_dir) -> dict:
@@ -402,7 +401,86 @@ def _params(items) -> dict:
     return out
 
 
-ACTIONS = ("pool", "run", "runs", "cancel", "nodes", "new", "import", "patch", "diff", "check", "build", "verify", "trust", "untrust", "push", "pull", "status", "list", "log", "delete")
+def _pick(pb_dir, run) -> str:
+    hit = [k for k in _state(pb_dir).get("runs", {}) if run and k.startswith(run)]
+    if len(hit) != 1:
+        raise Fail("not_found", message="本机没有这个运行号，或前缀不唯一。别的设备发起的到网页 /compute 下载")
+    return hit[0]
+
+
+async def fetch(repo, pb_dir, run, folder="") -> dict:
+    """CA-13：取回结果，按调度端签名里的哈希核对。已经取过的不再取。"""
+    rid = _pick(pb_dir, run)
+    if _state(pb_dir)["runs"][rid]["state"] != "done" or not _state(pb_dir)["runs"][rid].get("outputs"):
+        await runs(pb_dir)
+    r = _state(pb_dir)["runs"][rid]
+    if r["state"] != "done":
+        raise Fail("not_ready", state=r["state"], message="这次运行还没有完成")
+    dst = folder
+    if not dst:
+        base = os.path.join(os.path.realpath(repo), "comfy-results")
+        dst = os.path.join(base, rid[:8])
+        if os.path.normcase(os.path.realpath(dst)) != os.path.normcase(dst):
+            raise Fail("linked_dir", message="comfy-results 目录里有链接，拒绝写入")
+        os.makedirs(dst, exist_ok=True)
+        if not os.path.exists(os.path.join(base, ".gitignore")):
+            with open(os.path.join(base, ".gitignore"), "w") as f:
+                f.write("*\n")                       # 图片不进 git，也不被步同步带走
+    os.makedirs(dst, exist_ok=True)
+    saved, missing, seen = [], [], set()
+    async with RunLink(pb_dir) as call:
+        have = {f["sha256"] for x in (await call("files"))["runs"] if x["run"] == rid for f in x["files"]}
+        for o in r.get("outputs") or []:
+            sha, size, name = o["sha256"], o["bytes"], K.file_name(o["name"])
+            while name.lower() in seen:
+                name = "_" + name
+            seen.add(name.lower())
+            path = os.path.join(dst, name)
+            if os.path.isfile(path) and os.path.getsize(path) == size and _sha(path) == sha:
+                saved.append(name)
+                continue
+            if sha not in have:
+                missing.append(name)
+                continue
+            if os.path.exists(path):
+                raise Fail("exists_local", file=path, message="已经有同名但内容不同的文件，没有覆盖。换个目录再取")
+            tmp, off = path + ".pbtmp", 0
+            try:
+                with open(tmp, "wb") as f:
+                    while off < size:
+                        b = (await call("fetch", run=rid, sha=sha, off=off))["data"]
+                        if not b or off + len(b) > size:
+                            break
+                        f.write(b)
+                        off += len(b)
+                if off != size or _sha(tmp) != sha:
+                    raise Fail("bad_blob", file=name, message="收到的内容和调度端签名的哈希对不上，没有保存")
+                os.replace(tmp, path)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            saved.append(name)
+    return {"ok": not missing, "run": rid, "dir": dst, "files": saved,
+            **({"error": "missing", "missing": missing, "message": "这些文件服务器上没有：可能还在传、已过期，或超过大小上限留在算力机上"} if missing else {})}
+
+
+def _sha(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while b := f.read(1 << 20):
+            h.update(b)
+    return h.hexdigest()
+
+
+async def discard(pb_dir, run, confirmed) -> dict:
+    rid = _pick(pb_dir, run)
+    if not confirmed:
+        raise Fail("need_confirm", change=f"从服务器删除运行 {rid[:8]} 的结果文件，不能恢复；已取回本机的不动", agent_message="讲给操作员听，答应后带 --yes（MCP confirmed=true）。")
+    async with RunLink(pb_dir) as call:
+        return await call("discard", run=rid)
+
+
+ACTIONS = ("pool", "run", "runs", "cancel", "nodes", "fetch", "discard", "new", "import", "patch", "diff", "check", "build", "verify", "trust", "untrust", "push", "pull", "status", "list", "log", "delete")
 
 
 def run(repo, pb_dir, action, name="", file="", diff_doc=None, intent="", confirmed=False, dry_run=False, accept_risk=False,
@@ -421,6 +499,10 @@ def run(repo, pb_dir, action, name="", file="", diff_doc=None, intent="", confir
             return asyncio.run(runs(pb_dir) if action == "runs" else nodes(pb_dir))
         if action == "cancel":
             return asyncio.run(cancel(pb_dir, name))
+        if action == "fetch":
+            return asyncio.run(fetch(repo, pb_dir, name, file))
+        if action == "discard":
+            return asyncio.run(discard(pb_dir, name, confirmed))
         if action == "run":
             ps = params if isinstance(params, dict) else _params(params)
             return asyncio.run(start(repo, pb_dir, name, ps, priority, may_repeat, confirmed))
