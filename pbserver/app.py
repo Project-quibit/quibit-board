@@ -22,7 +22,7 @@ from pbcore import objects as O, proto, content, cbor
 from pbcore.ratelimit import TokenBucket
 
 from .store import Store, StoreError
-from . import chat, member, ghapp, pools, image, linktoken, admin
+from . import chat, member, ghapp, pools, image, linktoken, admin, thesis
 
 try:                                    # PBS-49：自建部署可选的连接检查，仓库里不带
     from . import site_guard
@@ -62,6 +62,8 @@ class Session:
         self.traffic = {}
         self.chat: set = set()   # 报告过聊天接收选项的区域（PBS-44-3）
         self.img_up = None       # 正在分片传的图（PBS-44-11）
+        self.th_need: dict = {}  # 开题板：这次提交还缺的文件 {哈希: 字节数}（PBS-50）
+        self.th_up = None
         self.closed = False
 
     def send(self, msg: dict, droppable: bool = False, region=None, seq=None) -> bool:
@@ -367,6 +369,8 @@ async def handle(ws: WebSocket, hub: Hub):
         s.closed = True
         if s.img_up:
             image.drop(s.img_up["tmp"])
+        if s.th_up:
+            image.drop(s.th_up["tmp"])
         for region in list(s.regions):
             if region in s.traffic:
                 await hub.meter(region,s.traffic.pop(region))
@@ -1020,6 +1024,67 @@ async def h_chat(s, m):
         s.send({"t": "chat.msg", "region": region, **x})
 
 
+async def h_thesis(s, m):
+    """PBS-50：开题板。不用先订阅区域，按账号核对权限；只应答，不主动推送。"""
+    hub, region, st, op = s.hub, m.get("region"), s.hub.store, m["t"].split(".", 1)[1]
+
+    async def run():
+        if (hub.host_mode or not isinstance(region, str) or s.scope not in (None, region)
+                or not await hub.db(st.can_access, s.account, region)):
+            return {"ok": False, "error": "no_access"}
+        if op == "blob":
+            return await blob()
+        if op == "begin":
+            r = await hub.db(thesis.begin, st, region, s.account, m)
+            s.th_need = {(region, h): n for h, n in r["need"].items()}
+            return r
+        if op == "commit":
+            return await hub.db(thesis.commit, st, region, s.account, m)
+        if op == "list":
+            return await hub.db(thesis.listing, st, region, s.account)
+        if op == "delete":
+            return await hub.db(thesis.delete, st, region, s.account, m.get("board"))
+        if op == "read":
+            return await hub.db(thesis.read, st, region, m.get("board"), m.get("sha"), m.get("off"))
+        return await hub.db(*((thesis.share, st, region, m.get("board"), m.get("on") is True) if op == "share"
+                              else (thesis.get, st, region, m.get("board"))))
+
+    async def blob():
+        sha, data, up = m.get("sha"), m.get("data"), s.th_up
+        size = s.th_need.get((region, sha)) if isinstance(sha, str) else None
+        if size is None or not isinstance(data, (bytes, bytearray)) or len(data) > thesis.T.CHUNK:
+            return {"ok": False, "error": "bad_request"}
+        if m.get("seq") == 0:
+            if up:
+                image.drop(up["tmp"])
+            up = s.th_up = {"k": (region, sha), "tmp": await hub.db(thesis.tmp, st, region), "seq": 0, "n": 0, "h": hashlib.sha256()}
+        elif not up or up["k"] != (region, sha) or up["seq"] != m.get("seq"):
+            return {"ok": False, "error": "bad_request"}
+        up["n"] += len(data)
+        up["h"].update(data)
+        done = m.get("last") is True
+        if up["n"] > size or done and (up["n"] != size or up["h"].hexdigest() != sha):
+            image.drop(up["tmp"])
+            s.th_up = None
+            return {"ok": False, "error": "bad_blob"}
+        with open(up["tmp"], "ab") as f:
+            f.write(data)
+        up["seq"] += 1
+        if done:
+            s.th_up = None
+            s.th_need.pop((region, sha))
+            return await hub.db(thesis.keep, st, region, up["tmp"], sha)
+        return {"ok": True}
+
+    try:
+        r = await run()
+    except thesis.Refuse as e:
+        r = e.res
+    except ValueError as e:
+        r = {"ok": False, "error": str(e)}
+    s.send({"t": "res", "id": m.get("id"), **r})
+
+
 class Feeder:
     """主持把服务器来的批和本机存的原始批灌进组内日志（PB-99-13）。对 Hub 来说像一条连接。"""
 
@@ -1052,7 +1117,7 @@ HANDLERS = {
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
     "bundle.relay": h_relay, "p2p.state": h_p2p, "p2p.key_put": h_p2p, "p2p.key_get": h_p2p, "p2p.elect": h_p2p, "p2p.host": h_p2p, "p2p.reelect": h_p2p,
-    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "chat.post": h_chat_post, "chat.img": h_chat_img, "team.link_pub": h_link_pub,
+    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "chat.post": h_chat_post, "chat.img": h_chat_img, **{f"thesis.{x}": h_thesis for x in ("begin", "blob", "commit", "list", "get", "read", "share", "delete")}, "team.link_pub": h_link_pub,
 }
 
 
@@ -1151,6 +1216,15 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
             return JSONResponse({"ok": False, "error": "too_big" if n > image.MAX_BYTES else "bad_request"})
         return JSONResponse(await hub.db(image.finish, hub.store, region, account, b["tmp"], hs.hexdigest(), n, bytes(head) or None))
 
+    async def local_thesis(request):   # PBS-50-5：网页和列表，只给本机主页进程
+        if outsider(request):
+            return PlainTextResponse("", status_code=404)
+        q = request.query_params
+        if request.path_params["what"] == "list":
+            return JSONResponse({"boards": await hub.db(thesis.mine, hub.store, q.get("account") or "")})
+        text = await hub.db(thesis.page, hub.store, q.get("nonce"), q.get("share"), q.get("account"), q.get("region"), q.get("board"))
+        return PlainTextResponse(text or "", status_code=200 if text else 404)
+
     async def local_chat(request):
         h = request.headers
         if outsider(request):
@@ -1220,6 +1294,7 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         return app
     app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"]), Route("/local/board/{region}/layout", local_layout, methods=["POST"]),
                             Route("/local/board/{region}/image", local_image, methods=["POST"]), Route("/local/board/{region}/image/{hash}", local_image, methods=["GET"]),
+                            Route("/local/thesis/{what}", local_thesis, methods=["GET"]),
                             Route("/local/web", local_web, methods=["POST"])], lifespan=lifespan)
     app.state.hub = hub
     return app

@@ -1,0 +1,215 @@
+{
+ "chains": [
+  {
+   "id": "A1",
+   "topic": "时长",
+   "ref": "26031352",
+   "refname": "韩国青少年睡眠与近视研究",
+   "cite": "https://pubmed.ncbi.nlm.nih.gov/26031352/",
+   "work": "pmid:26031352",
+   "sub": "横断面",
+   "L": {
+    "text": "韩国青少年中，睡得越久的人越少患近视。",
+    "original": "KNHANES 2008–2012，3625 名 12–19 岁者，睡眠 >9 小时组近视的校正 OR 为 0.59（0.38–0.93）。"
+   },
+   "I": {
+    "text": "户外活动少的孩子也可能睡得少，单看时长分不清是谁在起作用。",
+    "original": "该研究校正了体力活动，但摘要未列户外时间。"
+   },
+   "M": {
+    "text": "计划在公开调查资料中加入户外时间，重新估计时长与近视的关系。",
+    "original": "以散瞳或非散瞳等效球镜为结局，依次加入户外时间与近距离用眼。",
+    "state": "planned"
+   },
+   "S": {
+    "text": "加入户外时间后关联若减弱过半，时长就更像是伴随现象。",
+    "original": "系数减少 ≥50% 视为主要由户外时间解释。",
+    "state": "planned"
+   },
+   "H": {
+    "text": "校正户外时间与近距离用眼后，睡眠时长与近视的关联仍待检验。",
+    "original": "校正户外时间与近距离用眼后，每增加 1 小时睡眠的近视 OR 是否仍 <1。",
+    "todo": "查明哪些公开调查同时有屈光、户外时间与睡眠三项"
+   },
+   "sdist": 5,
+   "search": {
+    "topic": "sleep duration|hours of sleep|short sleep",
+    "method": "O",
+    "aspect": "outdoor"
+   }
+  },
+  {
+   "id": "A2",
+   "topic": "随访",
+   "ref": "32196099",
+   "refname": "安阳儿童眼病研究",
+   "cite": "https://pubmed.ncbi.nlm.nih.gov/32196099/",
+   "work": "pmid:32196099",
+   "sub": "队列",
+   "L": {
+    "text": "安阳小学生随访四年，睡眠时长与近视加深没有明确关联。",
+    "original": "1887 名儿童，校正后睡眠时长与近视进展 P=0.255，与眼轴增长 P=0.068。"
+   },
+   "I": {
+    "text": "横断面有关联而随访中不明确，可能是近视之后才睡得更少。",
+    "original": "横断面与纵向结果不一致，提示时间先后需要单独检验。"
+   },
+   "M": {
+    "text": "计划比较基线尚未近视的儿童，看睡眠时长能否预示以后近视。",
+    "original": "在基线非近视者中估计睡眠时长与新发近视的关系。",
+    "state": "planned"
+   },
+   "S": {
+    "text": "只有先睡得少、后出现近视，时长才值得作为干预目标。",
+    "original": "仅新发近视分析成立才支持时间先后。",
+    "state": "planned"
+   },
+   "H": {
+    "text": "在原本不近视的儿童中，睡得少能否预示几年后近视仍待检验。",
+    "original": "基线非近视儿童中，睡眠时长与新发近视的前瞻关联。",
+    "gap": {
+     "level": 4,
+     "lack": "有睡眠问卷与多次散瞳验光的儿童随访个体数据",
+     "data": "安阳儿童眼病研究个体数据",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/32196099/",
+     "how": "未核实数据是否公开，按需联系作者估计（示例）",
+     "limit": "睡眠为家长填写，误差较大"
+    }
+   },
+   "sdist": 5,
+   "search": {
+    "topic": "sleep",
+    "method": "O",
+    "aspect": "inciden|onset|progression"
+   }
+  },
+  {
+   "id": "B1",
+   "topic": "晚睡",
+   "ref": "33057123",
+   "refname": "上海学龄儿童晚睡研究",
+   "cite": "https://pubmed.ncbi.nlm.nih.gov/33057123/",
+   "work": "pmid:33057123",
+   "sub": "队列",
+   "L": {
+    "text": "上海学龄儿童中，睡得晚的孩子两年内更容易新患近视。",
+    "original": "6295 名儿童，晚睡与两年近视发病 OR=1.44（p=0.02），已校正睡眠时长与户外时间。"
+   },
+   "I": {
+    "text": "同样睡够时间，作息推迟本身也可能与近视有关。",
+    "original": "晚睡关联在校正时长后仍在，提示时间点可能独立于时长。"
+   },
+   "M": {
+    "text": "计划把入睡时间与时长放进同一模型，再按时长分层比较。",
+    "original": "入睡时间与时长同时入模并检验交互。",
+    "state": "planned"
+   },
+   "S": {
+    "text": "若睡够的孩子里晚睡仍有关联，作息推迟才算独立线索。",
+    "original": "时长充足层内仍 P<0.05 且方向一致。",
+    "state": "planned"
+   },
+   "H": {
+    "text": "睡眠充足的儿童中，单纯晚睡是否仍与近视有关仍待检验。",
+    "original": "睡眠时长达推荐值者中，入睡时间与近视的关联。",
+    "todo": "先写定睡眠充足的界值，再检索可用资料"
+   },
+   "sdist": 5,
+   "search": {
+    "topic": "bedtime|sleeping late|sleep timing|chronotype|late sleep",
+    "method": "O",
+    "aspect": "duration"
+   }
+  },
+  {
+   "id": "C1",
+   "topic": "遗传",
+   "ref": "38342383",
+   "refname": "睡眠与近视荟萃及遗传分析",
+   "cite": "https://pubmed.ncbi.nlm.nih.gov/38342383/",
+   "work": "pmid:38342383",
+   "sub": "遗传",
+   "L": {
+    "text": "荟萃分析见到关联，但遗传分析没有支持睡眠引起近视。",
+    "original": "短睡眠与近视 OR=1.23（1.08–1.42）；孟德尔随机化未支持因果关系。"
+   },
+   "I": {
+    "text": "关联也可能倒过来，由近视或用眼习惯改变了睡眠。",
+    "original": "正向遗传分析不支持时，反向路径需要单独检验。"
+   },
+   "M": {
+    "text": "计划用近视的遗传位点反过来预测睡眠时长与作息类型。",
+    "original": "以屈光不正 GWAS 位点为工具，睡眠性状为结局。",
+    "state": "planned"
+   },
+   "S": {
+    "text": "正反两个方向都不成立时，更像是共同的生活环境所致。",
+    "original": "双向均不成立则削弱直接因果解释。",
+    "state": "planned"
+   },
+   "H": {
+    "text": "近视的遗传倾向是否会让人睡得更少或更晚仍待检验。",
+    "original": "屈光不正遗传工具对睡眠时长与晨昏型的估计。",
+    "gap": {
+     "level": 1,
+     "lack": "屈光不正与睡眠性状的全基因组汇总数据",
+     "data": "公开的全基因组关联汇总目录",
+     "url": "https://www.ebi.ac.uk/gwas/",
+     "how": "公开免费，尚未下载",
+     "limit": "样本多为欧洲成年人，不能直接代表儿童"
+    }
+   },
+   "sdist": 5,
+   "search": {
+    "topic": "sleep",
+    "method": "G",
+    "aspect": "bidirectional|reverse|causal"
+   }
+  }
+ ],
+ "cross": [
+  {
+   "id": "X1",
+   "topic": "干预",
+   "from": [
+    "A2",
+    "B1"
+   ],
+   "name": "提前入睡的干预",
+   "status": "候选",
+   "design": "以学校或家庭为单位随机分组，提前入睡时间，保持户外时间相同。",
+   "criteria": "预先写定眼轴增长的最小有意义差值；依从性不足时只报告可行性。",
+   "S": {
+    "text": "观察研究分不清睡眠与生活习惯，需要主动改变作息来检验。",
+    "original": "随访与横断面结果不一致，观察性设计难以分离。",
+    "state": "planned"
+   },
+   "H": {
+    "text": "让孩子提前入睡能否减慢眼轴增长，目前没有找到现成资料。",
+    "original": "随机提前入睡时间对 12 个月眼轴增长的影响。",
+    "unknown": {
+     "class": 1,
+     "need": "以入睡时间为干预、以眼轴为结局的随机试验",
+     "near": "上海学龄儿童晚睡研究",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/33057123/",
+     "lack": "该研究只观察入睡时间，没有随机改变它",
+     "query": "示例，尚未正式检索：sleep intervention AND axial length AND randomized",
+     "date": "未检索"
+    }
+   },
+   "search": {
+    "topic": "sleep|bedtime",
+    "method": "O",
+    "aspect": "intervention|randomi"
+   }
+  }
+ ],
+ "links": [
+  {
+   "a": "A1S",
+   "b": "B1I",
+   "label": "限定",
+   "why": "时长的结论会影响晚睡的解释。"
+  }
+ ]
+}

@@ -50,6 +50,9 @@ REGISTRY = {
                 what="不经过服务器传输数据，响应更快；启用后你会向你的协作者暴露真实 IP",
                 where="协作设备之间直传；服务器只交换打洞用信令", who="你的协作者",
                 note="开启后可再选「关闭与服务器数据交换」：pb p2p server off"),
+    "thesis": dict(title="逑比德开题板", ver=1, impl=True, deps=[], ask_only=True, setup=True,   # KT-2
+                   what="把研究课题画成命题白板；你要求时才提交、刷新和分享，没有自动同步，服务器不查文献也不排版",
+                   where="由你选：服务器代存，或只在本机", who="只在本机时只有你；服务器代存时是团队成员，生成分享链接后是拿到链接的人"),
     "rules": dict(title="规则强度档", ver=1, impl=False, deps=[],
                   what="允许把客户端规则调到需理由、需人确认、拦截三档（PB-89）",
                   where="本机 .pb/rules.toml", who="本机和大屏"),
@@ -142,7 +145,7 @@ def proposal(name: str) -> str:
     return "\n".join(lines)
 
 
-def check_enable(d: dict, name: str):
+def check_enable(d: dict, name: str, setup: bool = False):
     f = REGISTRY.get(name)
     if not f:
         return {"ok": False, "error": "unknown_feature", "known": list(REGISTRY)}
@@ -152,14 +155,17 @@ def check_enable(d: dict, name: str):
     if miss:
         return {"ok": False, "error": "deps_off", "deps": miss,
                 "message": f"先逐项开启依赖：{'、'.join(miss)}；不能一次连带开启"}
-    if is_on(d, name):
+    if f.get("setup") and not setup:                  # KT-2-3：先问清选项，通用入口不能绕过
+        from . import thesis
+        return {"ok": True, "already": True} if is_on(d, name) else thesis.ask()
+    if is_on(d, name) and not setup:
         return {"ok": True, "already": True}
     return None
 
 
-def enable(pb_dir: str, name: str, via: str) -> dict:
+def enable(pb_dir: str, name: str, via: str, setup: bool = False) -> dict:
     d = load(pb_dir)
-    r = check_enable(d, name)
+    r = check_enable(d, name, setup)
     if r is not None:
         return r
     now = time.time()
@@ -220,7 +226,7 @@ def off_reply(name: str) -> dict:
     f = REGISTRY[name]
     if f.get("ask_only"):   # PB-99-1：只在操作员主动提出时开
         return {"ok": False, "error": "feature_off", "feature": name,
-                "message": f"高级功能「{f['title']}」没有开启。只在操作员主动要求时开启：pb feature enable {name} --yes"}
+                "message": f"高级功能「{f['title']}」没有开启。只在操作员主动要求时开启：pb {'thesis enable' if name == 'thesis' else f'feature enable {name} --yes'}"}
     return {"ok": False, "error": "feature_off", "feature": name,
             "message": f"高级功能「{f['title']}」没有开启。需要时先向操作员说明并提议，操作员答应后执行：pb feature enable {name} --yes"}
 

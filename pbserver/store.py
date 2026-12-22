@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 
-from . import chat, member, pools
+from . import chat, member, pools, thesis
 
 from pbcore import cbor, globs, privacy
 from pbcore import linemap, refs as refidx, content
@@ -208,7 +208,7 @@ class Store:
         self.memory = path == ":memory:"
         self.root = None if self.memory else os.path.join(os.path.dirname(os.path.abspath(path)), "teams")
         self.db = _open(path)          # 目录库
-        self.db.executescript(DIR_SCHEMA + member.SCHEMA + pools.SCHEMA)
+        self.db.executescript(DIR_SCHEMA + member.SCHEMA + pools.SCHEMA + thesis.DIR_SCHEMA)
         if "all_off_at" not in {r[1] for r in self.db.execute("PRAGMA table_info(policy)")}:   # PB-99-7
             self.db.execute("ALTER TABLE policy ADD COLUMN all_off_at REAL DEFAULT 0")
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(p2p_state)")}
@@ -250,7 +250,7 @@ class Store:
             confine(t)
         else:
             t = Sandbox(self.root, dir_id).open_db(_open)   # PB-96：每个板一个沙箱，库连接只能碰自己的文件
-        t.executescript(SCHEMA + chat.SCHEMA)
+        t.executescript(SCHEMA + chat.SCHEMA + thesis.SCHEMA)
         t.execute("CREATE TABLE IF NOT EXISTS board_layout (region TEXT, key TEXT, value TEXT, account TEXT, t REAL, PRIMARY KEY(region, key))")   # PBS-46-1
         chat.migrate(t)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
@@ -1646,6 +1646,7 @@ class Store:
         self.db.execute("UPDATE devices SET name='已注销成员', account_id='deleted:' || machine_id, "
                         "revoked_at=COALESCE(revoked_at, ?) WHERE account_id=?", (now, account))
         chat.forget(self, account)
+        thesis.forget(self, account)                  # KT-4
         self.db.execute("DELETE FROM org_members WHERE account_id=?", (account,))
         self.audit("account_delete", detail=f"{len(rows)} devices")
         return len(rows)

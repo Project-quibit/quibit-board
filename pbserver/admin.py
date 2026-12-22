@@ -33,6 +33,9 @@ def run(args) -> int:
                 raise ValueError("expected bare repository")
             size=sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and f.resolve()==f)
             print(json.dumps(member.transact(st.db,member.storage,st.db,args.org,size,args.settle)))
+        elif args.cmd == "thesis":                     # KT-5-5：开题板超额结算，默认只预览
+            from . import thesis
+            print(json.dumps(thesis.bill_all(st, args.settle), ensure_ascii=False, indent=1))
         elif args.cmd == "issue-code":
             print(member.issue(st.db,args.points,args.days))
         elif args.cmd == "enroll":
@@ -182,6 +185,7 @@ def add_parser(sub):
     storage.add_argument("org")
     storage.add_argument("directory")
     storage.add_argument("--settle",action="store_true")
+    s2.add_parser("thesis").add_argument("--settle", action="store_true")
     issue = s2.add_parser("issue-code")
     issue.add_argument("points",type=int)
     issue.add_argument("--days",type=int,default=30)

@@ -101,11 +101,18 @@ TOOLS = [
          "follow_links": {"type": "boolean", "description": "穿过目录连接写到另一头，操作员同意后才用"}}, "required": ["action"]}},
     {"name": "feature_manage", "description": "高级功能逐项开关。list 查看；enable 不带 confirmed 时返回提议，"
                                           "把提议讲给操作员听，操作员答应后再带 confirmed=true 调用即开启；request 另开本机确认页（可选）；"
-                                          "disable 关闭（随时可以，不需要确认）。一次只提议一项；p2p 只在操作员主动提出时才开。",
+                                          "disable 关闭（随时可以，不需要确认）。一次只提议一项；p2p、thesis 只在操作员主动提出时才开；thesis 要先问清 skill、store。",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["list", "request", "enable", "disable"]},
          "confirmed": {"type": "boolean", "description": "操作员已在对话里答应"},
+         "skill": {"type": "string", "enum": ["yes", "no"]}, "store": {"type": "string", "enum": ["server", "local"]}, "into": {"type": "string", "description": "thesis：skill 目录"},
          "name": {"type": "string", "description": "功能名，如 sync、tasks、probe"}}, "required": ["action"]}},
+    {"name": "thesis_manage", "description": "开题板，操作员要求时才用，每次调用只做一次：push 提交、pull 刷新、list 列出、share / unshare 分享链接、delete 从服务器删除、"
+                                             "store 改存放方式、status 查看。返回 need_confirm 或 need_paid 时讲给操作员听，答应后再带 confirmed / paid。",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["status", "push", "pull", "list", "share", "unshare", "delete", "store"]},
+         "dir": {"type": "string", "description": "课题目录，默认项目根"}, "board": {"type": "string", "description": "板号；目录提交过就不用"},
+         "store": {"type": "string", "enum": ["server", "local"]}, "confirmed": {"type": "boolean"}, "paid": {"type": "boolean"}}, "required": ["action"]}},
     {"name": "p2p_server", "description": "点对点协作的子开关：off 关闭与服务器数据交换（自己不会被选为协作主持者，也不负责和服务器交换数据），on 重新打开，status 查看。"
                                         "只在 p2p 已开启且操作员要求时调用，不需要确认。返回里有 peer_server_off 时，主动问操作员是否也关闭。",
      "inputSchema": {"type": "object", "properties": {
@@ -136,7 +143,7 @@ OPS.update({k.replace("_", ".", 1): v for k, v in OPS.items() if "_" in k})
 
 # PB-109-1：工具跟着高级功能显隐；没列出的照样能调用，功能没开时返回 feature_off
 NEEDS = {"sync_pull": "sync", "sync_manage": "sync", "smoke_report": "sync", "smoke_list": "sync",
-         "task_update": "tasks", "conflict_negotiate": "negotiate", "p2p_server": "p2p", "tunnel_manage": "p2p"}
+         "task_update": "tasks", "conflict_negotiate": "negotiate", "p2p_server": "p2p", "tunnel_manage": "p2p", "thesis_manage": "thesis"}
 
 
 def visible(pb_dir: str) -> list:
@@ -177,6 +184,13 @@ def handle(req: dict, client: Client, lane: str):
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}], "isError": not res.get("ok")}
         if p.get("name") in ("p2p_server", "tunnel_manage"):   # PB-98 / PB-99
             res = _p2p_tool(p["name"], dict(p.get("arguments") or {}), client, lane)
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}],
+                    "isError": not res.get("ok", True)}
+        if p.get("name") == "thesis_manage":               # KT-3：直接连一次，不经守护进程
+            from . import thesis
+            g = dict(p.get("arguments") or {})
+            res = thesis.run(client.repo, client.pb_dir, g.get("action") or "", g.get("dir") or "", g.get("board") or "",
+                             g.get("confirmed") is True, g.get("paid") is True, g.get("store") or "")
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}],
                     "isError": not res.get("ok", True)}
         if p.get("name") in ("feature_manage", "client_update"):   # PB-91 / PB-92：本机文件，不经守护进程
@@ -323,6 +337,9 @@ def _local_tool(name: str, g: dict, repo: str) -> dict:
         return {"ok": False, "error": "unknown_feature", "known": list(features.REGISTRY)}
     if act == "disable":
         return features.disable(pb_dir, n)
+    if act == "enable" and n == "thesis":   # KT-2-3
+        from . import thesis
+        return thesis.enable(pb_dir, g.get("skill"), g.get("store"), os.path.join(repo, g["into"]) if g.get("into") else None, g.get("confirmed") is True)
     if act == "enable":   # PB-101
         r = features.check_enable(features.load(pb_dir), n)
         if r is not None:
@@ -358,7 +375,7 @@ def serve(repo: str, stdin=None, stdout=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
         stdout = sys.stdout
     # PBD-35-6：先加载全部模块，免得自动更新换了文件后新旧混用
-    from . import features, gitlayer, tunnel, update, upstream, web  # noqa: F401
+    from . import features, gitlayer, thesis, tunnel, update, upstream, web  # noqa: F401
     lane = "mcp-" + os.urandom(3).hex()
     client = Client(repo)
     client.chat = True

@@ -16,6 +16,7 @@
 
 - **基础功能**只有两份 skill，始终可用，不收集数据、不干预 agent：[project-manual](skill/project-manual/SKILL.md)（怎么规范地写设计手册）、[git-collab](skill/git-collab/SKILL.md)（怎么规范地用 git 协作）。
 - **高级功能**是 pb 客户端里会上传数据或干预操作的部分：步同步、冲突单协商、任务板、工作区越界拦截、运行时探测等。每项默认关闭、逐项开启：agent 先把这项功能收集什么、数据去哪、谁看得到讲清楚，你答应后它才开启（`pb feature enable <名>`）；`pb feature list` 查看，`pb feature disable <名>` 随时关闭。说明见 [advanced.md](skill/quibit-board/references/advanced.md)。
+- **逑比德开题板**（高级功能 `thesis`）：由你自己的 agent 把研究课题画成命题白板。运行 `pb thesis enable` 开启，会先问是否应用 skill、板存在服务器还是只在本机。提交（`push`）和刷新（`pull`）都只在你要求时做一次。每个团队免费 99 MB，超出部分 32 积分/GB·月，从团队资金池扣，没用满的顺延。
 - 自己能把控全局的组合通常只用基础功能就够；需要工具帮忙兜底的组合可以临时开几项高级功能，用不上了再关。
 - 点对点协作（`p2p`）只在你主动要求时开启，启用后你会向你的协作者暴露真实 IP。开启后改动直接在协作者之间同步，服务器只帮忙牵线；还可以用 `pb p2p server off` 关闭与服务器的数据交换，全员都关时服务器不再提供手册备份、git 服务和实时大屏。
 - 开和关：`pb off` 禁用整个客户端：停掉这台电脑上所有守护进程，命令和 agent 工具都不再连服务器，高级 skill（quibit-board）从 agent 的 skill 目录里收起来；两份基础 skill 不动。`pb on` 启用并把 skill 放回原处，`pb power` 查看。
@@ -90,7 +91,7 @@
 | [pb](pb/) | 轻量客户端、守护进程、CLI 和 MCP |
 | [pbcore](pbcore/) | 编码、签名、限流与协议 |
 | [pbserver](pbserver/) | WebSocket 协调服务和 SQLite 存储 |
-| [skill](skill/) | 基础 skill：project-manual、git-collab；高级：quibit-board（pb 工具用法） |
+| [skill](skill/) | 基础 skill：project-manual、git-collab；高级：quibit-board（pb 工具用法）、thesis-board（开题学术板，随开题板功能应用） |
 | [design](design/总览.md) | 同步层的模块接口和实现范围 |
 | [tests](tests/) | 单元测试和多机模拟 |
 

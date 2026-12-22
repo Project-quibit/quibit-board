@@ -1,0 +1,96 @@
+{
+ "title": "睡眠与儿童近视 研究命题图",
+ "core": [
+  "睡眠",
+  "儿童近视",
+  "近视发生与进展"
+ ],
+ "key": "demo-sleep-myopia",
+ "groups": {
+  "A": {
+   "label": "睡眠时长",
+   "short": "时长",
+   "finding": "横断面有关联，随访中不明确。",
+   "ask": "校正户外活动后还在吗？",
+   "name": "睡眠时长",
+   "question": "睡得少是否先于近视出现？",
+   "scope": "时间先后与混杂",
+   "status": "开题",
+   "plan": "先做横断面校正，再用随访资料看先后；两者不一致时只报告横断面关联。"
+  },
+  "B": {
+   "label": "入睡时间",
+   "short": "时间",
+   "finding": "晚睡与近视有关，各队列不一致。",
+   "ask": "作息推迟与睡眠不足能分开吗？",
+   "name": "入睡时间",
+   "question": "晚睡的影响能否与睡眠不足分开？",
+   "scope": "作息推迟与时长",
+   "status": "开题",
+   "plan": "同一模型中放入入睡时间与时长，再按时长分层。"
+  },
+  "C": {
+   "label": "因果方向",
+   "short": "方向",
+   "finding": "遗传分析没有支持因果关系。",
+   "ask": "是近视改变了睡眠吗？",
+   "name": "因果方向",
+   "question": "近视是否反过来影响睡眠？",
+   "scope": "反向影响",
+   "status": "开题",
+   "plan": "双向遗传分析；工具弱时只报告可检出的下限。"
+  }
+ },
+ "countries": [
+  [
+   "KR",
+   "韩国"
+  ],
+  [
+   "CN",
+   "中国"
+  ],
+  [
+   "INT",
+   "多国联盟"
+  ]
+ ],
+ "distance": {
+  "base": "已追溯的 58 篇相关文献",
+  "ref_n": 60
+ },
+ "short_types": {},
+ "literature": {
+  "subject": "myopi|refractive error",
+  "topic": "sleep|bedtime|circadian|chronotype|melatonin",
+  "stop_year": 2000,
+  "max_level": 3,
+  "tree_exclude": "",
+  "methods": {
+   "O": "cohort|longitudinal|cross-?sectional|survey|prospective|follow-?up",
+   "G": "mendelian randomi|genome-?wide|polygenic|genetic"
+  },
+  "categories": [
+   [
+    "睡眠",
+    "sleep|bedtime"
+   ],
+   [
+    "节律",
+    "circadian|chronotype|melatonin"
+   ],
+   [
+    "户外",
+    "outdoor|light"
+   ],
+   [
+    "近距离用眼",
+    "near work|reading|screen"
+   ],
+   [
+    "近视",
+    "myopi|refractive"
+   ]
+  ]
+ }
+}

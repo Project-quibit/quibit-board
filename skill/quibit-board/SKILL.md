@@ -45,6 +45,7 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - `team_manage`：建队、入队、邀请、退出（先问操作员）、关联 GitHub 或公开仓。管理员要求时用 `show` / `mode` / `kick` / `fund` / `plan` 调整组织策略：不带 `confirmed` 取得 `change`，讲给操作员听，答应后带 `confirmed=true`。
 - `upstream`：首次上传（seed）、从网站或公开仓同步、回滚；返回 `big=true` 时先给操作员看预览。
 - 大屏复制的接入指令：在目标工作树运行其中的 `pb init --pair`，再按上一节开启步同步，`status` 核对。
+- 开题板 `thesis`：操作员要求时才开，先问清是否应用 skill、板存服务器还是本机；`thesis_manage` 的 `push` 提交、`pull` 刷新、`share` 分享都只在操作员要求时执行一次。
 - `code/.git`、`docs/.git` 并列的双仓项目：在父目录运行所有 pb 命令，路径写 `code/…`、`docs/…`。
 - 已有项目接入、关联公开仓、美术资源分类的完整步骤见 [references/onboarding.md](references/onboarding.md)。
 
@@ -57,7 +58,6 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 - `tunnel_manage`：把本机端口开放给协作者（`expose`，先讲 `change`，答应后带 `confirmed=true`）、撤回、连到协作者开放的端口。
 
 ## 更新
-
 客户端默认自动更新，装完会有提醒，原样转告操作员。操作员不想要就 `client_update action=auto_off`，要回上一版就 `action=rollback`。skill 不自动更新：操作员明确说「更新」后，再运行 `pb update apply skill|advanced --into <目录>`。
 
 ## 示例

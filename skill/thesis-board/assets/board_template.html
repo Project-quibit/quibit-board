@@ -1,0 +1,400 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{TITLE}} · 开题学术板</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100dvh;overflow:hidden;display:flex;flex-direction:column;color:#203941;font:14px 'Microsoft YaHei UI','Microsoft YaHei',sans-serif;background:#fafbf9}header,footer,.legend,.tools,.bar{display:flex;align-items:center;gap:9px;white-space:nowrap}header{height:61px;padding:0 19px;border-bottom:1px solid #dbe3e3;background:white;overflow:auto;flex-shrink:0}header strong{font-size:18px;margin-right:8px}header strong b{color:#bc6827;font-size:22px}button,input,select,textarea{font:inherit;color:inherit;background:#fff;border:1px solid #d4dede;border-radius:8px;padding:8px 11px}button,select{cursor:pointer}button:hover,.on{background:#e5efec;border-color:#76a395}.on{color:#124f47}input{margin-left:auto;width:clamp(160px,17vw,325px);background:#f3f6f6}select{max-width:176px}.legend{height:43px;flex-shrink:0;overflow:auto;padding:0 20px;background:white;gap:16px;font-size:12px;border-bottom:1px solid #e4e8e6}.legend i{display:inline-block;width:21px;height:13px;border:2px solid #9b581e;background:#ffe3bb;border-radius:4px;vertical-align:-2px;margin-right:5px}.legend .own{background:#d6f0e7;border:2px dashed #37736e}.legend .open{background:#f7f5fc;border:1px solid #bbc1d3}.legend .scope{background:#f3edff;border:2px solid #8a73b9}#mapkey{height:auto;min-height:43px;flex-wrap:wrap;gap:4px 16px;padding-top:5px;padding-bottom:5px}.legend button.kd{border-color:transparent;padding:4px 6px;background:none}.legend button.kd:hover,.legend button.kd.on{background:#e5efec;border-color:#76a395}#treekey{gap:5px}#treekey .gap{min-width:14px}#treekey span{margin-left:9px}.legend i.k{border:1px solid #c9d3d0;margin-right:4px}.db{background:#f3f6f6;border-radius:8px;padding:6px 10px;margin:8px 0}.db i{display:inline-block;width:15px;height:15px;border-radius:4px;vertical-align:-2px;border:1px solid #c9d3d0}[hidden]{display:none!important}.legend b{background:linear-gradient(90deg,#fab75c,#ffe3a9,#b7e9d1,#89c6e4,#c3b2df,#f4eff9);height:11px;min-width:140px;flex:1;max-width:270px;border-radius:7px}.legend button{padding:4px 8px}.gap{flex:1}main{flex:1;position:relative;overflow:hidden;min-height:0}#map{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}#map:active{cursor:grabbing}g[data-k],g[data-g],g[data-x],g[data-t],g[data-tsrc]{cursor:pointer}g[data-t]:hover rect,g[data-t].sel rect{stroke:#102b40!important;stroke-width:14!important}g[data-k]:hover rect,g[data-k].sel rect{stroke:#102b40!important;stroke-width:4!important}g[data-k].mark rect{stroke:#bf4b16!important;stroke-width:5!important}.fade{opacity:.13}#map text{pointer-events:none}.tools{position:absolute;left:16px;bottom:14px;background:#fff;border:1px solid #d9e2df;box-shadow:0 3px 16px #123c4012;border-radius:10px;padding:3px;gap:1px}.tools button{border:0;font-size:13px}.tools span{font-size:12px;padding:0 7px}footer{flex-shrink:0;height:32px;font-size:12px;padding:0 16px;color:white;background:#193f44;overflow:auto}aside{position:absolute;inset:0 0 0 auto;width:min(397px,94%);z-index:3;background:white;padding:0 19px 25px;overflow:auto;box-shadow:-6px 0 22px #19353e1f}aside .bar{padding:12px 0;position:sticky;top:0;background:white;border-bottom:1px solid #e4ebea}aside button{white-space:normal;line-height:1.55;text-align:left}h2{line-height:1.55;font-size:19px}h3{font-size:14px;color:#24665f;margin:18px 0 8px}p,pre{line-height:1.8;overflow-wrap:anywhere}pre{background:#f0f4f5;white-space:pre-wrap;padding:10px;font-size:12px}small{display:block;font-size:12px;color:#5e7477;margin:4px 0}.row{display:block;width:100%;margin:7px 0;overflow-wrap:anywhere}a{color:#14655f;overflow-wrap:anywhere}textarea{width:100%;height:94px}.dark{background:#22494e;color:white}.dark:hover{background:#316467}.guide{position:absolute;top:12px;left:16px;display:flex;flex-direction:column;gap:5px}.guide button{background:#ffffffdd;font-size:12px;padding:6px 10px;text-align:left}.guide button:hover{background:#e6f0ea}.guide .purple{border-color:#ac96d5;background:#f7f3ff;color:#67498b}#mini{position:absolute;right:14px;bottom:14px;width:177px;height:110px;box-shadow:0 2px 14px #001e3c12;border:1px solid #d2dadc;border-radius:8px;cursor:crosshair;background:white}
+@media(max-width:1190px){.guide{display:none}#mini{width:110px;height:68px}header{padding:0 8px}.legend{padding:0 10px}}
+</style>
+<header><strong><b>◎</b>　{{TITLE}}</strong><button id="radiate" class="on">文献辐射</button><button id="regions" class="on">新范围</button><button id="support" class="on">数据库支持</button><button id="country">按国家染色</button><button id="gap" class="on">数据缺口</button><button id="unk" class="on">数据未知</button><button id="fold">展开分项</button><button id="manual">圈选</button><button id="tree">文献树</button><button id="types" class="on" style="display:none">文献类型</button><input id="q" placeholder="查找命题、编号或关键词  /"><select id="refs"><option value="">全部文献来源</option></select><button id="notes">我的标记</button><button id="export" class="dark">导出整图</button></header>
+<div class="legend" id="treekey" hidden></div><div class="legend" id="mapkey"><span><i></i>文献结论</span><span><i class="own"></i>本项目实测或判读</span><span><i class="open"></i>尚未验证</span><span><i class="scope"></i>新研究范围</span><span id="dbkey">底色　<i class="k" style="background:#84bb9f"></i>跨库一致　<i class="k" style="background:#c3dfcb"></i>单库实测　<i class="k" style="background:#f0d9a6"></i>各库不一致　<i class="k" style="background:#d5dcdb"></i>间接数据　<i class="k" style="background:#efecec"></i>缺少数据</span><span id="ctrykey" hidden></span><span id="gapkey"></span><span id="unkkey"></span><div class="gap"></div><span>参考论文</span><b></b><span>离参考论文更远</span><button id="help">读图规则</button></div>
+<main><svg id="map" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei UI, Microsoft YaHei, sans-serif"></svg>
+<div class="guide" id="guide"></div>
+<div class="tools"><button id="minus">−</button><span id="percent"></span><button id="plus">＋</button><button id="home">全图</button><button id="back">返回</button><button id="reset">取消聚焦</button></div>
+<svg id="mini" viewBox="-12700 -7550 25400 15100" hidden></svg>
+<aside id="drawer" hidden></aside></main>
+<footer><span id="stats"></span><span class="gap"></span><span id="tip">中心为已有依据，向外辐射至未知　·　滚轮缩放，拖动平移，双击放大</span></footer>
+{{DB}}</script><script>
+const $=id=>document.getElementById(id),db=JSON.parse($('db').textContent),MT=db.meta,folded=location.hash!=='#full',mode=folded?{...db,...db.compact}:db,{nodes:N,groups:G,rows:R,refs:REF,projects:PJ,angles:A,layout:L,edges:E,tables:T}=mode,unit=mode.size,map=$('map'),D=$('drawer'),mini=$('mini'),K=Object.keys(N),ids=Object.keys(A),par={},out={};
+for(let k of K){par[k]=[];out[k]=[]}for(let e of E){par[e.b].push(e);out[e.a].push(e)}
+const summary=MT.summary;
+const colors=['#f8b55d','#ffdf9a','#f7eac0','#b8e6cf','#99dbd8','#9bcee5','#afc9e9','#c3b8e3','#ddd4ed'];
+const esc=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+const pos=(a,r)=>[1.68*r*Math.cos(a*Math.PI/180),r*Math.sin(a*Math.PI/180)];
+const txt=(x,y,t,f,c='#173940',weight=500,align='middle')=>'<text x="'+x+'" y="'+y+'" font-size="'+f+'" font-weight="'+weight+'" fill="'+c+'" text-anchor="'+align+'">'+esc(t)+'</text>';
+const rec=(x,y,w,h,fill,stroke='none',sw=0,r=12,dash='none')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width="'+sw+'" stroke-dasharray="'+dash+'"/>';
+const ellipse=(x,y,w,h,fill,stroke='none',sw=0,dash='none')=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+w+'" ry="'+h+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width="'+sw+'" stroke-dasharray="'+dash+'"/>';
+const path=(d,c,w,op=1,extra='')=>'<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" opacity="'+op+'" '+extra+'/>';
+let cx=0,cy=0,z=.05,fit=.05,level=-1,source='',sel='',regions=true,radiate=true,drag=null,back=[],pick=false,chosen=new Set(),manualPath=[],saved={sets:[],memos:{}},key='proposal-board-'+MT.key;
+try{saved=JSON.parse(localStorage.getItem(key))||saved}catch{}
+$('stats').textContent=K.length+' 个节点　·　'+E.length+' 条连接　·　'+Object.keys(REF).length+' 个文献来源';
+$('fold').textContent=folded?'展开分项':'合并同类';
+$('fold').onclick=()=>{location.hash=folded?'full':'compact';location.reload()};
+const visibleId=k=>folded?(db.compact.aliases[k]||k):(db.compact.nodes[k]?.members?.[0]||k);
+function persist(){try{localStorage.setItem(key,JSON.stringify(saved))}catch{alert('保存失败，请导出批注。')}}
+const ctx=document.createElement('canvas').getContext('2d');
+function wrap(t,w,s){ctx.font=s+'px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';let a=[''];for(let c of t.match(/[A-Za-z0-9_+.−-]+|./gu)||[]){for(let word of ctx.measureText(c).width>w?[...c]:[c]){if(a.at(-1)&&ctx.measureText(a.at(-1)+word).width>w-10&&!(/^[。，、）]/.test(word)&&ctx.measureText(a.at(-1)+word).width<w+22))a.push('');a[a.length-1]+=word}}return a}
+function arc(r,a,b){let u=pos(a,r),v=pos(b,r);return 'M'+u+' A'+(1.68*r)+' '+r+' 0 0 1 '+v}
+function wedge(a,b,r1,r2){return arc(r1,a,b)+' L'+pos(b,r2)+' A'+(1.68*r2)+' '+r2+' 0 0 0 '+pos(a,r2)+' Z'}
+function defs(){return '<defs><radialGradient id="bg"><stop stop-color="#ffc162" stop-opacity=".72"/><stop offset=".2" stop-color="#ffc871" stop-opacity=".53"/><stop offset=".28" stop-color="#ffdf9a" stop-opacity=".5"/><stop offset=".48" stop-color="#b8e6cf" stop-opacity=".52"/><stop offset=".69" stop-color="#9bcee5" stop-opacity=".51"/><stop offset=".87" stop-color="#c8bde5" stop-opacity=".38"/><stop offset="1" stop-color="#eee8fb" stop-opacity=".12"/></radialGradient><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#3e6669"/></marker>'+colors.map((c,i)=>'<linearGradient id="d'+i+'"><stop stop-color="'+c+'"/><stop offset="1" stop-color="'+(colors[i+1]||'#faf8ff')+'"/></linearGradient>').join('')+'</defs>'}
+function edge(e,big=false,lvl=level){
+ let u=L[e.a],v=L[e.b],dx=v.x-u.x,dy=v.y-u.y,small=e.b[0]==='R',aux=!e.cost,xx=e.b[0]==='X';
+ let aa=Math.min(u.w/2/Math.abs(dx),u.h/2/Math.abs(dy)),bb=Math.min(v.w/2/Math.abs(dx),v.h/2/Math.abs(dy));
+ let x=u.x+aa*dx,y=u.y+aa*dy,endX=v.x-bb*dx,endY=v.y-bb*dy;
+ let d='M'+x+' '+y+' L'+endX+' '+endY;
+ if(aux||xx&&e.a[0]!=='X'){let mx=(x+endX)*.47,my=(y+endY)*.47;d='M'+x+' '+y+' Q'+mx+' '+my+' '+endX+' '+endY}
+ let stroke=big?'#8f371c':xx?'#75569a':small?'#347368':aux?'#906596':'#335c5c';
+ return '<g data-e="'+e.a+' '+e.b+'">'+path(d,stroke,big?9:small?4:aux?4:lvl===0?11:7,big?.85:small?.56:aux?.48:.85,'marker-end="url(#arrow)"')+(big&&!small&&Math.hypot(x-endX,y-endY)>250?rec((x+endX)/2-34,(y+endY)/2-17,68,31,'#fff8e9','#c38052',1,6)+txt((x+endX)/2,(y+endY)/2+5,e.label,16,'#773415',600):'')+'</g>'
+}
+const topicNames=MT.topicNames;
+const topics=MT.topics;
+const shortType=k=>k.startsWith('R')?(MT.shortTypes[N[k].caption]||N[k].caption.slice(0,2)):({L:'文献',I:'推论',M:'实测',S:'判断',H:'待验'})[k.at(-1)];
+const distance=d=>d===0?'文献支持':d<=2?'直接推论':d<=3?'补充检验':d<=5?'综合判断':'尚需验证';
+function card(k,lvl){
+ let raw=L[k],p={x:0,y:0,w:raw.w/unit,h:raw.h/unit},r=N[k],d=farIdx(k),lit=r.cat==='文献',future=r.cat==='未开展',small=k[0]==='R',w=p.w,h=p.h,x=p.x-w/2,y=p.y-h/2;
+ let col=lit?'#a26223':future?'#afa6c4':'#2c7169',fill=byCountry?'transparent':radiate?'url(#d'+d+')':future?'#f6f5fb':'#fbfcfa';
+ let s='<g transform="translate('+raw.x+' '+raw.y+') scale('+unit+')" data-k="'+k+'" role="button" aria-label="'+esc(r.text)+'"><title>'+esc(r.text)+'</title>';
+ if(lvl===0){
+   return s+rec(x+7,y+4,w-14,h-8,fill,col,future?4:5,16,lit||future?'none':'17 10')+gapMark(k,x+17,y+10,w-34,h-20,0)+unkMark(k,x,y,w,h,0)+txt(0,22,k[0]==='R'?shortType(k):topics[k.slice(0,-1)],60,'#25444c',600)+'</g>'
+ }
+ if(lvl===1){
+   let label=r.caption;
+   let size=Math.min(36,260/Math.max(1,label.length));
+   return s+rec(x,y,w,h,fill,col,future?2:3,12,lit||future?'none':'12 7')+gapMark(k,x,y,w,h,1)+unkMark(k,x,y,w,h,1)+txt(0,-10,k[0]==='R'?'分项结果':topics[k.slice(0,-1)],34,'#284b50',700)+txt(0,38,label,size,'#173940',600)+'</g>'
+ }
+ s+=rec(x,y,w,h,fill,col,future?1.3:2.2,11,lit||future?'none':'8 4')+gapMark(k,x,y,w,h,2)+gapBadge(k,x,y,w,h)+unkMark(k,x,y,w,h,2);
+ let size=small?18:20,a=wrap(r.text,w-27,size);while((size+5)*a.length>h-36&&size>10){size--;a=wrap(r.text,w-27,size)}
+ s+=txt(x+12,y+21,r.caption,small?13:14,lit?'#68360f':future?'#65477d':'#225453',650,'start')+txt(x+w-11,y+21,FAR[k]==null?'逐项结果':'距离 '+FAR[k],12,'#425963',600,'end');
+ a.forEach((l,i)=>s+=txt(x+12,y+32+size+i*(size+5),l,size,'#152e35',500,'start'));return s+'</g>'
+}
+// ---------- 距离排版：臂越长，离参考论文越远 ----------
+const GEO_=mode.geo||db.geo,FAR=GEO_.far,NPAP=GEO_.n,BOX=GEO_.box,BW=BOX[2]-BOX[0],BH=BOX[3]-BOX[1],MX=(BOX[0]+BOX[2])/2,MY=(BOX[1]+BOX[3])/2,rOf=v=>GEO_.r0+GEO_.s*v;
+const farIdx=k=>FAR[k]==null?N[k].dist:FAR[k]===0?0:Math.max(1,Math.min(8,Math.round(FAR[k]*.85)));
+function armPath(k,pad=0){
+ // 从参考文献区边界起，保持全宽到综合判断，再收窄到最外侧的待验证命题
+ let [a,hw,r1,rs,rh]=GEO_.arms[k],r0=GEO_.r0,e=rh+330+pad,m=(rs+rh)/2,tip=Math.min(hw,Math.max(2.6,Math.atan(330/rh)*180/Math.PI));hw=hw-.12;
+ let p=(q,r)=>pos(a+q,r).map(v=>Math.round(v)).join(' ');
+ return 'M'+p(-hw,r0)+' L'+p(-hw,m)+' Q'+p(-hw,(m+e)/2)+' '+p(-tip,e)+' Q'+p(0,e+260)+' '+p(tip,e)+' Q'+p(hw,(m+e)/2)+' '+p(hw,m)+' L'+p(hw,r0)+' A'+(1.68*r0)+' '+r0+' 0 0 0 '+p(-hw,r0)+' Z'
+}
+const ARMS=Object.keys(GEO_.arms).filter(k=>k.length>1);
+function background(lvl){
+ let s=defs()+rec(BOX[0]-9000,BOX[1]-9000,BW+18000,BH+18000,'#fcfcf9');
+ let st=[[0,'#ffd08a'],[.1,'#ffe3ab'],[.3,'#cdeadb'],[.55,'#abd6ea'],[.78,'#c5bbe6'],[1,'#ded3f3']],g0=GEO_.r0/GEO_.maxr;
+ s+='<defs><radialGradient id="armg" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="'+GEO_.maxr+'" gradientTransform="scale(1.68 1)">'+st.map(([o,c])=>'<stop offset="'+(g0+(1-g0)*o)+'" stop-color="'+c+'"/>').join('')+'</radialGradient></defs>';
+ for(let k of ARMS)s+='<path d="'+armPath(k)+'" fill="'+(radiate&&!byCountry?'url(#armg)':'#eef2f1')+'" fill-opacity="'+(k[0]==='X'?.5:.72)+'" stroke="'+(regions&&k[0]==='X'?'#8d6caf':'#fff')+'" stroke-width="'+(lvl?7:k[0]==='X'?20:24)+'" stroke-linejoin="round"/>';
+ for(let v=2;v<=10;v+=2){let r=rOf(v);if(r<GEO_.maxr+300)s+=ellipse(0,0,1.68*r,r,'none','#4f747d',lvl?4:15,lvl?'30 26':'110 70').replace('/>',' opacity=".62" pointer-events="none"/>')}
+ s+=ellipse(0,0,1.68*GEO_.r0,GEO_.r0,radiate&&!byCountry?'#ffe2ad':'#f6f1e6','#c78133',lvl?5:16);
+ return s
+}
+function ringLabels(lvl){
+ let s='<g pointer-events="none">',f=lvl?80:215;
+ for(let [v,x,y] of GEO_.ticks){s+=rec(x-f*1.05,y-f*.72,f*2.1,f*1.44,'#fcfcf9','#64828a',lvl?2:6,f*.5)+txt(x,y+f*.36,String(v),f,'#33565e',700)}
+ return s+'</g>'
+}
+function overview(){
+ let s='<g id="overview">';
+ for(let g of ids){
+  let [title,sub,ask]=summary[g],[x,y]=GEO_.lab[g],ww=3780;y-=265;let v=y+800;
+  s+='<g data-g="'+g+'">'+rec(x-ww/2,y-482,ww,964,'#ffffff','#5a827b',16,183,'82 42')+txt(x,y-71,title,297,'#163f41',700)+txt(x,y+286,sub,Math.min(220,3500/sub.length),'#31545c')+'</g>';
+  s+='<g data-g="'+g+'" data-outer="1">'+rec(x-ww/2,v-270,ww,540,'#faf9ff','#bbb0cb',14,149)+txt(x,v+70,ask,Math.min(224,3500/ask.length),'#584972',600)+'</g>'
+ }
+ if(regions)for(let k in GEO_.xl){
+  let [x,y]=GEO_.xl[k];s+='<g data-x="'+k+'">'+rec(x-1730,y-271,3460,542,'#694d8a','none',0,141)+txt(x,y+75,PJ.find(j=>j[0]===k)[3],211,'white',600)+'</g>'}
+ return s+'</g>'
+}
+function farNote(k){
+ if(FAR[k]==null)return'';let n=NPAP[k];
+ return '<p class="db"><i style="background:'+colors[farIdx(k)]+'"></i>与参考论文的距离　<b>'+(FAR[k]?FAR[k].toFixed(1)+' / 10':'0（参考论文本身）')+'</b>'+(n==null?'':'　·　'+(k.at(-1)==='H'?'研究过同一具体问题的文献约 ':k.at(-1)==='I'?'涉及同一主题的文献约 ':'用同类方法研究同一主题的文献约 ')+n+' 篇')+'</p>'
+}
+function farPanel(){
+ let q=Object.keys(FAR).filter(k=>k.at(-1)==='H'&&N[k]).sort((a,b)=>FAR[b]-FAR[a]);
+ clear();panel('离参考论文的远近','<h2>伸得越远，现有论文越少触及</h2><p>距离由两部分组成：从参考论文推到这条命题需要几步，以及'+MT.countBase+'里研究同一问题的有多少。每条臂的长度就是最外侧命题的距离。</p>'+q.map(k=>link(k,'距离 '+FAR[k].toFixed(1)+'　·　'+NPAP[k]+' 篇')).join(''))
+}
+function core(lvl){
+ let s='<g data-core="1">'+ellipse(0,0,1370,781,'#fffbf1','#ae702d',lvl?7:18)+txt(0,-180,MT.core[0],Math.min(310,2050/MT.core[0].length),'#59391a',700)+txt(0,148,MT.core[1]||'',Math.min(246,2150/(MT.core[1]||'一').length),'#774820',600)+txt(0,435,MT.core[2]||'',Math.min(153,1500/(MT.core[2]||'一').length),'#815a2d')+'</g>';
+ return s
+}
+function render(lvl){
+ let s=background(lvl)+tiles();
+ s+=E.map(e=>edge(e,false,lvl)).join('');s+=K.map(k=>card(k,lvl)).join('')+core(lvl)+'<g id="focusLines" pointer-events="none"></g>';
+ s+=ringLabels(lvl);if(lvl===0)s+=overview();
+ if(lvl>0&&regions)for(let k of ids){
+ let r=GEO_.lab[k];
+ s+='<g data-g="'+k+'" data-outer="1">'+rec(r[0]-900,r[1]-130,1800,260,'#f4eefb','#8d6caf',5,46)+txt(...[r[0],r[1]+34],G[k].scope,94,'#674687',650)+'</g>'
+ }
+ return s+'<g id="shapes"></g>'
+}
+function view(){
+ if(treeOn)return treeView();
+ let w=map.clientWidth,h=map.clientHeight;fit=Math.min(w/BW,h/BH);
+ let lvl=z<fit*1.38?0:z*unit<.48?1:2;
+ if(lvl!==level){level=lvl;map.innerHTML=render(level);paint()}
+ map.setAttribute('viewBox',[cx-w/(2*z),cy-h/(2*z),w/z,h/z].join(' '));
+ $('percent').textContent=Math.round(z/fit*100)+'%';
+ $('guide').style.visibility=z>fit*1.2?'hidden':'visible';mini.style.display=z<fit*1.25?'none':'block';
+ mini.setAttribute('viewBox',BOX[0]+' '+BOX[1]+' '+BW+' '+BH);mini.innerHTML=ARMS.map(k=>'<path d="'+armPath(k)+'" fill="'+(k[0]==='X'?'#cbbbe0':'#bfd9d7')+'"/>').join('')+ellipse(0,0,1.68*GEO_.r0,GEO_.r0,'#f3d6a4')+ids.map(g=>txt(...pos(A[g],GEO_.r0+GEO_.s*3.4),topicNames[g],1150,'#24504f',700)).join('')+rec(cx-w/(2*z),cy-h/(2*z),w/z,h/z,'#cf8f3122','#a04b19',220,100)
+}
+function home(){if(treeOn)return treeHome();cx=MX;cy=MY;z=Math.min(map.clientWidth/BW,map.clientHeight/BH);view()}
+function memo(){back.push([cx,cy,z]);if(back.length>32)back.shift()}
+function fly(x,y,v){memo();cx=x;cy=y;z=v;view()}
+function moveTo(k,detail=true){let p=L[k];if(!p)return;sel=k;source='';$('refs').value='';if(detail)show(k);let offset=D.hidden?0:D.offsetWidth;let v=level===2&&z*unit>=.7?z:Math.max(.55/unit,Math.min(.98/unit,(map.clientWidth-offset)/(p.w*3.1)));fly(p.x+offset/2/v,p.y,v);paint()}
+function zoom(f,x=0,y=0){let next=Math.max(fit*.72,Math.min(3,z*f));cx+=x/z-x/next;cy+=y/z-y/next;z=next;view()}
+function point(e){let r=map.getBoundingClientRect();return [(e.clientX-r.left-r.width/2)/z+cx,(e.clientY-r.top-r.height/2)/z+cy]}
+
+function hull(points){
+ let pts=points.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]),cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ function half(list){let h=[];for(let x of list){while(h.length>1&&cross(h.at(-2),h.at(-1),x)<=0)h.pop();h.push(x)}return h.slice(0,-1)}
+ return half(pts).concat(half(pts.reverse()))
+}
+function markShape(){
+ let group=$('shapes');if(!group)return;let html='';
+ let pts=[...chosen].flatMap(k=>{let p=L[k],w=p.w/2+28,h=p.h/2+28;return [[p.x-w,p.y-h],[p.x+w,p.y-h],[p.x+w,p.y+h],[p.x-w,p.y+h]]});
+ if(pts.length)html='<polygon points="'+hull(pts).map(x=>x.join(',')).join(' ')+'" fill="#b4511810" stroke="#b45118" stroke-width="'+Math.max(3,1.8/z)+'" pointer-events="none"/>';
+ if(manualPath.length>1)html+=path('M'+manualPath.join(' L'),'#ba5620',2/z)
+ group.innerHTML=html
+}
+function paint(){
+ let keep=new Set(),mode=sel||source;
+ function traverse(k,dir){let todo=[k],seen=new Set();while(todo.length){let t=todo.pop();if(seen.has(t))continue;seen.add(t);keep.add(t);for(let e of dir[t])if(e.cost)todo.push(dir===out?e.b:e.a)}}
+ if(source)for(let row of R.filter(r=>r.cite===source))traverse(row.ids[0],out);
+ if(sel){traverse(sel,par);traverse(sel,out);for(let e of [...par[sel],...out[sel]]){keep.add(e.a);keep.add(e.b)}}
+ map.querySelectorAll('[data-k]').forEach(el=>{let k=el.dataset.k;el.classList.toggle('fade',!!mode&&!keep.has(k));el.classList.toggle('sel',k===sel);el.classList.toggle('mark',chosen.has(k))});
+ map.querySelectorAll('[data-e]').forEach(el=>{el.style.opacity=mode&&!el.dataset.e.split(' ').every(k=>keep.has(k))?.085:1});
+ $('focusLines').innerHTML=!mode?'':E.filter(e=>keep.has(e.a)&&keep.has(e.b)&&(!e.b.startsWith('R')||e.b===sel)).map(e=>edge(e,true)).join('');
+ if($('overview'))$('overview').style.display=mode||pick||chosen.size?'none':'';
+ $('tip').textContent=pick?'拖动套索或点选命题　·　已选 '+chosen.size+' 张　·　点击完成圈选':source?'高亮该来源的推导路径　·　灰色为其他证据':sel?'已聚焦 '+N[sel].caption+'　·　点击相邻命题追踪推导':'由中心向外读　·　滚轮缩放，拖动平移，点击查看推导';
+ markShape()
+}
+function close(){D.hidden=true}
+function clear(){if(typeof treeOn!=='undefined'&&treeOn){close();return treeReset()}sel=source='';pick=false;chosen.clear();$('q').value='';$('refs').value='';$('manual').textContent='圈选';$('manual').classList.remove('on');manualPath=[];close();paint()}
+function panel(label,s){D.hidden=false;D.innerHTML='<div class="bar"><b>'+esc(label)+'</b><div class="gap"></div><button data-act="close">收起</button><button data-act="clear">清除 ×</button></div>'+s;D.scrollTop=0}
+function link(k,why=''){let n=N[k];return '<button class="row" data-link="'+k+'"><small>'+esc(n.caption+'　'+why)+'</small>'+esc(n.text)+'</button>'}
+function show(k){
+ let r=N[k],base=k[0]==='R'?par[k][0].a.slice(0,-1):k.slice(0,-1),pr=PJ.find(j=>j[0]===base),
+ chains=R.filter(row=>pr?pr.slice(1,3).includes(row.id):row.id===base);
+ let s='<small>'+esc(r.cat+'  /  '+r.caption+'　·　'+distance(r.dist))+'</small><h2>'+esc(r.text)+'</h2>';
+ s+=farNote(k)+supportNote(k)+ctryNote(k)+gapNote(k)+unkNote(k);if(pr)s+='<h3>'+pr[3]+'</h3><p>'+pr[7]+'</p><p>'+pr[8]+'</p>';
+ if(r.members){
+ let query=$('q').value.trim().toLowerCase(),items=r.members.map(j=>db.nodes[j]);
+ let match=x=>query&&[x.id,x.text,x.sub,x.original].join(' ').toLowerCase().includes(query);
+ items.sort((a,b)=>Number(match(b))-Number(match(a)));
+ s+='<h3>逐项结果 · '+items.length+' 条</h3><p>点击单句可核对原始数值和来源。</p>'+items.map(x=>'<details><summary><small>'+esc(x.caption)+'</small><br>'+esc(x.text)+'</summary><pre>'+esc([x.id,x.original,x.raw].join('\n'))+'</pre><a href="'+esc(x.source)+'" target="_blank">原始表格 ↗</a></details>').join('')
+ }
+ s+='<details><summary>查看原始表述与数值</summary><p>'+esc(r.original)+'</p><pre>'+esc([r.id,r.originalRef,r.sub,r.raw].filter(Boolean).join('\n'))+'</pre></details>';
+ s+='<h3>原始依据</h3>';
+ for(let row of chains){let t=N[row.ids[0]];s+='<p><a target="_blank" rel="noopener" href="'+esc(t.source)+'">'+esc(t.caption)+' ↗</a>　<button data-cite="'+row.cite+'">追踪辐射</button></p>'}
+ let files=[...new Set([r.source,...chains.flatMap(row=>row.ids.slice(2,4).map(j=>N[j].source))])].filter(t=>!t.startsWith('https:'))
+ s+=files.map((t,i)=>'<p><a target="_blank" href="'+esc(t)+'">'+('查阅原始资料'+(files.length>1?' · '+(i+1):''))+' ↗</a></p>').join('');
+ if(r.cat==='未开展')s+='<p>这仍是待验证的问题，以上来源仅支持提出问题。</p>';
+ if(par[k].length)s+='<h3>前提与约束</h3>'+par[k].map(e=>link(e.a,e.label+' · '+e.why)).join('');
+ let next=out[k].filter(e=>e.b[0]!=='R'),leaves=out[k].filter(e=>e.b[0]==='R');
+ if(next.length)s+='<h3>下一步推导</h3>'+next.map(e=>link(e.b,e.label)).join('');
+ if(leaves.length)s+='<details><summary>同题逐项结果（'+leaves.length+'）</summary>'+leaves.map(e=>link(e.b)).join('')+'</details>';
+ s+='<h3>我的批注</h3><textarea id="memo"></textarea>';
+ panel('研究命题',s);$('memo').value=saved.memos[k]||'';$('memo').oninput=e=>{saved.memos[k]=e.target.value;persist()}
+}
+function focusGroup(g,outer=false){
+ clear();let group=G[g],lines=R.filter(r=>r.id[0]===g);
+ panel(group.name,'<h2>'+group.question+'</h2><h3>'+group.scope+'</h3><p>'+group.plan+'</p><p><button data-group="'+g+'">看已有结果</button> <button data-outer="'+g+'">看待验证问题</button></p>'+lines.map(r=>link(r.ids[outer?4:2])).join(''))
+ let center=L[lines[Math.floor((lines.length-1)/2)].ids[outer?4:2]],xy=[center.x,center.y],v=Math.min(.78,(map.clientWidth-D.offsetWidth)/1330,map.clientHeight/1040);v=Math.max(.73,v)/unit;fly(xy[0]+D.offsetWidth/2/v,xy[1],v)
+}
+function cite(k){
+ clear();if(!k)return;source=k;$('refs').value=k;home();let chains=R.filter(r=>r.cite===k);
+ panel('文献影响范围','<h2>'+REF[k]+'</h2><p>该来源连接 '+chains.length+' 条主链。颜色按每条主链需要补充的推理和数据编码。</p>'+chains.map(r=>link(r.ids[0])+link(r.ids[4],'待验证')).join(''));cx=D.offsetWidth/2/z;view();paint()
+}
+function candidates(){
+ clear();panel('由已有结果向外延伸','<h2>'+PJ.length+' 个跨主题研究范围</h2>'+PJ.map(j=>'<button class="row" data-link="'+j[0]+'H"><small>'+j[4]+'</small><b>'+j[3]+'</b><p>'+j[6]+'。</p></button>').join('')+'<h3>'+ids.length+' 个方向内的未知点</h3>'+ids.map(g=>'<button class="row" data-outer="'+g+'">'+g+'　'+G[g].scope+'</button>').join(''))
+}
+function download(s,name,mime){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
+function exportSVG(){
+ let hx=BOX[0]+300,hy=BOX[1]+260,head=txt(hx,hy,MT.title+'　 /　伸得越远，离参考论文越远',190,'#193e40',700,'start')+txt(hx,hy+230,'虚线圈上的数字是与参考论文的距离。实线框　文献　　虚线框　本项目实测或判读　　淡线框　尚未验证。距离不表示统计强度。',105,'#425f66',500,'start');
+ return '<svg xmlns="http://www.w3.org/2000/svg" width="'+BW+'" height="'+(BH+500)+'" viewBox="'+[BOX[0],BOX[1]-250,BW,BH+500].join(' ')+'" font-family="Microsoft YaHei UI,Microsoft YaHei,sans-serif">'+render(2)+head+($('shapes')?.innerHTML||'')+'</svg>'
+}
+$('guide').innerHTML=ids.map(g=>'<button data-group="'+g+'">'+summary[g][0]+'</button>').join('')+(PJ.length?'<button class="purple" data-act="projects">'+PJ.length+' 个新范围 ↗</button>':'');
+$('refs').innerHTML+=Object.entries(REF).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('');$('refs').onchange=e=>treeOn?treeSource(SEEDS.find(i=>CT[i][8]===e.target.value)||''):cite(e.target.value);
+$('q').oninput=e=>{let q=e.target.value.trim().toLowerCase();if(treeOn){tq=q;tsel=tsrc='';treePaint();if(!q)return treeIntro();let a=TK.filter(i=>treeHit(i,q));panel('找到 '+a.length+' 篇',a.slice(0,120).map(i=>treeRow(i)).join('')||'<p>试试标题中的词、作者或年份。</p>');return}if(!q){clear();return}let a=K.filter(k=>[k,N[k].text,N[k].original,N[k].originalRef,N[k].sub,N[k].source,N[k].caption,...(N[k].members||[]).map(j=>[j,db.nodes[j].sub,db.nodes[j].original,db.nodes[j].text].join(" ")),saved.memos[k]].join(' ').toLowerCase().includes(q));a.sort((a,b)=>(b.toLowerCase()===q)-(a.toLowerCase()===q));panel('找到 '+a.length+' 项',a.map(k=>link(k)).join('')||'<p>试试命题里的词或原始编号。</p>')}
+$('home').onclick=()=>{memo();clear();home()};$('reset').onclick=clear;$('back').onclick=()=>{clear();if(back.length){[cx,cy,z]=back.pop();view()}else home()};
+$('plus').onclick=()=>zoom(1.75);$('minus').onclick=()=>zoom(1/1.75);
+$('export').onclick=()=>treeOn?download('<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[tbox[0],tbox[1],tbox[2]-tbox[0],tbox[3]-tbox[1]].join(' ')+'" font-family="Microsoft YaHei UI,Microsoft YaHei,sans-serif">'+renderTree('a')+'</svg>',MT.title+'-文献树.svg','image/svg+xml'):download(exportSVG(),MT.title+'-全部命题.svg','image/svg+xml')
+$('regions').onclick=()=>{regions=!regions;$('regions').classList.toggle('on',regions);level=-1;view()}
+$('radiate').onclick=()=>{radiate=!radiate;$('radiate').classList.toggle('on',radiate);level=-1;view()}
+$('manual').onclick=()=>{if(!pick){clear();pick=true;$('manual').textContent='完成圈选';$('manual').classList.add('on')}else{if(chosen.size){let name=prompt('给这组命题命名','研究范围 '+(saved.sets.length+1));if(!name)return;saved.sets.push({name,ids:[...chosen]});persist()}pick=false;$('manual').textContent='圈选';$('manual').classList.remove('on')}paint()}
+$('notes').onclick=()=>panel('我的标记','<button data-act="download">导出批注与范围</button><h3>自定范围</h3>'+saved.sets.map((s,i)=>'<button data-set="'+i+'" class="row">'+esc(s.name)+' · '+s.ids.length+' 条</button>').join('')+'<h3>已批注的命题</h3>'+Object.keys(saved.memos).filter(k=>saved.memos[k]).map(k=>link(visibleId(k),saved.memos[k])).join('')+'<p>点击圈选，再拖出套索或点选卡片，最后点击完成圈选。标记保存在当前浏览器。</p>')
+$('help').onclick=()=>panel('同一张图上的距离','<h2>伸得越远，离现有参考论文越远。</h2><p>中央橙色区域放参考论文。每条命题链是一条向外的臂，虚线圈上的数字是距离，从零到十。臂长不同，所以外形不规则。</p><p>距离由两部分相加：推理步数占四成，文献稀缺程度占六成。文献稀缺程度按'+MT.countBase+'里，研究同一主题、同类方法和同一具体问题的篇数计算，篇数越少越远。篇数由程序按用词统计，不等于全部文献。</p><p>左右方向按固定比例拉宽以适应屏幕，因此请按虚线圈读距离，不要直接量长短。分项结果贴着所属命题摆放，只表示归属。<button data-far="1">按距离排序</button></p><p>全景用小框表示每条命题，并用 '+ids.length+' 条摘要定位。滚轮放大后原位置会显示完整句子。点击命题可以查看前提、限定证据和相邻的推论。</p><h3>框线与颜色</h3><p>实线框为已有研究或公开方法。虚线框包括本组解读、实测和综合判断。淡线框表示尚未验证。外围紫色轮廓标出可考虑的新范围。</p><p>颜色从暖到冷与距离一致，越冷越远。</p><p>距离不表示统计显著性，也不保证创新程度。箭头可以表示解读、另行检验、综合或限制，并不保证逻辑必然或因果方向。</p><h3>底色与验证</h3><p>卡片背后的底色表示数据库支持程度：深绿为不同数据库结果一致，浅绿为单个数据库实测，米黄为各库结果不一致，灰色为只有间接数据或缺少数据。底色按每张卡片单独标注，参考论文和由论文推出的卡片一律为间接数据。点击顶部的数据库支持可以隐藏。标为验证支持、验证不支持或验证未定的卡片原先是待研究的命题，保留在原位，颜色按检验后的证据距离更新。</p><h3>叉号</h3><p>打叉表示目前手上的数据不足以验证这条命题，颜色越深越难获得：一级为公开免费、只是还没下载；二级为注册账号或同意条款即可；三级为简短申请、数日内通过；四级为需申请并等待审批；五级为需要导师、更高身份或付费。点击卡片可看缺什么、去哪里拿和局限。</p><h3>问号</h3><p>问号表示这条命题在设计上可以做，但检索没有找到能直接检验它的数据集。靛色为没有找到已知数据集，青色为个别机构可能有未公开的数据。没有找到不等于不存在，每条的检索词都写在卡片说明里。</p><h3>按国家染色</h3><p>点击顶部的按国家染色，底色改为数据来自哪个国家；一张卡片用到几个国家就分成几段。多国合并而无法拆开的归为多国联盟。参考论文、推论和没有数据的卡片为灰色。</p><h3>合并规则</h3><p>同一来源、同一主链下，按分析方法和结论方向归组。分别区分关联方向、统计证据是否充分，以及能否独立预测研究因素。不同对象的原值逐项保存，不合并效应量。点击展开分项可恢复全部分项。</p><h3>覆盖范围</h3><p>主线连接文献、推论、实测、判断和待研究的问题。文献起点可以重复。引文库中的题名没有自动变成研究结论。</p>')
+document.addEventListener('click',e=>{let t=e.target.closest('button')?.dataset;if(!t)return;if(t.tree){treePick(t.tree,true);return}if(t.gap){gapPanel(+t.gap);return}if(t.unk){unkPanel(+t.unk);return}if(t.ctry){ctryPanel(t.ctry);return}if(t.far){farPanel();return}if(t.kind!=null){treeKind(+t.kind);return}if(treeOn&&t.act==='clear'){treeReset();close();return}
+ if(t.act==='close')close();if(t.act==='clear')clear();if(t.act==='projects')candidates();if(t.link)moveTo(t.link);if(t.group)focusGroup(t.group);if(t.outer)focusGroup(t.outer,true);if(t.cite)cite(t.cite);
+ if(t.act==='download')download(JSON.stringify(saved,null,2),'研究命题标记.json','application/json')
+ if(t.set!=null){let s=saved.sets[t.set];clear();chosen=new Set(s.ids.map(visibleId));home();paint();panel(s.name,[...chosen].map(k=>link(k)).join(''))}
+})
+map.onwheel=e=>{e.preventDefault();let r=map.getBoundingClientRect();zoom(Math.exp(-e.deltaY*.0021),e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)}
+map.onpointerdown=e=>{if(e.button!==0)return;drag={x:e.clientX,y:e.clientY,cx,cy,t:e.target.closest('[data-k],[data-g],[data-x],[data-core],[data-tsrc],[data-t]')?.dataset};if(pick)manualPath=[point(e)];map.setPointerCapture(e.pointerId)}
+map.onpointermove=e=>{if(!drag)return;let x=e.clientX-drag.x,y=e.clientY-drag.y;if(Math.hypot(x,y)<4&&!drag.m)return;drag.m=true;if(pick){manualPath.push(point(e));markShape()}else{cx=drag.cx-x/z;cy=drag.cy-y/z;view()}}
+function inside(x,y,pts){let val=false;for(let i=0,j=pts.length-1;i<pts.length;j=i++){let [a,b]=pts[i],[u,v]=pts[j];if((b>y)!==(v>y)&&x<(u-a)*(y-b)/(v-b)+a)val=!val}return val}
+map.onpointerup=e=>{if(!drag)return;let {m,t}=drag;drag=null;
+ if(pick){if(m){for(let k of K)if(inside(L[k].x,L[k].y,manualPath))chosen.add(k)}else if(t?.k){if(chosen.has(t.k))chosen.delete(t.k);else chosen.add(t.k)}manualPath=[];paint();return}
+ if(m)return;if(treeOn){if(t?.t)treePick(t.t);else if(t?.tsrc)treeSource(t.tsrc);else if(t?.core){treeReset();treeIntro()}else{treeReset();close()}return}if(t?.k)moveTo(t.k);else if(t?.g)focusGroup(t.g,!!t.outer);else if(t?.x)moveTo(t.x+'H');else if(t?.core)candidates();else clear()}
+map.onpointercancel=()=>{drag=null;manualPath=[];markShape()}
+map.ondblclick=e=>{if(treeOn)return;if(!pick&&!e.target.closest('[data-k],[data-g],[data-x]')){let [x,y]=point(e);fly(x,y,Math.min(2.5,z*2.5))}}
+mini.onclick=e=>{let p=new DOMPoint(e.clientX,e.clientY).matrixTransform(mini.getScreenCTM().inverse());fly(p.x,p.y,z)}
+document.onkeydown=e=>{if(e.key==='Escape')clear();if(e.target.matches('input,textarea,select'))return;if(e.key==='/'){e.preventDefault();$('q').focus()}if(e.key==='0')$('home').click();if(e.key==='+'||e.key==='=')zoom(1.75);if(e.key==='-')zoom(.57)}
+// ---------- 数据库支持底色 ----------
+const DBC=['#efecec','#d5dcdb','#f0d9a6','#c3dfcb','#84bb9f'],DBN=['缺少数据','间接数据','各库不一致','单库实测','跨库一致'];
+let support=true;
+const CTRY=db.ctry,CTN=Object.fromEntries(db.countries.map(c=>[c[0],c]));let byCountry=false;
+function tiles(){
+ if(byCountry){
+  let s='<g pointer-events="none" fill-opacity=".9">';
+  for(let k of K){let p=L[k],q=CTRY[k]||[],gx=folded?74:46,gy=folded?64:40,W=p.w+gx,H=p.h+gy,n=q.length||1;for(let i=0;i<n;i++)s+=rec(p.x-W/2+W*i/n,p.y-H/2,W/n,H,q.length?CTN[q[i]][2]:'#eceaea','none',0,0)}
+  return s+'</g>'
+ }
+ if(!support)return'';let s='<g pointer-events="none">';
+ for(let k of K){let p=L[k],v=db.support[k];if(v==null)continue;let gx=folded?74:46,gy=folded?64:40;s+=rec(p.x-(p.w+gx)/2,p.y-(p.h+gy)/2,p.w+gx,p.h+gy,DBC[v],'none',0,0)}
+ return s.replace(/<rect /g,'<rect fill-opacity=".88" ')+'</g>'
+}
+function supportNote(k){let v=db.support[k],b=db.bases[k]||'';return v==null?'':'<p class="db"><i style="background:'+DBC[v]+'"></i>数据库支持　<b>'+DBN[v]+'</b>'+(b?'　·　'+esc(b):'')+'</p>'}
+function tileKeys(){$('support').classList.toggle('on',support&&!byCountry);$('country').classList.toggle('on',byCountry);$('dbkey').hidden=!support||byCountry;$('ctrykey').hidden=!byCountry;level=-1;view()}
+$('support').onclick=()=>{support=byCountry||!support;byCountry=false;tileKeys()};
+$('country').onclick=()=>{byCountry=!byCountry;tileKeys()};
+const ctryCards=c=>Object.keys(N).filter(k=>N[k]&&k[0]!=='R'&&(c==='NONE'?!CTRY[k].length:CTRY[k].includes(c)));
+$('ctrykey').innerHTML='数据来源　'+db.countries.map(c=>'<button class="kd" data-ctry="'+c[0]+'"><i class="k" style="background:'+c[2]+'"></i>'+c[1]+'　'+Object.keys(db.compact.nodes).filter(k=>CTRY[k].includes(c[0])).length+'</button>').join('')+'<button class="kd" data-ctry="NONE"><i class="k" style="background:#eceaea"></i>未用数据</button>';
+function ctryNote(k){let q=CTRY[k]||[];return q.length?'<p class="db">'+q.map(c=>'<i style="background:'+CTN[c][2]+'"></i>').join(' ')+'　数据来源　<b>'+q.map(c=>CTN[c][1]).join('、')+'</b></p>':''}
+function ctryPanel(c){
+ let q=ctryCards(c),n=Object.keys(db.nodes).filter(k=>k[0]==='R'&&CTRY[k].includes(c)).length;
+ clear();panel('数据来源','<h2>'+(c==='NONE'?'没有使用数据的卡片':CTN[c][1])+'</h2><p>'+(c==='NONE'?'参考论文、由论文推出的判断，以及还没有数据的命题。':'主卡片 '+q.length+' 张，逐项结果 '+n+' 条。用到多个国家的卡片会重复计入。')+'</p>'+q.map(k=>link(k,c==='NONE'?'':db.bases[k]||'')).join(''))
+}
+
+// ---------- 问号：可以做，但没有找到数据集 ----------
+const UNK=db.unknown,UC=['','#5a57b0','#1f8a99'],UN=['','没有找到已知数据集','个别机构可能有未公开数据'];let unkOn=true;
+function unkMark(k,x,y,w,h,lvl){
+ let u=UNK[k];if(!u||!unkOn)return'';let c=UC[u[0]];
+ if(lvl===2)return rec(x+w-176,y+h-34,166,25,c,'none',0,12)+txt(x+w-93,y+h-16,'？　'+(u[0]===1?'未找到数据集':'个别机构可能有'),13,'#fff',700);
+ let r=lvl?38:60,X=x+w-r*.55,Y=y+r*.45;return ellipse(X,Y,r,r,c,'#fff',4)+txt(X,Y+r*.52,'?',r*1.5,'#fff',700)
+}
+function unkNote(k){
+ let u=UNK[k];if(!u)return'';
+ return '<h3>数据未知</h3><p class="db"><i style="background:'+UC[u[0]]+'"></i><b>'+UN[u[0]]+'</b></p><p>需要的设计：'+esc(u[1])+(u[2]?'<br>最接近的研究：<a target="_blank" rel="noopener" href="'+esc(u[3])+'">'+esc(u[2])+' ↗</a>':'')+'<br>还差什么：'+esc(u[4])+'<br>检索词：'+esc(u[5])+'</p><p>检索日期为 '+esc(u[6]||'未记录')+'。没有找到不等于不存在。</p>'
+}
+function unkPanel(n){let q=Object.keys(UNK).filter(k=>UNK[k][0]===n);clear();panel('数据未知','<h2>'+UN[n]+'</h2><p>共 '+q.length+' 条。这些命题在设计上可以做，但检索没有找到能直接检验的数据集。</p>'+q.map(k=>link(k,UNK[k][2]||'')).join(''))}
+$('unk').onclick=()=>{unkOn=!unkOn;$('unk').classList.toggle('on',unkOn);$('unkkey').hidden=!unkOn;level=-1;view()};
+$('unkkey').innerHTML=[1,2].map(n=>'<button class="kd" data-unk="'+n+'"><i class="k" style="background:'+UC[n]+';color:#fff;border-radius:50%;width:16px;height:16px;text-align:center;font:700 12px/16px sans-serif">?</i>'+UN[n]+'　'+Object.values(UNK).filter(u=>u[0]===n).length+'</button>').join('');
+
+// ---------- 数据缺口叉号 ----------
+const GAP=db.gaps||{},GC=['','#f2b8a8','#e98a73','#d95d46','#b32d26','#6f0f1b'],GN=['','公开免费，尚未下载','注册或同意条款即得','简短申请，数日内通过','需申请并等待审批','需导师、更高身份或付费'];
+let gapOn=true;
+function gapMark(k,x,y,w,h,lvl){
+ let g=GAP[k];if(!g||!gapOn)return'';let c=GC[g[0]],q=lvl===2?9:lvl===1?13:17,m=lvl===2?.42:.95;
+ let a=x+16,b=y+14,e=x+w-16,f=y+h-14,t=lvl===2?.5:.27,P=(u,v,n,o)=>'M'+u+' '+v+' L'+(u+(n-u)*t)+' '+(v+(o-v)*t)+' ';
+ return '<path d="'+P(a,b,e,f)+P(e,f,a,b)+P(e,b,a,f)+P(a,f,e,b)+'" stroke="'+c+'" stroke-width="'+q+'" stroke-linecap="round" opacity="'+m+'" pointer-events="none"/>'
+}
+function gapBadge(k,x,y,w,h){let g=GAP[k];return !g||!gapOn?'':rec(x+w-150,y+h-34,140,25,GC[g[0]],'none',0,12)+txt(x+w-80,y+h-16,'缺数据　'+g[0]+' 级',13,g[0]>2?'#fff':'#4a1a12',700)}
+function gapNote(k){
+ let g=GAP[k];if(!g)return'';
+ let s='<h3>数据缺口</h3><p class="db"><i style="background:'+GC[g[0]]+'"></i><b>'+g[0]+' 级　'+GN[g[0]]+'</b></p><p>缺少：'+esc(g[1])+'<br>可用：<a target="_blank" rel="noopener" href="'+esc(g[3])+'">'+esc(g[2])+' ↗</a><br>获取：'+esc(g[4])+'<br>局限：'+esc(g[5])+'</p>';
+ return s+(g[6].length?'<p>其他途径：</p>'+g[6].map(o=>'<p class="db"><i style="background:'+GC[o[0]]+'"></i>'+o[0]+' 级　'+esc(o[1])+'</p>').join(''):'')
+}
+function gapPanel(n){
+ let q=Object.keys(GAP).filter(k=>!n||GAP[k][0]===n).sort((a,b)=>GAP[a][0]-GAP[b][0]);
+ clear();panel('数据缺口','<h2>'+(n?n+' 级　'+GN[n]:'现有数据不足以验证的命题')+'</h2><p>共 '+q.length+' 条。等级取能检验该命题的最低门槛途径，点开可看局限。</p>'+q.map(k=>link(k,GAP[k][0]+' 级　'+GAP[k][2])).join(''))
+}
+$('gap').onclick=()=>{gapOn=!gapOn;$('gap').classList.toggle('on',gapOn);$('gapkey').hidden=!gapOn;level=-1;view()};
+$('gapkey').innerHTML='数据缺口　'+[1,2,3,4,5].map(n=>'<button class="kd" data-gap="'+n+'" title="'+GN[n]+'"><svg width="15" height="13" style="vertical-align:-2px"><path d="M2 2L13 11M13 2L2 11" stroke="'+GC[n]+'" stroke-width="3.4" stroke-linecap="round"/></svg> '+n+' 级　'+Object.values(GAP).filter(g=>g[0]===n).length+' 条</button>').join('');
+
+// ---------- 文献树（二维辐射，一次全部展开） ----------
+const CD=db.citations,CT=CD.nodes,CK=CD.kids,CP=CD.pos,CC=CD.cat,GEO=CD.geo,CUP={},SEEDS=Object.keys(CT).filter(i=>CT[i][8]),TK=Object.keys(CT);
+for(let a in CK)for(let b of CK[a])(CUP[b]=CUP[b]||[]).push(a);
+const STOPN=['','引文全部早于 '+MT.stopYear+' 年','没有引文记录','引文中没有相关文献','上一级已到终点'],LVC=[0,1,3,4,5,6,7,8],TR=GEO.r1,TRX=GEO.k*TR;
+const KD=CD.kind,KN=CD.kinds,RIS=CD.ris||{},KC=['#ee8f78','#f5cf6b','#74b5de','#6cc5ad','#bcd873','#b49bdc','#f2a3c6','#c39a72','#8794c9','#dde2e3'];
+let byType=true,tkind=-1,treeOn=false,tsel='',tq='',tsrc='',keepView=null,tbox=GEO.box;
+const seedName=i=>REF[CT[i][8]]||CT[i][8],surname=n=>n[2].split(' ').at(-1)||'佚名',rootOf=i=>{while(CT[i][11])i=CT[i][11];return i};
+const tpos=(a,r)=>[GEO.k*r*Math.cos(a*Math.PI/180),r*Math.sin(a*Math.PI/180)];
+function treeCard(i,lv){
+ let [px,py]=CP[i],n=CT[i],W=GEO.w,H=GEO.h,x=px-W/2,y=py-H/2,seed=!!n[8],stat=n[5].length,core=n[9],d=LVC[n[6]]??8;
+ let s='<g data-t="'+i+'" role="button"><title>'+esc(n[0]+'　'+n[1])+'</title>'+(core?'':'<g opacity=".5">')+rec(x,y,W,H,byType?KC[KD[i]]:'url(#d'+d+')',seed?'#a26223':stat?'#2c7169':'#9db3b3',seed?(lv==='a'?30:14):stat?(lv==='a'?15:8):2.5,20)+(core?'':'</g>');
+ if(n[7]===1)s+=rec(x-13,y-13,W+26,H+26,'none','#8a5fc0',11,30);
+ if(lv==='a')s+=txt(px,py+52,seed?'来源':CC[i],150,core?'#25444c':'#7d9094',600);
+ else if(lv==='b'){let a=seed?seedName(i):surname(n);s+=txt(px,py-22,a,Math.min(84,560/Math.max(4,[...a].reduce((q,c)=>q+(c>'⺀'?1:.56),0))),seed?'#59391a':'#173940',700)+txt(px,py+88,n[1]+'　'+CC[i],76,'#3d5a60',500)}
+ else{
+  s+=txt(x+24,y+42,seed?seedName(i):surname(n)+'　'+n[1],26,seed?'#68360f':'#225453',700,'start')+txt(x+W-22,y+42,KN[KD[i]],21,'#425963',600,'end');
+  let f=27,a=wrap(n[0],W-40,f);if(a.length>7){f=23;a=wrap(n[0],W-40,f)}if(a.length>8){a=a.slice(0,8);a[7]=a[7].slice(0,-2)+'…'}
+  a.forEach((l,j)=>s+=txt(x+24,y+82+j*(f+6),l,f,'#152e35',500,'start'))
+ }
+ return s+'</g>'
+}
+function clip(a,b){
+ let [ax,ay]=CP[a],[bx,by]=CP[b],dx=bx-ax,dy=by-ay,q=Math.min(GEO.w/2/Math.abs(dx||1e-6),GEO.h/2/Math.abs(dy||1e-6));
+ return [ax+q*dx,ay+q*dy,bx-q*dx,by-q*dy]
+}
+function treeLabels(){
+ // 名称放在各臂外端，位置在排版时已避开卡片
+ return CD.sectors.map(c=>{let [x,y]=c.lab,w=2950,t=seedName(c.seed),n='一二三四五六七八九'[c.top-1];return path('M'+c.tip.join(' ')+' L'+x+' '+y,'#ba803e',14,.55)+'<g data-tsrc="'+c.seed+'" role="button">'+rec(x-w/2,y-470,w,940,'#fffefb','#ae702d',14,130)+txt(x,y-30,t,Math.min(310,2650/t.length),'#59391a',700)+txt(x,y+310,c.n+' 篇　·　追溯'+n+'层',215,'#5e7477')+'</g>'}).join('')
+}
+function renderTree(lv){
+ let b=GEO.box,R=GEO.rings,g0=GEO.r0/TR,s=defs()+rec(b[0]-20000,b[1]-20000,b[2]-b[0]+40000,b[3]-b[1]+40000,'#fcfcf9');
+ s+='<defs><radialGradient id="treeg" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="'+TR+'" gradientTransform="scale('+GEO.k+' 1)">'+[[0,'#ffd08a'],[.12,'#ffe3ab'],[.32,'#cdeadb'],[.56,'#abd6ea'],[.78,'#c5bbe6'],[1,'#ded3f3']].map(([o,c])=>'<stop offset="'+(g0+(1-g0)*o)+'" stop-color="'+c+'"/>').join('')+'</radialGradient></defs>';
+ for(let c of CD.sectors)s+='<path d="'+c.d+'" fill="url(#treeg)" fill-opacity=".72" stroke="#fff" stroke-width="'+(lv==='a'?24:10)+'" stroke-linejoin="round"/>';
+ for(let r of R.slice(1))s+=ellipse(0,0,GEO.k*r,r,'none','#4f747d',lv==='a'?15:5,lv==='a'?'110 70':'30 26').replace('/>',' opacity=".55" pointer-events="none"/>');
+ s+=ellipse(0,0,GEO.k*R[0],R[0],'#ffe2ad','#c78133',lv==='a'?16:6);
+ s+='<g pointer-events="none" id="tedges">';
+ for(let i of TK){let p=CT[i][11];if(p){let [a,b,c,d]=clip(p,i);s+='<path data-e2="'+p+' '+i+'" d="M'+a+' '+b+' L'+c+' '+d+'" stroke="#335c5c" stroke-width="'+(lv==='a'?11:6)+'" opacity=".3" fill="none"/>'}}
+ s+='</g><g id="tfocus" pointer-events="none"></g>'+TK.map(i=>treeCard(i,lv)).join('')+'<g data-core="1">'+ellipse(0,0,GEO.cx*.9,GEO.cy*.86,'#fffbf1','#ae702d',14)+txt(0,-70,MT.core[0],Math.min(330,1500/MT.core[0].length),'#59391a',700)+txt(0,250,'文献来源',215,'#774820',600)+'</g>';
+ if(lv==='a')s+='<g pointer-events="none">'+GEO.ticks.map(([l,x,y])=>rec(x-560,y-190,1120,380,'#fcfcf9','#64828a',7,120)+txt(x,y+75,'第'+'一二三四五六七八九'[l-1]+'层',220,'#33565e',700)).join('')+'</g>';
+ return s+(lv==='a'?treeLabels():'')
+}
+function treePaint(){
+ let keep=null,lines=[];
+ if(tsel){
+  keep=new Set([tsel]);let a=tsel;while(CT[a][11]){lines.push([CT[a][11],a,1]);a=CT[a][11];keep.add(a)}
+  for(let k of CK[tsel]||[]){keep.add(k);lines.push([tsel,k,2])}
+  for(let k of CUP[tsel]||[]){keep.add(k);if(k!==CT[tsel][11])lines.push([k,tsel,3])}
+ }else if(tq||tsrc||tkind>=0)keep=new Set(TK.filter(i=>(!tq||treeHit(i,tq))&&(!tsrc||rootOf(i)===tsrc)&&(tkind<0||KD[i]===tkind)));
+ map.querySelectorAll('[data-t]').forEach(e=>{let i=e.dataset.t;e.classList.toggle('fade',!!keep&&!keep.has(i));e.classList.toggle('sel',i===tsel)});
+ let g=$('tedges');if(g)g.querySelectorAll('path').forEach(e=>{let [a,b]=e.dataset.e2.split(' ');e.setAttribute('opacity',!keep?.3:tsel?.04:keep.has(a)&&keep.has(b)?.6:.04)});
+ let f=$('tfocus');if(f)f.innerHTML=lines.map(([a,b,k])=>{let [x1,y1,x2,y2]=clip(a,b);return path('M'+x1+' '+y1+' L'+x2+' '+y2,k===1?'#8f371c':k===2?'#2c7169':'#75569a',Math.max(k===1?14:9,1.6/z),.75,(k===3?'stroke-dasharray="46 30" ':'')+'marker-end="url(#arrow)"')}).join('')
+}
+const treeHit=(i,q)=>(CT[i].slice(0,4).join(' ')+' '+CC[i]+' '+KN[KD[i]]+' '+CT[i][5].join(' ')+(CT[i][8]?seedName(i):'')).toLowerCase().includes(q);
+function treeView(){
+ let w=map.clientWidth,h=map.clientHeight;fit=Math.min(w/(tbox[2]-tbox[0]),h/(tbox[3]-tbox[1]));let lv=z<.105?'a':z<.3?'b':'c';
+ if('t'+lv!==level){level='t'+lv;map.innerHTML=renderTree(lv);treePaint()}
+ map.setAttribute('viewBox',[cx-w/(2*z),cy-h/(2*z),w/z,h/z].join(' '));$('percent').textContent=Math.round(z/fit*100)+'%';$('guide').style.visibility='hidden';
+ mini.style.display='none'
+}
+function treeHome(){let w=map.clientWidth-(D.hidden?0:D.offsetWidth),h=map.clientHeight;z=Math.min(w/(tbox[2]-tbox[0]),h/(tbox[3]-tbox[1]));cx=(D.hidden?0:D.offsetWidth/2/z);cy=0;treeView()}
+function treeFocus(i,s=.36){let off=D.hidden?0:D.offsetWidth;z=Math.max(z,s);cx=CP[i][0]+off/2/z;cy=CP[i][1];treeView()}
+function treeRow(i,tag=''){let n=CT[i];return '<button class="row" data-tree="'+i+'"><small>'+esc((n[8]?seedName(i)+'　':'')+surname(n)+' '+n[1]+(n[5].length?'　·　含关联统计':'')+tag)+'</small>'+esc(n[0])+'</button>'}
+function treeShow(i){
+ let n=CT[i],ks=CK[i]||[],us=CUP[i]||[],id=n[4],href=/^\d+$/.test(id)?'https://pubmed.ncbi.nlm.nih.gov/'+id+'/':id?'https://doi.org/'+id:'https://openalex.org/'+i,up=[],a=i;
+ while(CT[a][11]){a=CT[a][11];up.unshift(a)}
+ let s='<small>'+(n[8]?'白板文献来源　/　'+esc(seedName(i)):'第 '+n[6]+' 层引文　/　'+esc(CC[i]))+'</small><h2>'+esc(n[0])+'</h2><p class="db"><i style="background:'+KC[KD[i]]+'"></i>文献类型　<b>'+KN[KD[i]]+'</b></p><p>'+esc([n[2],n[3],n[1]].filter(Boolean).join('　·　'))+'</p><p><a target="_blank" rel="noopener" href="'+esc(href)+'">查看原文 ↗</a>'+(RIS[i]?'　　<a href="'+esc(encodeURI('引文文件/单篇/'+RIS[i]))+'" download>引文文件 ↓</a>':'')+'</p>';
+ s+='<h3>摘要中的关联统计</h3>'+(n[5].length?n[5].map(t=>'<pre>'+esc(t)+'</pre>').join('')+'<p>由程序从摘要原句截取，引用前请核对原文。</p>':'<p>摘要中没有识别到带数字的关联统计。</p>');
+ s+='<h3>追溯情况</h3><p>共 '+n[10]+' 条引文，其中相关文献 '+ks.length+' 篇。'+(n[7]?'在此停止：'+STOPN[n[7]]+'。':'继续向下追溯。')+'</p>';
+ if(up.length)s+='<h3>从来源到这里</h3>'+up.map(k=>treeRow(k)).join('');
+ if(us.length)s+='<h3>被这些文献引用（'+us.length+'）</h3>'+us.slice(0,40).map(k=>treeRow(k)).join('');
+ if(ks.length)s+='<h3>它引用的相关文献（'+ks.length+'）</h3>'+ks.slice(0,80).map(k=>treeRow(k)).join('');
+ panel('文献树',s)
+}
+function treePick(i,center=false){tsel=i;treeShow(i);if(center)treeFocus(i);treePaint()}
+function treeSource(i){tsel=tq='';tsrc=i;$('q').value='';$('refs').value=i?CT[i][8]:'';if(!i){treeIntro();treePaint();return}let q=TK.filter(k=>rootOf(k)===i&&k!==i);panel('文献树','<h2>'+esc(seedName(i))+'</h2><p>由这个来源首先追溯到 '+q.length+' 篇，其中 '+q.filter(k=>CT[k][5].length).length+' 篇摘要含关联统计。同一篇文献被多个来源引到时，只归入最先到达的来源。</p>'+treeRow(i)+'<h3>含关联统计的文献</h3>'+q.filter(k=>CT[k][5].length).sort((a,b)=>CT[a][6]-CT[b][6]||CT[b][1]-CT[a][1]).slice(0,80).map(k=>treeRow(k,'　·　第 '+CT[k][6]+' 层')).join(''));treePaint()}
+function treeReset(){tsel=tq=tsrc='';tkind=-1;treeKey();$('q').value='';$('refs').value='';treePaint()}
+function treeKey(){
+ let c=KN.map((n,k)=>TK.filter(i=>KD[i]===k).length);
+ $('treekey').innerHTML=(byType?KN.map((n,k)=>'<button data-kind="'+k+'" class="kd'+(tkind===k?' on':'')+'" title="'+c[k]+' 篇"><i style="background:'+KC[k]+';border:1px solid #9aa9a9"></i>'+n+'　'+c[k]+'</button>').join(''):'')+'<div class="gap"></div><span><i style="background:#fff;border:3px solid #a26223"></i>来源</span><span><i style="background:#fff;border:3px solid #2c7169"></i>含关联统计</span><span><i style="background:#fff;border:2px solid #8a5fc0"></i>追溯终点</span>'+(byType?'':'<span>来源</span><b></b><span>越深一层的引文</span>')
+}
+function treeKind(k){
+ tsel='';tkind=tkind===k?-1:k;treeKey();treePaint();if(tkind<0){close();return}
+ let q=TK.filter(i=>KD[i]===k&&(!tsrc||rootOf(i)===tsrc)&&(!tq||treeHit(i,tq)));
+ panel('文献树','<h2>'+KN[k]+'</h2><p>共 '+q.length+' 篇，其中 '+q.filter(i=>CT[i][5].length).length+' 篇摘要含关联统计。类型可以和来源、搜索一起筛选。</p>'+q.sort((a,b)=>CT[b][1]-CT[a][1]).slice(0,120).map(i=>treeRow(i,'　·　第 '+CT[i][6]+' 层')).join(''))
+}
+$('types').onclick=()=>{byType=!byType;tkind=-1;$('types').classList.toggle('on',byType);treeKey();level=-1;treeView()};
+function treeIntro(){
+ let v=Object.values(CT),c=v.filter(n=>n[9]&&!n[8]);
+ panel('文献树','<h2>从白板来源逐层追溯引文</h2><p>中央一圈是白板引用的 '+SEEDS.length+' 个来源。每个来源向外伸出一条臂，虚线圈标出引文的层数，每向外一圈就是再追溯一层，所以臂越长，表示这条线索往前追得越深；臂在某一圈越宽，表示那一层的文献越多。全部文献已经展开。滚轮放大后依次显示疾病类别、作者年份和完整标题。</p><h3>读图</h3><p>卡片颜色表示文献类型，点击上方图例可以只看某一类；关闭顶部的文献类型后，卡片改按层数由暖到冷着色。橙色粗框是白板来源，深绿粗框表示摘要中含关联统计，淡色卡片是连接用的中间文献，紫色外框表示追溯终点，即它的引文全部早于 '+MT.stopYear+' 年。</p><p>点击一篇文献后，红线是从来源到它的路径，绿线指向它引用的文献，紫色虚线来自其他引用它的文献。</p><h3>类型如何判定</h3><p>依次依据标题写明的设计、公共医学数据库的文献类型与主题词、摘要用语，由程序归类，未逐篇人工核对。信息不足的标为设计未标明。</p><h3>规模</h3><p>共 '+v.length+' 篇，其中核心引文 '+c.length+' 篇，'+c.filter(n=>n[5].length).length+' 篇摘要含关联统计；最深 '+Math.max(...v.map(n=>n[6]))+' 层；到达终点 '+v.filter(n=>n[7]===1).length+' 篇。</p><p>引文关系来自公开目录，个别文献的引文记录可能不全。</p><h3>年代最早的核心文献</h3>'+TK.filter(i=>CT[i][9]&&CT[i][1]).sort((a,b)=>CT[a][1]-CT[b][1]).slice(0,12).map(i=>treeRow(i)).join('')+'<h3>被引用最多的核心文献</h3>'+TK.filter(i=>CT[i][9]).sort((a,b)=>(CUP[b]||[]).length-(CUP[a]||[]).length).slice(0,12).map(i=>treeRow(i,'　·　本树引用 '+(CUP[i]||[]).length+' 次')).join(''))
+}
+$('tree').onclick=()=>{
+ clear();if(!treeOn)keepView=[cx,cy,z];treeOn=!treeOn;$('tree').classList.toggle('on',treeOn);$('tree').textContent=treeOn?'返回命题图':'文献树';
+ for(let b of ['radiate','regions','fold','manual','support','country','gap','unk'])$(b).style.display=treeOn?'none':'';$('mapkey').hidden=treeOn;$('treekey').hidden=!treeOn;$('q').placeholder=treeOn?'查找标题、作者、主题或类型':'查找命题、编号或关键词  /';
+ $('tip').textContent=treeOn?'由中心向外，每一圈是更深一层的引文　·　滚轮缩放，拖动平移，点击查看引用关系':'由中心向外读，伸得越远离参考论文越远　·　滚轮缩放，拖动平移，点击查看推导';
+ $('stats').textContent=treeOn?TK.length+' 篇文献　·　'+Object.values(CK).reduce((a,b)=>a+b.length,0)+' 条引用关系　·　'+SEEDS.length+' 个来源':baseStats;
+ level=-1;tsel=tq=tsrc='';tkind=-1;$('types').style.display=treeOn?'':'none';treeKey();if(treeOn)treeHome();else{[cx,cy,z]=keepView;view()}
+};
+const baseStats=$('stats').textContent;
+if(!TK.length)$('tree').style.display='none';if(!PJ.length)$('regions').style.display='none';if(!Object.keys(db.compact.aliases).length)$('fold').style.display='none';if(!db.countries.length)$('country').style.display='none';
+
+window.onresize=()=>{if(z<=fit*1.05)home();else view()};home()
+</script></html>
