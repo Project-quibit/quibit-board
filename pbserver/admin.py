@@ -14,6 +14,15 @@ from .store import Store
 from . import ghapp, member
 
 
+# PBS-47-2：主页能让协作板做的全部操作；吊销、删除、导出、备份、发兑换码不在内，只能在服务器本机的命令行做
+WEB_OPS = (
+    "team-create", "invite", "join", "teams", "pair", "enroll",
+    "link", "leave", "gh-bind", "profile", "role", "preferences",
+    "avatar", "nick", "accept", "mode", "kick", "redeem",
+    "premium", "contribute", "plan", "identity-start", "identity-poll",
+)
+
+
 def run(args) -> int:
     st = Store(args.db, proto.server_config(None))
     try:
@@ -76,6 +85,8 @@ def _web(st, args) -> int:
 
 
 def web_call(st, op: str, account: str, arg: str = "", name: str = "") -> dict:   # PBS-45：命令行和 /local/web 共用
+    if op not in WEB_OPS:
+        return {"error": "op"}
     import types
     from .store import StoreError
     args = types.SimpleNamespace(op=op, account=account, arg=arg, name=name)
@@ -175,7 +186,7 @@ def add_parser(sub):
     issue.add_argument("points",type=int)
     issue.add_argument("--days",type=int,default=30)
     wb = s2.add_parser("web")
-    wb.add_argument("op", choices=["team-create", "invite", "join", "teams", "pair", "enroll", "link", "leave", "gh-bind","profile","role","preferences","avatar","nick","accept","mode","kick","redeem","premium","contribute","plan","identity-start","identity-poll"])
+    wb.add_argument("op", choices=WEB_OPS)
     wb.add_argument("--account", required=True)
     wb.add_argument("--arg", default="")
     wb.add_argument("--name", default="")
