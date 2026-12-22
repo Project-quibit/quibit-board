@@ -1098,9 +1098,9 @@ function taskCard(box, t, shut) {
     c.appendChild(div('id', t.id));
     c.appendChild(div('ti', t.title));
     const rs = t.range ? '范围：' + viewIds(t.range).map(nameOf).join('、') + '（' + SRC[t.src] + '）' : '范围：未画';
-    c.appendChild(div('st', TASK_ST[t.state] + (t.claimer ? ' · ' + nm(t.claimer) : '') + ' · ' + rs));
+    c.appendChild(div('st', TASK_ST[t.state] + (t.claimer ? ' · ' + (t.claimerName || nm(t.claimer)) : '') + ' · ' + rs));
     if (M.me.task === t.id) c.appendChild(div('st', t.claimer === 'me' ? '我已领取' : '我已加入'));
-    c.appendChild(div('more', `描述：${t.desc}\n发布者：${nm(t.poster)}\n领取者：${t.claimer ? nm(t.claimer) : '—'}${t.note ? '\n验证：' + t.note : ''}`));
+    c.appendChild(div('more', `描述：${t.desc}\n发布者：${t.posterName || nm(t.poster)}\n领取者：${t.claimer ? t.claimerName || nm(t.claimer) : '—'}${t.note ? '\n验证：' + t.note : ''}`));
     const acts = LIVE ? [] : t.state === 'verified' ? [['退回', 'pending']] : M.me.task !== t.id ? [] : t.state === 'claimed' ? [['报完成', 'verifying']] : [['充分验证', 'verified'], ['退回', 'claimed']];
     if (acts.length) {
       const row = div('tacts');

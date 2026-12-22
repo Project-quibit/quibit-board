@@ -80,6 +80,7 @@ class Daemon:
             if g:
                 self.state["area"] = {"globs": g, "last_change": 0.0, "synced": False, "from": "CODEOWNERS"}
         self.areas = {}   # 区域里其他机器的工作区（PB-50）
+        self._git_name = None                     # PBC-20
         self.feat = features.Watch(self.pb_dir)   # PB-91：高级功能逐项开关
         self._push = (0.0, None)                  # PBD-33：待推送检查缓存（时间, 结果）
         self._push_hinted = ("", 0.0)             # 上次在 step_commit 里提醒的内容和时间
@@ -347,6 +348,7 @@ class Daemon:
                     self.notice("server_key", "服务器公钥变了，拒绝连接（PBD-9-4）")
                     raise ConnectionError("server key mismatch")
                 self.sig = conn
+                self.learn_name(w)
                 await self.p2p_report()
                 delay = self.cfg["backoff_min"]
                 await conn.closed.wait()
@@ -399,6 +401,8 @@ class Daemon:
             try:
                 w = await conn.connect(timeout=3)
                 spk = bytes(w["server_pk"])
+                if not star:
+                    self.learn_name(w)
                 if not star and not self.server_key_ok(spk):
                     self.notice("server_key", "服务器公钥变了，拒绝连接（PBD-9-4）")
                     raise ConnectionError("server key mismatch")
@@ -550,7 +554,7 @@ class Daemon:
         if c is None:
             return False
         try:
-            await c.send(msg)
+            await c.send(self.as_shown(msg))
             return True
         except Exception:
             return False
@@ -662,7 +666,7 @@ class Daemon:
         self.sent.pop(mseq, None)
         seq, h = m["seq"], bytes(m["h"])
         self.head_seq = max(self.head_seq, seq)
-        rec = self.make_record(seq, h, self.machine, self.cfg.get("name", ""), entry.meta, entry.steps,
+        rec = self.make_record(seq, h, self.machine, self.state.get("shown") or "", entry.meta, entry.steps,
                                m.get("notes", {}), m.get("time", time.time()), own=True)
         self.place(rec, entry.bid)
         for c in m.get("conflicts", []):
@@ -1161,6 +1165,21 @@ class Daemon:
             size += total
             patches[path] = [old_b,new_b]
         return stepcap.pack_patch(patches)
+
+    def learn_name(self, w: dict):
+        """PBC-20：服务器告诉本机自己在个人主页取的名字；没取过时 named 为假。"""
+        if isinstance(w.get("name"), str):
+            self.state["shown"], self.state["named"] = w["name"][:60], w.get("named") is True
+
+    def as_shown(self, msg: dict) -> dict:
+        """PBC-20：本人的提交，作者名换成自己取的名字再上传；别人的提交保持 git 里的作者名。"""
+        if msg.get("t") not in ("git.link", "git.history") or not self.state.get("named"):
+            return msg
+        if self._git_name is None:
+            rc, out = self.git.run_rc("config", "user.name")
+            self._git_name = privacy.scrub_text(out.decode("utf-8", "replace").strip(), 100) if rc == 0 else ""
+        fix = lambda c: dict(c, author=self.state["shown"]) if self._git_name and c.get("author") == self._git_name else c
+        return dict(msg, commits=[fix(c) for c in msg["commits"]]) if msg["t"] == "git.history" else fix(msg)
 
     async def send_history(self):
         """PBD-30：每个仓库第一次看到某个 HEAD 时上报往期历史，发完记下，不重发。"""

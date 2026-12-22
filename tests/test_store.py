@@ -374,9 +374,9 @@ def test_board_snapshot_members_and_isolation(tmp_path):   # PB-68
     mid = st.enroll_web(bytes(range(32)), "a@x.com", "台式机")
     st.enroll_web(bytes(range(1, 33)), "b@x.com", "别家")
     snap = st.board_snapshot(a["region"], {mid})
-    assert snap["schema"] == "pbb.1" and [m["name"] for m in snap["members"]] == ["台式机"]
+    assert snap["schema"] == "pbb.1" and [m["name"] for m in snap["members"]] == ["成员 " + __import__("pbserver.store", fromlist=["x"]).account_tag("a@x.com")[:4]]
     assert snap["members"][0]["online"] and snap["members"][0]["account"] == __import__("pbserver.store", fromlist=["x"]).account_tag("a@x.com") != "a"
-    assert [m["name"] for m in st.board_snapshot(b["region"], set())["members"]] == ["别家"]
+    assert [m["name"] for m in st.board_snapshot(b["region"], set())["members"]] == ["成员 " + __import__("pbserver.store", fromlist=["x"]).account_tag("b@x.com")[:4]]
     assert st.board_snapshot("nope", set()) is None
     st.close()
 
@@ -455,15 +455,26 @@ def test_account_nick(tmp_path):
     st.member_add("org", "someone@example.test")
     k = O.Ed25519PrivateKey.generate()
     st.enroll(O.pub_bytes(k), "someone@example.test", "笔记本")
-    name = lambda: [(m["name"], m["device"]) for m in st.board_snapshot("r1", set())["members"]]
-    assert name() == [("笔记本", "笔记本")]
+    code = "成员 " + __import__("pbserver.store", fromlist=["x"]).account_tag("someone@example.test")[:4]
+    def name():
+        """PBS-55：每个出口的名字都一样，数据里没有设备名和邮箱前缀。"""
+        from pbserver import chat
+        snap = st.board_snapshot("r1", set())
+        assert "笔记本" not in str(snap) and "someone" not in str(snap), snap
+        got = {m["name"] for m in snap["members"]} | {w["n"] for c in snap["chat"]["channels"] for w in c["who"]}
+        got |= {st.shown_name(k_mid), chat._name(st, "someone@example.test", chat._devices(st, "r1")), st.p2p_key_get("r1", k_mid)["devices"][0]["name"]}
+        got |= {p["name"] for p in member.view(st.db, "org", st.db.execute("SELECT 'x'").fetchone()[0])["people"]}
+        assert len(got) == 1, got
+        return got.pop()
+    k_mid = O.machine_id_from_pub(O.pub_bytes(k))
+    assert name() == code
     assert member.action(st, "someone@example.test", "nick", value="  阿  七 ")["nick"] == "阿 七"
-    assert name() == [("阿 七", "笔记本")]
+    assert name() == "阿 七"
     assert member.members(st.db, "org")[0]["nick"] == "阿 七"
     for bad in ("a" * 21, "me@example.test", "官方客服", "Qui bit", "ａｄｍｉｎ", "a\u202eb", "a\u200bb", "x\ny\x07", "!!!"):   # 全角 admin、藏了方向符和零宽字符的也拒绝
         with pytest.raises(ValueError):
             member.action(st, "someone@example.test", "nick", value=bad)
-    assert name() == [("阿 七", "笔记本")]
+    assert name() == "阿 七"
     assert member.clean_nick("Badminton") == "Badminton"
-    assert member.action(st, "someone@example.test", "nick", value="")["nick"] is None and name() == [("笔记本", "笔记本")]
+    assert member.action(st, "someone@example.test", "nick", value="")["nick"] is None and name() == code
     st.close()

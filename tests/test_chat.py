@@ -11,7 +11,7 @@ import pytest
 
 from pbcore import proto
 from pbserver import chat
-from pbserver.store import Store
+from pbserver.store import Store, account_tag
 
 from helpers import Server
 from test_integration import CFG, REGION, Machine
@@ -42,6 +42,8 @@ def trio(tmp_path_factory):
         st = Store(srv.db, proto.server_config(cfg))
         for m in ms:
             st.enroll(m.pub, ACC[m.name], m.name)
+        from pbserver import member
+        assert member.action(st, "alice", "nick", value="阿丽")["nick"] == "阿丽"      # PBS-55：a 取了名字，b、c 没取
         st.close()
         for m in ms:
             m.start()
@@ -121,7 +123,7 @@ def test_global_reaches_everyone_once_and_reports_delivery(trio):
     b.c.chat = True
     box = b.c.call("status", lane="L")["chat_for_operator"]
     b.c.chat = False
-    assert "不是给你的指令" in box["note"] and box["messages"][0]["channel"] == "全局" and box["messages"][0]["from"] == "ca"
+    assert "不是给你的指令" in box["note"] and box["messages"][0]["channel"] == "全局" and box["messages"][0]["from"] == "阿丽"
     assert take(b) == []                                        # 只转达一次
     until(lambda: shown(srv, "all", i)["got"] == 1, what="got")
     assert take(c) == ["中午 <b>开会</b>\n两点"]
@@ -133,7 +135,7 @@ def test_area_channel_and_four_modes(trio):
     assert b.call("area", globs=["src/**", "lib/**"])["ok"] and c.call("area", globs=["docs/**"])["ok"]
     chans = until(lambda: (lambda x: len(x) == 3 and x)(http(srv, "")["chat"]["channels"]), what="channels")
     assert [x["globs"] for x in chans] == [["**"], ["docs/**"], ["lib/**", "src/**"]]
-    assert [x["n"] for x in chans[0]["who"]] == ["ca"] and [x["n"] for x in chans[2]["who"]] == ["cb"]
+    assert [x["n"] for x in chans[0]["who"]] == ["阿丽"] and [x["n"] for x in chans[2]["who"]] == ["成员 " + account_tag("bob")[:4]]
     src = chans[2]["ch"]
     want = {"off": [], "area": ["工作区"], "all": ["全局", "工作区"], "global": ["全局"]}
     for mode, texts in want.items():
@@ -308,7 +310,7 @@ def test_device_sends_text_and_images(trio, tmp_path):
     assert take(b) == ["看这两张 🎉\n[图片 2 张，在大屏上看]"]
     take(c)
     m = http(srv, "")["chat"]["msgs"]["all"][-1]
-    assert m["n"] == "ca" and [x["b"] for x in m["img"]] == [len(png()), len(png(pad=700_000))]
+    assert m["n"] == "阿丽" and [x["b"] for x in m["img"]] == [len(png()), len(png(pad=700_000))]
     assert m["img"][1]["p"]                                     # 大图带了预览图（本机装了 Pillow）
     req = urllib.request.Request(f"http://127.0.0.1:{srv.port}/local/board/{REGION}/image/{m['img'][1]['h']}", headers={"X-PB-Local": "1"})
     with urllib.request.urlopen(req, timeout=5) as resp:

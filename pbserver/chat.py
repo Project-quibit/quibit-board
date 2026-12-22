@@ -11,7 +11,7 @@ import re
 import time
 import unicodedata
 
-from . import image
+from . import image, member
 
 KEEP = 7 * 86400        # 保存多久
 CATCH_UP = 86400        # 离线补送多久以内的
@@ -79,10 +79,7 @@ def _areas(store, region) -> dict:
 
 
 def _name(store, account, devs=()) -> str:
-    r = store.db.execute("SELECT nick FROM profiles WHERE account=?", (account,)).fetchone()
-    if r and r["nick"]:
-        return r["nick"]
-    return next((n for _, a, n in devs if a == account and n), None) or "团队成员"
+    return member.show_name(store.db, account, next((n for _, a, n in devs if a == account and n), ""))   # PBS-55
 
 
 def channels(store, region, devs=None, areas=None) -> list:
