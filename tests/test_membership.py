@@ -174,12 +174,23 @@ def test_local_conflict(tmp_path):
         st.close()
 
 
-def test_hosting_quote_and_dedup(team):
+def test_hosting_is_prepaid_per_gb_month(team):
+    """PB-78：买一份用完再收；只有 100 MB 时一份管 10 个月。"""
     st, o = team
-    db = st.db
+    db, mb, day = st.db, 10**6, 86400
     member.policy(db, o)
     db.execute("UPDATE policy SET fund=50")
-    assert member.storage(db, o, 10**9)["points"] == 32
-    for _ in range(2):
-        member.transact(db, member.storage, db, o, 10**9, True)
-    assert member.policy(db, o)["fund"] == 18
+    fund = lambda: member.policy(db, o)["fund"]
+    run = lambda size, settle, d: member.transact(db, member.storage, db, o, size, settle, 1e9 + d * day)
+    assert run(10**9, False, 0)["points"] == 32 and run(2500 * mb, False, 0) == dict(settled=False, bytes=2500 * mb, points=96, days=36)
+    assert run(0, False, 0)["points"] == 0
+    r = run(100 * mb, True, 0)
+    assert (r["points"], r["days"], fund()) == (32, 300, 18)
+    assert run(100 * mb, True, 0)["points"] == 0 and run(100 * mb, True, 150)["days"] == 150 and fund() == 18   # 没用完，不再收
+    assert run(200 * mb, True, 200)["days"] == 50                    # 变大以后用得快：剩 100 天的量只管 50 天
+    assert run(200 * mb, False, 249)["points"] == 0 and run(200 * mb, False, 250)["points"] == 32
+    with pytest.raises(ValueError, match="insufficient funds"):
+        run(200 * mb, True, 250)
+    assert fund() == 18
+    db.execute("UPDATE policy SET fund=32")
+    assert run(200 * mb, True, 250)["days"] == 150 and fund() == 0

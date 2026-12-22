@@ -49,10 +49,14 @@ def manifest(files) -> dict:
     return out
 
 
-def charge(used: int, credit: int = 0) -> tuple:
-    """要补多少积分才够再存 30 天、补完能管多少天。credit 是还没用完的存储量（字节·秒）。没超免费额度时天数为 None。"""
-    over = max(0, used - FREE)
-    if not over:
+def prepaid(size: int, credit: int = 0) -> tuple:
+    """存 size 字节要补多少积分才够 30 天、补完能管多少天。credit 是还没用完的存储量（字节·秒）。开题板和代码托管共用。"""
+    if size <= 0:
         return 0, None
-    units = max(0, -(-(over * MONTH - credit) // UNIT))
-    return units * RATE, (credit + units * UNIT) // over // 86400
+    units = max(0, -(-(size * MONTH - credit) // UNIT))
+    return units * RATE, (credit + units * UNIT) // size // 86400
+
+
+def charge(used: int, credit: int = 0) -> tuple:
+    """开题板：只收超出免费额度的部分；没超时天数为 None。"""
+    return prepaid(used - FREE, credit)

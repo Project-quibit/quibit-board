@@ -10,8 +10,10 @@ import secrets
 import time
 from datetime import datetime, timezone
 
+from pbcore.thesis import RATE, UNIT, prepaid
+
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS hosting(org TEXT,period TEXT,bytes INTEGER,cost INTEGER,remainder INTEGER,PRIMARY KEY(org,period));
+CREATE TABLE IF NOT EXISTS hosting_credit(org TEXT PRIMARY KEY,bytes INTEGER,credit INTEGER,at REAL);
 CREATE TABLE IF NOT EXISTS profiles(
  account TEXT PRIMARY KEY, lang TEXT, hue INTEGER, style INTEGER DEFAULT 0, accepted TEXT,
  github INTEGER UNIQUE, login TEXT, qualified INTEGER DEFAULT 0, balance INTEGER DEFAULT 0,
@@ -345,32 +347,28 @@ def action(st, a, op, org="", value=""):
     return profile(db, a)
 
 
-def storage(db, org, size, settle=False):
-    from .pools import SYD
-
-    period = datetime.now(SYD).strftime("%Y-%m")
+def storage(db, org, size, settle=False, now=None):
+    """PB-78：代码托管按 1 GB·月购买，用完才再收；默认只预览。两次执行之间按上次记下的大小消耗。"""
+    now = time.time() if now is None else now
     if (
         not db.execute("SELECT 1 FROM team_meta WHERE org_id=?", (org,)).fetchone()
         or size < 0
     ):
         raise ValueError("invalid team or size")
-    old = db.execute(
-        "SELECT period,remainder FROM hosting WHERE org=? ORDER BY period DESC LIMIT 1",
-        (org,),
-    ).fetchone()
-    if old and old[0] == period:
-        return dict(period=period, settled=True)
-    cost, remainder = divmod(size * 32 + (old[1] if old else 0), 10**9)
+    old = db.execute("SELECT bytes,credit,at FROM hosting_credit WHERE org=?", (org,)).fetchone()
+    credit = max(0, old[1] - old[0] * max(0, int(now - old[2]))) if old else 0
+    points, days = (0, credit // size // 86400) if credit and size else prepaid(size)
     if any(r["role"] == "admin" for r in members(db, org)):
-        cost, remainder = 0, old[1] if old else 0
+        points, days = 0, None
     if settle:
-        fund = policy(db, org)["fund"]
-        if fund < cost:
-            raise ValueError("insufficient funds")
-        db.execute("UPDATE policy SET fund=fund-? WHERE org=?", (cost, org))
+        if points:
+            fund = policy(db, org)["fund"]
+            if fund < points:
+                raise ValueError("insufficient funds")
+            db.execute("UPDATE policy SET fund=fund-? WHERE org=?", (points, org))
+            log(db, "system", org, "storage", -points, fund - points)
         db.execute(
-            "INSERT INTO hosting VALUES(?,?,?,?,?)",
-            (org, period, size, cost, remainder),
+            "INSERT OR REPLACE INTO hosting_credit VALUES(?,?,?,?)",
+            (org, size, credit + points // RATE * UNIT, now),
         )
-        log(db, "system", org, "storage", -cost, fund - cost)
-    return dict(period=period, settled=settle, bytes=size, points=cost)
+    return dict(settled=settle, bytes=size, points=points, days=days)
