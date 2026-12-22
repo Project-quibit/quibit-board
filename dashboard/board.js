@@ -482,6 +482,20 @@ function layoutEdges() {
 
 // ---------- 画协作板 ----------
 let mdrag = null, dragMoved = false;
+// PBE-53：选中的工作区；拖过的模块记下位置，重新排版后放回原处
+let picked = null;
+const MOVED = new Map();
+const pickedTask = () => TASKS.find(t => t.id === picked && t.range && taskShown(t));
+function pickArea(t) {
+  picked = t ? t.id : null;
+  for (const g of $('ranges').children) g.classList.toggle('picked', g.dataset.task === picked);
+}
+const areaMods = (t) => [...new Set(t.range.map(id => byId[id] ? id : parentOf(id)))].filter(id => byId[id]);
+function placeMod(id, x, y) {
+  MOVED.set(id, [x, y]);
+  for (const m of new Set([byId[id], CODE_BY[id]])) if (m) { m.x = x; m.y = y; if (m.el) m.el.setAttribute('transform', `translate(${x} ${y})`); }
+}
+const keepMoved = () => CODE_MODS.forEach(m => { const p = MOVED.get(m.id); if (p) [m.x, m.y] = p; });
 // ----2026-12-18 17:43 避免切换滞后、文字遮挡和选中错位 BH-11s
 function toggleMyTask(t) {
   if (LIVE) return liveRO();
@@ -513,7 +527,7 @@ function renderRanges() {
     if (!t.range || !taskShown(t)) return;
     const bs = boxesFor(t.range); if (!bs.length) return;               // 范围在当前模式里没有对应块
     const col = t.state !== 'pending' && M[t.claimer] ? hue(M[t.claimer]) : '#6b7580';
-    const gg = mk('g', { class: 'range' }, g);
+    const gg = mk('g', { class: 'range' + (t.id === picked ? ' picked' : '') }, g);
     gg.dataset.task = t.id;
     gg.addEventListener('dblclick', e => {
       toggleMyTask(e.target.closest('text') ? t : taskBoxAt(e.clientX,e.clientY));
@@ -668,7 +682,7 @@ function drawBoard0() {
       const nm = s.name.length > 12 ? '…' + s.name.slice(-11) : s.name;
       mk('text', { x: 8, y: 20 }, sg).textContent = `${nm} ${s.files.length}`;
     });
-    g.addEventListener('mousedown', (ev) => { if (ev.button === 0 && taskOverMod(ev.clientX, ev.clientY, m)) return; ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });   // PB-58-5：任务赢时交给画布
+    g.addEventListener('mousedown', (ev) => { if (ev.button === 0 && (pickedOver(ev.clientX, ev.clientY, m) || taskOverMod(ev.clientX, ev.clientY, m))) return; ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });   // PB-58-5：任务赢时交给画布
     g.addEventListener('mouseenter', () => { if (!mdrag && !adrag) showPanel(m, false); });
     g.addEventListener('click', (ev) => { ev.stopPropagation(); if (dragMoved) { dragMoved = false; return; } if (taskOverMod(ev.clientX, ev.clientY, m)) return; showPanel(m, true); });
     g.addEventListener('dblclick', (ev) => { ev.stopPropagation(); const tk = taskOverMod(ev.clientX, ev.clientY, m); if (tk) return toggleMyTask(tk); if (window.PBOpenModule) window.PBOpenModule(m.id); });   // PBE-27：双击打开模块内大屏
@@ -959,13 +973,25 @@ let pan = null;
 $('cv').addEventListener('wheel', (e) => { e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), r = cvr(), px = e.clientX - r.left, py = e.clientY - r.top; vx = px - (px - vx) * k; vy = py - (py - vy) * k; vs *= k; applyView(); }, { passive: false });
 // PB-52-2：中键按住拖动视角；左键在空白处拖出矩形 = 画任务范围（框住的模块）
 let sel = null, rdrag = null;
+const canMove = () => mode === 'code' && !altOn();
+// 按下的地方归选中的工作区：按在它的模块上，或按在它的框里且没按到别的模块
+function pickedOver(x, y, m) {
+  const t = canMove() && pickedTask(); if (!t) return null;
+  if (m) return areaMods(t).includes(m.id) ? t : null;
+  const b = boxesC(t.range)[0], p = 8;
+  return x > b.x0 - p && x < b.x1 + p && y > b.y0 - p && y < b.y1 + p ? t : null;
+}
 $('cv').addEventListener('mousedown', (e) => {
   if (e.button === 1) { e.preventDefault(); pan = [e.clientX - vx, e.clientY - vy]; return; }
   const modEl = e.target.closest('.mod'), onMod = modEl && MODS.find(q => q.el === modEl);
-  if (e.button !== 0 || (modEl && !taskOverMod(e.clientX, e.clientY, onMod))) return;
+  const held = e.button === 0 ? pickedOver(e.clientX, e.clientY, onMod) : null;
+  if (e.button !== 0 || (modEl && !held && !taskOverMod(e.clientX, e.clientY, onMod))) return;
   // PB-64：按住任务框拖动整个范围
   const lab = e.target.closest('.range text'), tk = lab ? TASKS.find(x => x.id === lab.parentNode.dataset.task) : modEl ? taskOverMod(e.clientX, e.clientY, onMod) : taskBoxAt(e.clientX, e.clientY);
-  if (tk) { const gg = [...$('ranges').children].find(g => g.dataset.task === tk.id); rdrag = { t: tk, gg, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 }; return; }
+  if (tk || held) {
+    const whole = held || (LIVE && canMove() ? tk : null), gg = [...$('ranges').children].find(g => g.dataset.task === (whole || tk).id);
+    rdrag = { t: tk, gg, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, whole, at: whole && areaMods(whole).map(id => [id, byId[id].x, byId[id].y]) }; return;
+  }
   sel = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
 });
 $('cv').addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
@@ -977,6 +1003,7 @@ function selMods(b = selRect()) {
 function endSel() {
   const selPoint = [sel.x0,sel.y0], b = selRect(); $('fxSel').setAttribute('display', 'none'); sel = null;
   if (Math.max(b.w,b.h) < 5) {
+    pickArea(null);
     const el = document.elementFromPoint(selPoint[0], selPoint[1]);
     const label = el && el.closest('.range text');
     const t = label ? TASKS.find(x => x.id === label.parentNode.dataset.task) : taskBoxAt(...selPoint);
@@ -1002,13 +1029,18 @@ window.addEventListener('mousemove', (e) => {
   if (mdrag) {
     const dx = (e.clientX - mdrag.sx) / vs, dy = (e.clientY - mdrag.sy) / vs;
     if (Math.abs(dx) + Math.abs(dy) > 3 / vs) mdrag.moved = true;
-    mdrag.m.x = mdrag.ox + dx; mdrag.m.y = mdrag.oy + dy;
-    mdrag.m.el.setAttribute('transform', `translate(${mdrag.m.x} ${mdrag.m.y})`);
+    if (mdrag.moved && canMove()) placeMod(mdrag.m.id, mdrag.ox + dx, mdrag.oy + dy);
+    else { mdrag.m.x = mdrag.ox + dx; mdrag.m.y = mdrag.oy + dy; mdrag.m.el.setAttribute('transform', `translate(${mdrag.m.x} ${mdrag.m.y})`); }
     layoutEdges(); renderRanges();
   } else if (pan) { vx = e.clientX - pan[0]; vy = e.clientY - pan[1]; applyView(); }
   else if (rdrag) {
     rdrag.dx = e.clientX - rdrag.x0; rdrag.dy = e.clientY - rdrag.y0;
-    if (rdrag.gg && mode === 'code') rdrag.gg.setAttribute('transform', `translate(${rdrag.dx / vs} ${rdrag.dy / vs})`);
+    if (rdrag.whole) {                                                  // PBE-53：框和里面的模块一起走
+      if (!rdrag.moved && Math.hypot(rdrag.dx, rdrag.dy) < 5) return;
+      if (!rdrag.moved) { rdrag.moved = true; pickArea(rdrag.whole); }
+      rdrag.at.forEach(([id, x, y]) => placeMod(id, x + rdrag.dx / vs, y + rdrag.dy / vs));
+      layoutEdges(); renderRanges();
+    } else if (rdrag.gg && mode === 'code') rdrag.gg.setAttribute('transform', `translate(${rdrag.dx / vs} ${rdrag.dy / vs})`);
   }
   else if (sel) {
     sel.x1 = e.clientX; sel.y1 = e.clientY; const b = selRect();
@@ -1016,8 +1048,9 @@ window.addEventListener('mousemove', (e) => {
   }
 });
 function endRangeDrag() {
-  const { t, gg, x0, y0, dx, dy } = rdrag; rdrag = null;
-  if (Math.hypot(dx, dy) < 5) { if (gg) gg.removeAttribute('transform'); return focusTask(t); }
+  const { t, gg, dx, dy, whole, moved } = rdrag; rdrag = null;
+  if (moved) { dragMoved = true; setTimeout(() => { dragMoved = false; }, 0); return; }   // 松手后的那次点击不算点模块
+  if (whole || Math.hypot(dx, dy) < 5) { if (gg) gg.removeAttribute('transform'); if (t) { if (canMove()) pickArea(t); focusTask(t); } return; }
   if (LIVE) { renderRanges(); return liveRO(); }
   if (mode !== 'code') { renderRanges(); return say('任务范围在「代码模块」模式下拖动（手册和 git 模式只看）'); }
   const bs = boxesC(t.range)[0];
@@ -1281,7 +1314,7 @@ function dragAvatarMove(e) {
   tip.style.left = (e.clientX + 18) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
 }
 function endDrag() { if (!adrag) return; adrag.m.dragging = false; M.me.tow = null; $('dragTip').style.display = 'none'; const a = adrag; adrag = null; return a; }
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && adrag) { endDrag(); say('已取消'); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && adrag) { endDrag(); say('已取消'); } else if (e.key === 'Escape' && picked) pickArea(null); });
 function leaveTask(m) {
   const tk = TASKS.find(x => x.id === m.task);
   if (tk && tk.claimer === m.k) {
@@ -1451,7 +1484,7 @@ function updateLiveModules(mods, edges, docs, probe) {
   CODE_EDGES.length=0; (edges||[]).forEach(e=>{ if(CODE_BY[e.a]&&CODE_BY[e.b]) CODE_EDGES.push(e); });   // PBE-29
   const ok = (e) => CODE_BY[e.a] && CODE_BY[e.b];
   STATIC_EDGES.splice(0, STATIC_EDGES.length, ...STATIC_EDGES.filter(ok)); PROBE_EDGES.splice(0, PROBE_EDGES.length, ...PROBE_EDGES.filter(ok));
-  autoLayout(CODE_MODS,CODE_EDGES);
+  autoLayout(CODE_MODS,CODE_EDGES); keepMoved();
   if (lineMode === 'runtime') useLines('runtime');                   // PBE-44：排版按静态引用，画线按当前模式
   try { edgeBtns(); } catch (err) {}   // PBE-41：按钮在载入后才建好
   const old={...ENTRY};
@@ -1481,6 +1514,7 @@ fitView();
 window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });
 { let wasP = portrait();                                              // PBE-47：跨过横竖屏界线时重画 git 树和手册
   window.addEventListener('resize', () => { const p = portrait(); if (p === wasP) return; wasP = p;
+    MOVED.clear();
     if (mode === 'code') autoLayout(CODE_MODS, CODE_EDGES, p);          // PBE-50：代码模块图也跟着横竖重排
     drawBoard(); fitView(); }); }
 Object.values(M).forEach(m => { const g = freeGoal(m, 0); m.x = m.ax = g[0]; m.y = m.ay = g[1]; });

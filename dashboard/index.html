@@ -334,6 +334,8 @@ body:not(.bm) #toasts{display:none}
 #board.docked .rest{display:none}
 #board.docked #restOpen{display:block}
 .range{cursor:pointer}
+.range.picked{cursor:move}
+.range.picked rect{stroke-width:3;fill:rgba(255,255,255,.06)}
 .range rect{vector-effect:non-scaling-stroke}
 .task.focused{border-color:var(--accent)}
 #commitAuthor:not(:empty){display:grid;position:relative;place-items:center;width:80px;height:44px;padding-top:13px}
