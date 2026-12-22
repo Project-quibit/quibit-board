@@ -1420,10 +1420,12 @@ class Daemon:
     async def op_smoke(self, lane, script="", result="pass", cmd="", ms=0, module="", **_):
         return await self.collab_request("smoke.report",dict(module=module,script=script,result=result,ms=ms,cmd=cmd))
 
-    async def op_task(self, lane, action, task="", title="", desc="", range=None, **_):
+    async def op_task(self, lane, action, task="", title="", desc="", range=None, note="", **_):
         if not self.feat.on("tasks"):
             return features.off_reply("tasks")
         req = dict(action=action, task=task, title=title, desc=desc)
+        if note:                                  # PBC-15
+            req["note"] = note
         if range is not None:
             req["range"] = list(range)
         return await self.collab_request("task.update", req)

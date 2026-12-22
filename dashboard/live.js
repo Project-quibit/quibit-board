@@ -262,7 +262,8 @@
   function want(m, s) {
     const idle = !m.last_action || now() - m.last_action > REST_AFTER;
     if (!m.online) return { state: 'rest' };
-    const tk = (s.tasks || []).find(t => machines(t).some(x => (m.ids || [m.id]).includes(x)));
+    const own = (s.tasks || []).filter(t => t.state !== 'verified' && machines(t).some(x => (m.ids || [m.id]).includes(x)));
+    const tk = own.find(t => t.state !== 'verifying') || own[0];   // PBE-52：手上正在做的优先于在验证的
     if (tk) return { state: 'box', task: tk.id, mod: modOf((tk.range || [])[0] || (m.files || [])[0]) };
     if (idle) return {state:'rest'};
     if ((m.files || []).length) return { state: 'orbit', mod: modOf(m.files[0]) };
@@ -299,7 +300,7 @@
       if (!x) { x = { id: t.id }; T.push(x); }
       const range = (H.subRangeOf && H.subRangeOf(t.range)) || [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];   // PB-43-5
       Object.assign(x, { title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
-        state: (t.members || []).length ? 'claimed' : 'pending', range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
+        state: { verifying: 'verifying', verified: 'verified' }[t.state] || ((t.members || []).length ? 'claimed' : 'pending'), note: t.note || '', range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
     });
     for (let i = T.length - 1; i >= 0; i--) if (!ids.has(T[i].id)) { if (T[i].el) T[i].el.remove(); T.splice(i, 1); }
   }

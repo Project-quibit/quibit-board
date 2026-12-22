@@ -62,12 +62,14 @@ TOOLS = [
          "ms": {"type": "integer", "description": "耗时毫秒"}}, "required": ["script", "result"]}},
     {"name": "smoke_list", "description": "查看某个代码块最近两次冒烟测试。",
      "inputSchema": {"type": "object", "properties": {"module": {"type": "string"}}, "required": ["module"]}},
-    {"name":"task_update","description":"发布、列出、查询、领取或加入、确认、退出任务，或改任务范围。领取后立刻向操作员确认再执行。"
+    {"name":"task_update","description":"发布、列出、查询、领取或加入、确认、退出任务，改任务范围或状态。领取后立刻向操作员确认再执行。"
+                                      "状态：open 未领取、doing 正在进行、verifying 完成并正在验证、verified 完成并充分验证。done 报完成；verified 要操作员同意并在 note 写依据；reopen 退回。"
                                       "list 不需要 task；range 只有发布者和任务成员能改。",
      "inputSchema":{"type":"object","properties":{
-         "action":{"type":"string","enum":["publish","list","get","claim","confirm","release","range"]},
+         "action":{"type":"string","enum":["publish","list","get","claim","confirm","release","range","done","verified","reopen"]},
          "task":{"type":"string"},"title":{"type":"string"},
          "desc":{"type":"string","description":"任务说明（publish 用）"},
+         "note":{"type":"string","description":"验证依据或说明（done、verified、reopen 用）"},
          "range":{"type":"array","items":{"type":"string"},"description":"任务范围：模块名或路径 glob（publish、range 用）"}},
          "required":["action"]}},
     {"name":"conflict_negotiate","description":"按冲突编号协商。propose 提议，yield 主动让出，accept 接受对方让出，merged 双方合并完成。",

@@ -259,6 +259,9 @@ class Store:
         for c in ("descr", "range", "poster"):        # PB-65：任务说明、范围、发布者
             if c not in cols:
                 t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c} TEXT")
+        for c in ("state", "note", "state_by", "state_at REAL"):   # PBS-48：完成后的两个状态，空表示还没报完成
+            if c.split()[0] not in cols:
+                t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c}")
         cols = {r[1] for r in t.execute("PRAGMA table_info(git_links)")}
         for c in ("repo", "parents", "subject"):      # PBS-33：往期历史
             if c not in cols:
@@ -640,9 +643,12 @@ class Store:
                             "area": json.loads(ar["globs"]) if ar else [], "slot": bool(sl),
                             "leases": [x["path"] for x in ls][:32], "files": files[:32],
                             "intent": privacy.scrub_text(intent, 200), "add": add, "del": dele, "seq": seq})
-        tasks = [dict(id=x[0], title=x[1], members=json.loads(x[2]), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5])
-                 for x in t.execute("SELECT task, title, members, descr, range, poster FROM board_tasks WHERE region=? ORDER BY rowid",
-                                    (region,))]
+        tasks = [dict(id=x[0], title=x[1], members=json.loads(x[2]), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5],
+                      state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "")
+                 for x in t.execute("SELECT task, title, members, descr, range, poster, state, note FROM board_tasks WHERE region=? "
+                                    "AND (state IS NULL OR state!='verified' OR rowid IN (SELECT rowid FROM board_tasks "
+                                    "WHERE region=? AND state='verified' ORDER BY state_at DESC LIMIT 50)) ORDER BY rowid",
+                                    (region, region))]                                     # PBS-48-4
         conf = [{"path": (t.execute("SELECT path FROM cells WHERE region_id=? AND cell_id=?", (region, c["cell_id"])).fetchone() or {"path": ""})["path"],
                  "early": c["machine_early"], "assignee": c["assignee"], "state": c["state"]}
                 for c in t.execute("SELECT cell_id, machine_early, assignee, state FROM conflicts WHERE region_id=? AND state!='closed' "
@@ -1399,6 +1405,10 @@ class Store:
 
     # ------------------------------------------------------------ 冲突单、git 挂接
 
+    @staticmethod
+    def task_state(stage, members) -> str:        # PBS-48-1
+        return stage or ("doing" if members else "open")
+
     def collab(self, region, machine, req):
         """PB-59..61: serialized in the existing team DB worker."""
         db = self._t(region)
@@ -1472,10 +1482,11 @@ class Store:
                        (region,module,json.dumps(row),prev[0] if prev else None))
             return {"ok":True,"module":module,"runs":[row]+([json.loads(prev[0])] if prev else [])}
         if req["t"] == "task.update" and action == "list":     # PB-65：看全部任务
-            rows = db.execute("SELECT task, title, members, descr, range, poster FROM board_tasks WHERE region=? "
+            rows = db.execute("SELECT task, title, members, descr, range, poster, state, note FROM board_tasks WHERE region=? "
                               "ORDER BY rowid DESC LIMIT 200", (region,)).fetchall()
             return {"ok": True, "tasks": [dict(task=x[0], title=x[1], members=json.loads(x[2]), desc=x[3] or "",
-                                               range=json.loads(x[4] or "[]"), poster=x[5]) for x in rows]}
+                                               range=json.loads(x[4] or "[]"), poster=x[5],
+                                               state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "") for x in rows]}
         if req["t"] == "task.update":
             task = field("task")
             rng = req.get("range")
@@ -1486,13 +1497,31 @@ class Store:
             if not task or task != req["task"] or "\n" in task:
                 return {"ok":False,"error":"invalid_task"}
             key = (region,task)
-            r = db.execute("SELECT title, members FROM board_tasks WHERE region=? AND task=?",key).fetchone()
+            r = db.execute("SELECT title, members, state, poster, note FROM board_tasks WHERE region=? AND task=?",key).fetchone()
             if action == "publish" and not r and field("title"):
                 db.execute("INSERT INTO board_tasks (region, task, title, members, descr, range, poster) VALUES (?,?,?,?,?,?,?)",
                            (*key, field("title"), "[]", field("desc", 500), json.dumps(rng or []), machine))
-                return {"ok":True,"task":task}
+                return {"ok":True,"task":task,"state":"open"}
             if not r:
                 return {"ok":False,"error":"unknown_task"}
+            stage, note = r[2], r[4] or ""
+            if stage == "verified" and action in ("claim", "release", "confirm", "range"):      # PBS-48-3
+                return {"ok": False, "error": "task_verified", "state": stage}
+            if action in ("done", "verified", "reopen"):       # PBS-48-2：逐级往前，没通过就退回
+                team = json.loads(r[1])
+                state = self.task_state(stage, team)
+                inside = machine in {x["machine"] for x in team}
+                if not inside and (action == "done" or machine != r[3]):
+                    return {"ok": False, "error": "not_participant", "state": state}
+                if state not in {"done": ("doing",), "verified": ("verifying",), "reopen": ("verifying", "verified")}[action]:
+                    return {"ok": False, "error": "invalid_state", "state": state}
+                note = field("note", 300)
+                if action == "verified" and not note:
+                    return {"ok": False, "error": "note_required", "state": state}
+                stage = {"done": "verifying", "verified": "verified", "reopen": None}[action]
+                db.execute("UPDATE board_tasks SET state=?, note=?, state_by=?, state_at=? WHERE region=? AND task=?",
+                           (stage, note, machine, time.time(), *key))
+                return {"ok": True, "task": task, "title": r[0], "members": team, "state": self.task_state(stage, team), "note": note}
             if action == "range":                              # PB-64、PB-65：只有发布者和任务成员能改范围
                 if rng is None:
                     return {"ok": False, "error": "invalid_range"}
@@ -1519,7 +1548,7 @@ class Store:
                 return {"ok":False,"error":"invalid_action"}
             if action != "get":
                 db.execute("UPDATE board_tasks SET members=? WHERE region=? AND task=?",(json.dumps(members),*key))
-            return dict(ok=True,task=task,title=r[0],members=members,owner=members[0]["machine"] if members else None,
+            return dict(ok=True,task=task,title=r[0],members=members,state=self.task_state(stage,members),note=note,owner=members[0]["machine"] if members else None,
                         agent_message=f"本机{msg} {task}（{r[0]}）任务，请及时和操作员确认" if msg else "")
         try:
             cid = bytes.fromhex(req.get("cid",""))

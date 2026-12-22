@@ -122,7 +122,7 @@ def test_cli_covers_every_mcp_tool():
     import argparse, contextlib, io
     cmds = {"declare", "commit", "pull", "area", "smoke", "smoke_list", "task", "negotiate", "status", "sync", "chat"}
     assert set(mcp.OPS.values()) <= cmds
-    for argv in (["smoke", "--list", "ui"], ["task", "list"], ["task", "range", "t1", "ui", "src/**"],
+    for argv in (["smoke", "--list", "ui"], ["task", "list"], ["task", "verified", "t1", "--note", "x"], ["task", "range", "t1", "ui", "src/**"],
                  ["negotiate", "yield", "ab"], ["commit", "x", "--revert", "ff"], ["chat", "mode", "area"]):
         with contextlib.redirect_stderr(io.StringIO()):
             try:

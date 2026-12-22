@@ -37,7 +37,7 @@ Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作�
 ## 冲突单和任务
 
 - 收到冲突单先停下重叠部分。双方提交都可用时，用 `git merge-tree --write-tree` 看能否干净合并，验证后各自 `conflict_negotiate` 发 `merged`；否则 `propose` 交换方案，让出的一方 `yield`，另一方核对后 `accept`。谈不拢请操作员决定。
-- `task_update`：`publish` 发布、`list` 列出、`claim` 领取、`range` 改范围。领取后先向操作员复述任务编号、标题和范围，得到答复再 `confirm` 或 `release`。指派别人由操作员在大屏上做。
+- `task_update`：`publish` 发布、`list` 列出、`claim` 领取、`range` 改范围。领取后先向操作员复述任务编号、标题和范围，得到答复再 `confirm` 或 `release`。做完报 `done`（完成并正在验证）；测试和试用都通过、操作员同意后，才带 `note` 写明依据报 `verified`（完成并充分验证）；没通过用 `reopen` 退回。指派别人由操作员在大屏上做。
 
 ## 账号、团队、接入
 

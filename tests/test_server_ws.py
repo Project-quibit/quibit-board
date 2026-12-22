@@ -184,6 +184,11 @@ def test_protocol_end_to_end(env):
         ok = await a.c.request(dict(t="task.update",region="r1",task="t2",action="range",range=["api"]))
         assert ok["range"]==["api"]
         assert not (await a.c.request(dict(t="task.update",region="r1",task="t2",action="range",range="api")))["ok"]
+        await task(b,"done")                                       # PBS-48-4：快照带状态
+        st = Store(srv.db, proto.server_config(TEST_CFG))
+        snap = {x["id"]: x["state"] for x in st.board_snapshot("r1", set())["tasks"]}
+        st.close()
+        assert snap == {"demo": "verifying", "t2": "open"}
         for i,module in enumerate(["ui","api","ui","ui","api"]):
             res=await a.c.request(dict(t="smoke.report",region="r1",module=module,result="pass",ms=i,script="check.py"))
             assert res["ok"] and len(res["runs"])<=2

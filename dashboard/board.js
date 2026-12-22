@@ -356,10 +356,14 @@ const hue = (m) => `hsl(${m.cfg.hue} 70% 68%)`;
 const SLOTS = LIVE ? 99 : 6;   // 演示团队的空位数（PB-18）；还没上线的人不计入（PB-40-3）
 const usedSlots = () => Object.values(M).filter(m => !m.offline && (m.state === 'orbit' || m.state === 'box')).length;
 
+// PBE-52：任务的四个状态
+const TASK_ST = { pending: '未领取', claimed: '正在进行', verifying: '完成并正在验证', verified: '完成并充分验证' };
+const taskShown = (t) => !t.unlisted && t.state !== 'verified';   // 还要画范围、排进待办的任务
 const TASKS = LIVE ? [] : [
   { id: 'pb-7f3a', title: '面捕转换输出新 pose 格式', desc: '主 UI 与面捕转换之间的 pose 向量加上眨眼置信度', state: 'claimed', poster: 'd', claimer: 'b', range: ['mocap', 'ui'], src: 'claimed' },
   { id: 'pb-2c91', title: '统一 TensorRT 引擎缓存目录', desc: '缓存路径写进同一份配置，THA4 推理与打包脚本同时改', state: 'pending', poster: 'a', range: ['poser', 'pkg'], src: 'auto' },
-  { id: 'pb-91e0', title: '透明输出窗换配色', desc: '加载动画与输出窗边框跟随新的配色', state: 'pending', poster: 'e', range: null, src: 'none', guess: ['art', 'ui'] }
+  { id: 'pb-91e0', title: '透明输出窗换配色', desc: '加载动画与输出窗边框跟随新的配色', state: 'pending', poster: 'e', range: null, src: 'none', guess: ['art', 'ui'] },
+  { id: 'pb-c08d', title: '启动参数整理成一份配置', desc: '各脚本的启动参数集中到同一份配置文件', state: 'verified', note: '全套测试通过，两台机器各试用一天', poster: 'a', claimer: 'e', range: null, src: 'none' }
 ];
 if (!LIVE) M.b.carry = TASKS[0];
 const SRC = { auto: '发布时自动画', claimed: '领取后补画', manual: '手动画', none: '未画' };
@@ -482,6 +486,7 @@ let mdrag = null, dragMoved = false;
 function toggleMyTask(t) {
   if (LIVE) return liveRO();
   if (!t || (t.busy && !t.claimer) || t.unlisted) return;
+  if (t.state === 'verified') return say(`${t.id} 已充分验证，要改先退回`);
   if (M.me.task === t.id) {
     leaveTask(M.me);
   } else {
@@ -505,9 +510,9 @@ function renderRanges() {
   if (mode === 'git') return;
   if (altOn()) { if (codeView === 'chord') drawBoard(); return; }   // PBE-43：弦图自己画工作区虚线框
   TASKS.forEach(t => {
-    if (!t.range || t.unlisted) return;
+    if (!t.range || !taskShown(t)) return;
     const bs = boxesFor(t.range); if (!bs.length) return;               // 范围在当前模式里没有对应块
-    const col = t.state === 'claimed' && M[t.claimer] ? hue(M[t.claimer]) : '#6b7580';
+    const col = t.state !== 'pending' && M[t.claimer] ? hue(M[t.claimer]) : '#6b7580';
     const gg = mk('g', { class: 'range' }, g);
     gg.dataset.task = t.id;
     gg.addEventListener('dblclick', e => {
@@ -518,7 +523,7 @@ function renderRanges() {
       mk('rect', { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, rx: 16, stroke: col }, gg);
       if (k) { const p = bs[k - 1]; mk('path', { d: `M${p.x1 - 8} ${p.y0 + 14}H${b.x0}`, class: 'rlink', stroke: col }, gg); }
     });
-    mk('text', { x: bs[0].x0 + 12, y: bs[0].y0 + (mode === 'manual' ? -4 : 18), fill: col }, gg).textContent = `${t.id} ${t.title}${t.state === 'pending' ? '（待领取）' : ''}`;
+    mk('text', { x: bs[0].x0 + 12, y: bs[0].y0 + (mode === 'manual' ? -4 : 18), fill: col }, gg).textContent = `${t.id} ${t.title}${{ pending: '（未领取）', verifying: '（正在验证）' }[t.state] || ''}`;
   });
 }
 function drawBoard() {
@@ -560,7 +565,7 @@ function drawAlt() {
   const tot = {}; E.forEach(e => { tot[e.a] = (tot[e.a] || 0) + e.n; tot[e.b] = (tot[e.b] || 0) + e.n; });
   let ring = ms.filter(m => tot[m.id]); const lone = ms.filter(m => !tot[m.id]);   // 没有连接的不上圆环，码在旁边（PBE-36）
   // PBE-43-2：画了工作区（任务范围）后，同一工作区的扇区排到一起；一个模块在几个工作区里时归第一个
-  const areas = TASKS.filter(t => t.range && !t.unlisted).map(t => ({ t, ids: new Set(viewIds(t.range)) })).filter(a => a.ids.size);
+  const areas = TASKS.filter(t => t.range && taskShown(t)).map(t => ({ t, ids: new Set(viewIds(t.range)) })).filter(a => a.ids.size);
   const grp = (m) => { const k = areas.findIndex(a => a.ids.has(m.id)); return k < 0 ? areas.length : k; };
   ring = ring.map((m, i) => [grp(m), i, m]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
   const R = Math.max(260, ring.length * 14), cx = R + 260, cy = R + 200;
@@ -591,7 +596,7 @@ function drawAlt() {
     ga.onclick = (ev) => { ev.stopPropagation(); altPick(m); };
   });
   areas.forEach((a, k) => {                                          // 每个工作区按连续的几段扇区画虚线框
-    const col = a.t.state === 'claimed' && M[a.t.claimer] ? hue(M[a.t.claimer]) : '#9aa4ae', runs = [];
+    const col = a.t.state !== 'pending' && M[a.t.claimer] ? hue(M[a.t.claimer]) : '#9aa4ae', runs = [];
     ring.forEach((m, i) => { if (!a.ids.has(m.id)) return; const L = runs[runs.length - 1];
       if (L && L.i === i - 1) { L.a1 = arc[m.id].a1; L.i = i; } else runs.push({ a0: arc[m.id].a0, a1: arc[m.id].a1, i }); });
     const r0 = R - 14 - k * 7, r1 = R + 26 + k * 7, gw = svgAdd(g, 'g', { class: 'wsf', 'data-task': a.t.id });
@@ -834,7 +839,7 @@ function drawGit() {
   if (P) Object.keys(pos).forEach(h => { const [x, y] = pos[h]; pos[h] = [y * 1.6, x]; });
   const gc = (ax, ay, bx, by) => { if (P) { const my = (ay + by) / 2; return `M${ax} ${ay}C${ax} ${my} ${bx} ${my} ${bx} ${by}`; } const mx = (ax + bx) / 2; return `M${ax} ${ay}C${mx} ${ay} ${mx} ${by} ${bx} ${by}`; };
   const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0], hy = pos[R.branches.main][1];
-  const nTask = TASKS.filter(t => !t.unlisted && !(t.state === 'claimed' && t.claimer)).length;
+  const nTask = TASKS.filter(t => taskShown(t) && !(t.state !== 'pending' && t.claimer)).length;
   gitHead = pos[R.branches.main];
   const working = Object.values(M).filter(m => (m.state === 'orbit' || m.state === 'box') && !m.offline);
   if (window.pbWebSteps && window.pbWebSteps() > 0 && !working.includes(M.me)) working.push(M.me);
@@ -843,9 +848,9 @@ function drawGit() {
     ...(P ? { x: hx + 120 - 12, y: hy + 80 + nTask * 34 + 40 + i * 60 - 12 } : { x: hx + 170 - 12, y: 330 + i * 94 - 12 }) }));
   // PB-52-12：git 树里任务不画框：还没开始的是从主干头拉出的灰线，进行中的是领取人那条虚线分叉
   const tx0 = hx + 12;
-  TASKS.filter(t => !t.unlisted).forEach((t, i) => {
+  TASKS.filter(taskShown).forEach((t, i) => {
     const w = t.claimer && byId_wip(t.claimer);
-    if (t.state === 'claimed' && w) { w.task = t; return; }
+    if (t.state !== 'pending' && w) { w.task = t; return; }
     nodes.push({ id: 'task-' + t.id, kind: 'task', task: t, w: 24, h: 24, parent: head,
       ...(P ? { x: hx - 140 - 12, y: hy + 80 + i * 34 - 12 } : { x: tx0 + 150, y: 120 - i * 34 - 12 }) });
   });
@@ -854,10 +859,10 @@ function drawGit() {
   nodes.filter(n => n.kind === 'task').forEach(n => {
     const Pn = byId[n.parent], ax = Pn.x + 12, ay = Pn.y + 12, bx = n.x + 12, by = n.y + 12;
     mk('path', { d: gc(ax, ay, bx, by), class: 'gl todo' }, $('edges'));
-    mk('text', { x: bx + 8, y: by + 4, class: 'gtask' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（还没开始）`;
+    mk('text', { x: bx + 8, y: by + 4, class: 'gtask' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（${TASK_ST[n.task.state]}）`;
   });
   nodes.filter(n => n.kind === 'wip' && n.task).forEach(n => {
-    mk('text', { x: n.x + 12 + 14, y: n.y + 12 + (P ? 20 : -10), class: 'gtask on' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（进行中）`;
+    mk('text', { x: n.x + 12 + 14, y: n.y + 12 + (P ? 20 : -10), class: 'gtask on' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（${TASK_ST[n.task.state]}）`;
   });
   nodes.forEach(n => {
     // ----2026-12-18 17:15 区分未领取任务与成员分支，避免 Git 树中断 BH-8s
@@ -1033,21 +1038,44 @@ window.addEventListener('mouseup', (e) => { if (adrag) return dragAvatarEnd(e); 
 const nm = (k) => (M[k] ? M[k].name : (k || '—'));
 function renderTasks() {
   const box = $('tasks'); if (!box) return;
-  TASKS.filter(t => !t.unlisted).forEach(t => {
-    if (!t.el) { t.el = div('task'); t.el.onclick = e => { if (e.detail < 2) t.el.classList.toggle('open'); };
+  box.querySelectorAll('.tgrp').forEach(el => el.remove());
+  Object.keys(TASK_ST).forEach(st => {                                  // PBE-52-1：按状态分组
+    const list = TASKS.filter(t => !t.unlisted && t.state === st); if (!list.length) return;
+    const hd = document.createElement('button'), shut = !!GRP_SHUT[st];
+    hd.type = 'button'; hd.className = 'tgrp ' + st; hd.textContent = `${shut ? '▸' : '▾'} ${TASK_ST[st]} ${list.length}`;
+    hd.setAttribute('aria-expanded', String(!shut)); hd.onclick = () => { GRP_SHUT[st] = !shut; renderTasks(); };
+    box.appendChild(hd); list.forEach(t => taskCard(box, t, shut));
+  });
+  $('slots').textContent = `并行 ${usedSlots()}/${SLOTS}`;
+}
+const GRP_SHUT = { verified: true };
+function setTaskState(t, st) {                                           // PBE-52-4：只在演示页里用
+  if (st === 'verified') Object.values(M).filter(m => m.task === t.id).forEach(m => { const c = t.claimer; t.state = 'verified'; leaveTask(m); t.claimer = c; });
+  t.state = st === 'claimed' && !t.claimer ? 'pending' : st;
+  if (st === 'verified') { GRP_SHUT.verified = false; t.note = '演示：测试通过，已试用'; }
+  renderTasks(); renderRanges(); if (mode === 'git') { drawBoard(); fitView(); }
+  say(`${t.id}：${TASK_ST[t.state]}`);
+}
+function taskCard(box, t, shut) {
+    if (!t.el) { t.el = div('task'); t.el.dataset.id = t.id; t.el.onclick = e => { if (e.detail < 2) t.el.classList.toggle('open'); };
       t.el.ondblclick = () => toggleMyTask(t); }
     const c = t.el, open = c.classList.contains('open');
     c.replaceChildren();
-    c.appendChild(div('id', t.id + (t.state === 'claimed' ? ' · 虚影' : '')));
+    c.classList.toggle('shut', shut);
+    c.appendChild(div('id', t.id));
     c.appendChild(div('ti', t.title));
     const rs = t.range ? '范围：' + viewIds(t.range).map(nameOf).join('、') + '（' + SRC[t.src] + '）' : '范围：未画';
-    c.appendChild(div('st', (t.state === 'pending' ? '待领取' : '已被 ' + nm(t.claimer) + ' 领取') + ' · ' + rs));
+    c.appendChild(div('st', TASK_ST[t.state] + (t.claimer ? ' · ' + nm(t.claimer) : '') + ' · ' + rs));
     if (M.me.task === t.id) c.appendChild(div('st', t.claimer === 'me' ? '我已领取' : '我已加入'));
-    c.appendChild(div('more', `描述：${t.desc}\n发布者：${nm(t.poster)}\n领取者：${t.claimer ? nm(t.claimer) : '—'}`));
+    c.appendChild(div('more', `描述：${t.desc}\n发布者：${nm(t.poster)}\n领取者：${t.claimer ? nm(t.claimer) : '—'}${t.note ? '\n验证：' + t.note : ''}`));
+    const acts = LIVE ? [] : t.state === 'verified' ? [['退回', 'pending']] : M.me.task !== t.id ? [] : t.state === 'claimed' ? [['报完成', 'verifying']] : [['充分验证', 'verified'], ['退回', 'claimed']];
+    if (acts.length) {
+      const row = div('tacts');
+      acts.forEach(([txt, st]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.onclick = (e) => { e.stopPropagation(); if (st === 'pending') t.claimer = null; setTaskState(t, st); }; b.ondblclick = (e) => e.stopPropagation(); row.appendChild(b); });
+      c.appendChild(row);
+    }
     c.classList.toggle('ghost', t.state === 'claimed'); c.classList.toggle('open', open);
     box.appendChild(c);
-  });
-  $('slots').textContent = `并行 ${usedSlots()}/${SLOTS}`;
 }
 const barPoint = () => { const r = $('tasks').getBoundingClientRect(); return [r.left + r.width * 0.72, r.top + 26]; };
 const cardPoint = (t) => () => { const r = t.el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
@@ -1225,7 +1253,7 @@ function taskBoxAt(x, y) { const p = taskPick(x, y); return p && p.t; }
 // 点在模块上时：放大看时模块赢；缩到 TASK_FIRST_AT 以下任务赢，先选范围里含这个模块的任务（范围最小的）
 function taskOverMod(x, y, m) {
   if (vs >= TASK_FIRST_AT || mode === 'git') return null;
-  const own = TASKS.filter(t => t.range && !t.unlisted && m && rangeHas(t, m.id)).sort((a, b) => a.range.length - b.range.length);
+  const own = TASKS.filter(t => t.range && taskShown(t) && m && rangeHas(t, m.id)).sort((a, b) => a.range.length - b.range.length);
   return own[0] || taskBoxAt(x, y);
 }
 // ----2026-12-19 01:55 重叠的大框也能点到；缩小时任务优先于模块 PB-58-5e
@@ -1259,7 +1287,7 @@ function leaveTask(m) {
   if (tk && tk.claimer === m.k) {
     const next = Object.values(M).filter(x => x !== m && x.task === tk.id && x.state === 'box')
       .sort((a,b) => a.joinedAt - b.joinedAt)[0];
-    tk.state = next ? 'claimed' : 'pending'; tk.claimer = next ? next.k : null; tk.busy = false;
+    if (tk.state === 'claimed' && !next) tk.state = 'pending'; tk.claimer = next ? next.k : null; tk.busy = false;
     if (next) next.carry = tk;
   }
   m.task = null; m.carry = null; m.state = 'wander'; m.ww = null; renderTasks(); renderRanges();
@@ -1277,6 +1305,7 @@ function joinTask(m, tk) {
   m.joinedAt = performance.now();
   if (m.task && m.task !== tk.id) leaveTask(m);
   if (tk.state === 'pending') { tk.state = 'claimed'; tk.claimer = m.k; m.carry = tk; }
+  else if (!tk.claimer) { tk.claimer = m.k; m.carry = tk; }
   m.task = tk.id; m.state = 'box'; m.wt = null; renderTasks(); renderRanges();
 }
 function dragAvatarEnd(e) {
@@ -1338,7 +1367,7 @@ $('btnPost').onclick = () => {
 $('btnClaim').onclick = () => {
   if (mode === 'git') return say('git 树模式不画范围，请切回代码模块或手册条目模式');
   window.showPane('tasks');
-  const tk = TASKS.find(x => x.state === 'pending' && !x.unlisted && !x.busy); if (!tk) return say('任务板上没有待领取的任务');
+  const tk = TASKS.find(x => x.state === 'pending' && !x.unlisted && !x.busy); if (!tk) return say('任务板上没有未领取的任务');
   const m = freeWanderer(); if (!m) return say('没有空闲的游荡成员');
   tk.busy = true;
   m.script = [{ fly: cardPoint(tk) }, { wait: .25 }, { call: () => { tk.state = 'claimed'; tk.claimer = m.k; m.task = tk.id; m.carry = tk; m.mod = (tk.range || tk.guess)[0]; renderTasks(); renderRanges(); } }];

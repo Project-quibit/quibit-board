@@ -224,6 +224,12 @@ body.bm.ex #fx{display:none}
 .task.ghost{border-style:dashed;opacity:.55;background:transparent}
 .task .more{display:none;font-size:12px;color:var(--fg2);margin-top:6px;border-top:1px solid var(--line);padding-top:6px;white-space:pre-line}
 .task.open .more{display:block}
+.task.shut{display:none}
+.tgrp{border:0;background:none;color:var(--fg2);font:inherit;font-size:12px;text-align:left;padding:6px 2px 0;cursor:pointer}
+.tgrp:first-child{padding-top:0}
+.task .tacts{display:none;gap:6px;margin-top:8px}
+.task.open .tacts{display:flex}
+.tacts button{border:1px solid var(--line2);border-radius:999px;background:transparent;color:var(--fg);font:inherit;font-size:12px;padding:3px 11px;cursor:pointer}
 /* 形象覆盖层 */
 #fx{position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:var(--z-avatars);display:none;overflow:visible}
 body.bm #fx{display:block}
