@@ -299,7 +299,7 @@
       let x = T.find(y => y.id === t.id);
       if (!x) { x = { id: t.id }; T.push(x); }
       const range = (H.subRangeOf && H.subRangeOf(t.range)) || [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];   // PB-43-5
-      Object.assign(x, { title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
+      Object.assign(x, { title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), posterName: t.poster_name, claimerName: (t.members || [])[0]?.name, claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
         state: { verifying: 'verifying', verified: 'verified' }[t.state] || ((t.members || []).length ? 'claimed' : 'pending'), note: t.note || '', range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
     });
     for (let i = T.length - 1; i >= 0; i--) if (!ids.has(T[i].id)) { if (T[i].el) T[i].el.remove(); T.splice(i, 1); }

@@ -93,6 +93,21 @@ def members(db, org):
     ).fetchall()
 
 
+def named(db, account):
+    r = db.execute("SELECT nick FROM profiles WHERE account=?", (account,)).fetchone()
+    return bool(r and r["nick"])
+
+
+def show_name(db, account, device=""):
+    """PBS-55：给别人看的名字：自己取的名字；没取就给代号，不露设备名、邮箱和 GitHub 登录名。"""
+    r = db.execute("SELECT nick FROM profiles WHERE account=?", (account,)).fetchone()
+    if r and r["nick"]:
+        return r["nick"]
+    if account in ("member", "gone") or account.startswith("deleted:"):   # 主持本机的库收到的本来就是名字；已注销的写着「已注销成员」
+        return device or "已离开的成员"
+    return "成员 " + hashlib.sha256(("pb-acct:" + account.strip().lower()).encode()).hexdigest()[:4]
+
+
 def managers(db, org):
     ids = json.loads(policy(db, org)["owners"])
     owners = {r["a"] for r in members(db, org) if r["github"] in ids}
@@ -114,7 +129,7 @@ def view(db, org, account):
         plan=p["plan"],
         exempt=any(r["role"] == "admin" for r in people),
         people=[
-            dict(id=digest(r["a"]), name=r["nick"] or r["login"] or r["a"].partition("@")[0])
+            dict(id=digest(r["a"]), name=show_name(db, r["a"]))
             for r in people
             if r["a"] != account
         ]

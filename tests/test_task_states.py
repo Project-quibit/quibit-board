@@ -2,7 +2,7 @@
 import json
 import sqlite3
 
-from pbserver.store import Store
+from pbserver.store import Store, account_tag
 
 
 def make():
@@ -11,6 +11,11 @@ def make():
     db.execute("CREATE TABLE board_tasks (region TEXT, task TEXT, title TEXT, members TEXT, descr TEXT, range TEXT, poster TEXT, "
                "state, note, state_by, state_at REAL, PRIMARY KEY(region,task))")
     st._t = lambda region: db
+    st.db = db
+    db.row_factory = sqlite3.Row
+    db.executescript("CREATE TABLE devices (machine_id TEXT, account_id TEXT, name TEXT); CREATE TABLE profiles (account TEXT, nick TEXT);"
+                     "INSERT INTO devices VALUES ('p','p@example.test','台式机'),('a','a@example.test','笔记本');"
+                     "INSERT INTO profiles VALUES ('p@example.test','阿七'),('a@example.test',NULL)")
 
     def call(who, action, **kw):
         return st.collab("r", who, dict(t="task.update", task="t1", action=action, **kw))
@@ -55,3 +60,17 @@ def test_old_rows_need_no_migration():
                (json.dumps([{"machine": "a", "confirmed": True}]),))
     assert call("a", "get")["state"] == "doing"
     assert call("a", "release")["state"] == "open"
+
+
+def test_names_follow_profile():
+    """PBS-55：发布者、领取者用自己取的名字，没取用代号，改名后旧任务跟着变。"""
+    db, call = make()
+    call("p", "publish", title="检查")
+    call("a", "claim")
+    call("gone", "claim")
+    row = call("a", "list")["tasks"][0]
+    assert row["poster_name"] == "阿七" and row["poster"] == "p"
+    assert [m["name"] for m in row["members"]] == ["成员 " + account_tag("a@example.test")[:4], "已离开的成员"]
+    assert "name" not in json.loads(db.execute("SELECT members FROM board_tasks").fetchone()[0])[0]   # 不存进库
+    db.execute("UPDATE profiles SET nick='小林' WHERE account='a@example.test'")
+    assert call("p", "list")["tasks"][0]["members"][0]["name"] == "小林"

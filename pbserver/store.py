@@ -335,6 +335,19 @@ class Store:
         except sqlite3.Error:
             pass
 
+    def shown_name(self, machine: str) -> str:
+        """PBS-55：给别人看的名字，只由账号决定，不带设备名。"""
+        r = self.db.execute("SELECT account_id, name FROM devices WHERE machine_id=?", (machine,)).fetchone()
+        return member.show_name(self.db, r["account_id"], r["name"]) if r else "已离开的成员"
+
+    def task_names(self, poster, members, seen):
+        """PBS-55：任务的发布者、领取者用账号自己取的名字。seen 是本次查询的缓存。"""
+        def who(mid):
+            if mid not in seen:
+                seen[mid] = self.shown_name(mid)
+            return seen[mid]
+        return {"poster_name": who(poster) if poster else "", "members": [{**m, "name": who(m["machine"])} for m in (x if isinstance(x, dict) else {"machine": x} for x in members)]}
+
     def audit(self, kind, region=None, machine=None, detail=""):
         db = (self._t(region) if region else None) or self.db
         db.execute("INSERT INTO audit VALUES (?,?,?,?,?)", (time.time(), kind, region, machine, detail))
@@ -344,9 +357,9 @@ class Store:
     def _dev_info(self, machines) -> dict:
         out = {}
         for m in set(machines):
-            r = self.db.execute("SELECT pubkey, name FROM devices WHERE machine_id=?", (m,)).fetchone()
+            r = self.db.execute("SELECT pubkey FROM devices WHERE machine_id=?", (m,)).fetchone()
             if r:
-                out[m] = (bytes(r["pubkey"]), r["name"])
+                out[m] = (bytes(r["pubkey"]), self.shown_name(m))
         return out
 
     # ------------------------------------------------------------ 管理（设备、团队、区域）
@@ -633,17 +646,17 @@ class Store:
             ls = t.execute("SELECT path, acquired_at FROM leases WHERE region_id=? AND holder_machine=? AND expires_at>?",
                            (region, mid, now)).fetchall()
             acts = [last_t, ar["t"] if ar else 0, sl["last_bundle_at"] or 0 if sl else 0] + [x["acquired_at"] for x in ls]
-            look = self.db.execute("SELECT hue,style,avatar,nick FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
+            look = self.db.execute("SELECT hue,style,avatar FROM profiles WHERE account=?",(d["account_id"],)).fetchone()
             look = dict(look) if look else None
-            nick = look.pop("nick") if look else None              # WEB-63
             if look:
                 look["avatar"] = json.loads(look["avatar"]) if look.get("avatar") else None   # PBE-39
-            members.append({"appearance": look,"id": mid, "name": nick or d["name"], "device": d["name"], "account": account_tag(d["account_id"]),   # PBE-33：不可逆标记，不露邮箱前缀
+            members.append({"appearance": look,"id": mid, "name": self.shown_name(mid), "account": account_tag(d["account_id"]),   # PBE-33：不可逆标记，不露邮箱前缀
                             "online": mid in online, "last_action": max(acts) or None,
                             "area": json.loads(ar["globs"]) if ar else [], "slot": bool(sl),
                             "leases": [x["path"] for x in ls][:32], "files": files[:32],
                             "intent": privacy.scrub_text(intent, 200), "add": add, "del": dele, "seq": seq})
-        tasks = [dict(id=x[0], title=x[1], members=json.loads(x[2]), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5],
+        names = {}
+        tasks = [dict(id=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5],
                       state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "")
                  for x in t.execute("SELECT task, title, members, descr, range, poster, state, note FROM board_tasks WHERE region=? "
                                     "AND (state IS NULL OR state!='verified' OR rowid IN (SELECT rowid FROM board_tasks "
@@ -672,7 +685,7 @@ class Store:
         sh = member.self_host_state(self.db, org)   # PB-99-7
         sh["history"] = bool(reg and reg["head_seq"])
         layout = {r[0]: r[1] for r in t.execute("SELECT key, value FROM board_layout WHERE region=?", (region,))}   # PBS-46-1
-        return {"layout": layout, "chat": chat.snapshot(self, region, account_tag, now), "self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [gift[0].partition("@")[0],gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+        return {"layout": layout, "chat": chat.snapshot(self, region, account_tag, now), "self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [member.show_name(self.db, gift[0]),gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
                 "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits, **view}
 
     LAYOUT_VALUES = {"subs": ("auto", "dir", "refs", "none")}
@@ -744,12 +757,11 @@ class Store:
         r = t.execute("SELECT network, ct, by_machine FROM p2p_keys WHERE machine=?", (machine,)).fetchone()
         devs = self._board_devices(region)
         org = self._org_of(region)
-        names = {x[0]: x[1] for x in self.db.execute("SELECT machine_id, name FROM devices")}
         xs = {x[0]: (x[1], x[2]) for x in self.db.execute("SELECT machine, xpub, xsig FROM p2p_state WHERE org=?", (org,))}
         return {"ok": True, "network": r["network"] if r else None, "ct": bytes(r["ct"]) if r else None,
                 "by": r["by_machine"] if r else None, "any": t.execute("SELECT 1 FROM p2p_keys LIMIT 1").fetchone() is not None,
                 "have": [x[0] for x in t.execute("SELECT machine FROM p2p_keys")],
-                "devices": [{"machine": m, "pub": p, "name": names.get(m, ""), "xpub": xs.get(m, (None, None))[0], "xsig": xs.get(m, (None, None))[1]}
+                "devices": [{"machine": m, "pub": p, "name": self.shown_name(m), "xpub": xs.get(m, (None, None))[0], "xsig": xs.get(m, (None, None))[1]}
                             for m, p in sorted(devs.items())], **self.self_host(region)}
 
     def enroll_web(self, pubkey: bytes, account: str, name: str) -> str:
@@ -1484,7 +1496,8 @@ class Store:
         if req["t"] == "task.update" and action == "list":     # PB-65：看全部任务
             rows = db.execute("SELECT task, title, members, descr, range, poster, state, note FROM board_tasks WHERE region=? "
                               "ORDER BY rowid DESC LIMIT 200", (region,)).fetchall()
-            return {"ok": True, "tasks": [dict(task=x[0], title=x[1], members=json.loads(x[2]), desc=x[3] or "",
+            names = {}
+            return {"ok": True, "tasks": [dict(task=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names), desc=x[3] or "",
                                                range=json.loads(x[4] or "[]"), poster=x[5],
                                                state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "") for x in rows]}
         if req["t"] == "task.update":

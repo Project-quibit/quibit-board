@@ -131,3 +131,18 @@ def test_cli_covers_every_mcp_tool():
                 assert e.code != 2, argv
             except Exception:
                 pass
+
+
+def test_own_commit_author_uses_chosen_name():
+    """PBC-20：本人的提交换成自己取的名字，别人的不动；没取名字的不换。"""
+    from pb.daemon import Daemon
+    d = Daemon.__new__(Daemon)
+    d._git_name, d.state = "real-name", {}
+    link = {"t": "git.link", "author": "real-name", "commit": "c"}
+    d.learn_name({"name": "成员 3f2a", "named": False})
+    assert d.as_shown(link) is link
+    d.learn_name({"name": "阿七", "named": True})
+    assert d.as_shown(link)["author"] == "阿七" and link["author"] == "real-name"
+    hist = d.as_shown({"t": "git.history", "commits": [link, {"author": "别人"}]})
+    assert [c["author"] for c in hist["commits"]] == ["阿七", "别人"]
+    assert d.as_shown({"t": "area", "author": "real-name"})["author"] == "real-name"

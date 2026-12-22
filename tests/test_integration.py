@@ -326,10 +326,12 @@ def test_user_head_untouched_and_notes(world):
             break
         time.sleep(0.1)
     assert note.startswith(f"pb {REGION} {a.mid} mseq 1..")
-    time.sleep(0.3)
-    st = Store(srv.db, proto.server_config(CFG))
-    links = st.git_links_for(REGION, head)
-    st.close()
+    links, end = [], time.time() + 10
+    while not links and time.time() < end:                       # 机器忙时服务端存得慢，等到有为止
+        time.sleep(0.3)
+        st = Store(srv.db, proto.server_config(CFG))
+        links = st.git_links_for(REGION, head)
+        st.close()
     assert links and links[0]["machine_id"] == a.mid and links[0]["mseq_to"] >= 1
 
 

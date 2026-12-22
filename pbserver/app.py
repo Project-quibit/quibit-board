@@ -434,7 +434,7 @@ async def handshake(s: Session) -> bool:
     if not ok:
         s.close_soon("auth")
         return False
-    s.machine, s.account, s.name, s.pub = m["machine"], dev["account_id"], dev["name"], bytes(dev["pubkey"])
+    s.machine, s.account, s.name, s.pub = m["machine"], dev["account_id"], await hub.db(hub.store.shown_name, m["machine"]), bytes(dev["pubkey"])
     hub.by_machine.setdefault(s.machine, set()).add(s)
     s.scope=await hub.db(hub.store.scope,s.machine)
     regions = await hub.db(hub.store.regions_for_account, s.account)
@@ -442,7 +442,8 @@ async def handshake(s: Session) -> bool:
         regions=[r for r in regions if r["id"]==s.scope]
     s.send({"t": "welcome", "session": s.sid, "regions": [{"id": r["id"], "tier": r["tier"]} for r in regions],
             "tiers": hub.cfg["tiers"], "time": time.time(), "server_pk": hub.server_pk,
-            "lease_ttl": hub.cfg["lease_ttl"], "lease_renew": hub.cfg["lease_renew"]})
+            "lease_ttl": hub.cfg["lease_ttl"], "lease_renew": hub.cfg["lease_renew"], "name": s.name,
+            "named": await hub.db(lambda: member.named(hub.store.db, s.account))})   # PBS-55-4
     return True
 
 
@@ -659,7 +660,7 @@ async def h_relay(s: Session, m: dict):
     if dev is None or dev["revoked_at"] is not None or src == s.machine:
         s.send({"t": "bundle.nack", "id": m.get("id"), "region": m.get("region"), "mseq": 0, "reason": "relay_bad_device"})
         return
-    await h_put(s, m, {"machine": src, "pub": bytes(dev["pubkey"]), "account": dev["account_id"], "name": dev["name"]})
+    await h_put(s, m, {"machine": src, "pub": bytes(dev["pubkey"]), "account": dev["account_id"], "name": await hub.db(hub.store.shown_name, src)})
 
 
 async def _region_access(s: Session, m: dict):
@@ -1313,6 +1314,9 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         except (ValueError, TypeError, AttributeError):
             return JSONResponse({"error": "bad_request"}, status_code=400)
         out = await asyncio.get_running_loop().run_in_executor(webx, web_run, op, account, arg, name)
+        if op == "nick" and "error" not in out:   # PBS-55：改名后，已连着的设备马上用新名字
+            for x in [x for v in hub.by_machine.values() for x in v if x.account == account.strip().lower()]:
+                x.name = await hub.db(hub.store.shown_name, x.machine)
         for region in list(hub.p2p):              # PBS-46-5：组织切换了「仅自主持协作」，在线的组立刻开新一轮
             if (await hub.db(hub.store.self_host, region))["locked"] != hub.p2p_lock.get(region):
                 await p2p_round(hub, region)
