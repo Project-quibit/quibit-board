@@ -441,6 +441,18 @@ def _thesis(a) -> int:
     return _out(res, a.json, _plain)
 
 
+def _comfy(a) -> int:
+    """PBC-18：ComfyUI 工作流。"""
+    from . import comfy
+    g = Git(a.repo)
+    try:
+        pb_dir = g.pb_dir
+    finally:
+        g.close()
+    name, file = ("", a.name) if a.action == "verify" else (a.name, a.file)
+    return _out(comfy.run(a.repo, pb_dir, a.action, name, file, None, a.intent, a.yes, a.dry_run, a.accept_risk, a.set, a.priority, a.may_repeat), a.json, _plain)
+
+
 def _update(a) -> int:
     """PB-92、PB-104：pb update status / check / auto on|off / subscribe / unsubscribe / apply / rollback。"""
     from . import update as U
@@ -534,6 +546,17 @@ def main(argv=None) -> int:
     p.add_argument("--into", default="", help="enable：skill 装到哪个目录")
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
     p.add_argument("--paid", action="store_true", help="操作员已答应按超出免费额度计费（KT-5）")
+    p = sub.add_parser("comfy", help="ComfyUI 工作流（CU）：new / import <名> <文件> / patch <名> <diff> / diff / check / build / verify <包> / trust [公钥] / untrust / push / pull / status / list / log / delete；交给算力运行（CA）：pool [调度端公钥] / run <名> / runs / cancel <运行号> / nodes")
+    p.add_argument("action", choices=["pool", "run", "runs", "cancel", "nodes", "new", "import", "patch", "diff", "check", "build", "verify", "trust", "untrust", "push", "pull", "status", "list", "log", "delete"])
+    p.add_argument("name", nargs="?", default="", help="工作流名；verify 时是 .cwf 文件，trust 时是公钥")
+    p.add_argument("file", nargs="?", default="", help="import 的工作流、patch 的 diff 脚本、diff 的对照文件、build 的输出文件")
+    p.add_argument("--intent", default="", help="push、build：一句话说明；默认用上次 patch 的意图")
+    p.add_argument("--dry-run", action="store_true", help="patch：只看结果，不写入")
+    p.add_argument("--set", action="append", default=[], metavar="参数=值", help="run：替换 params.json 里登记过的参数")
+    p.add_argument("--priority", type=int, default=1, choices=[0, 1, 2], help="run：优先级，默认 1")
+    p.add_argument("--may-repeat", action="store_true", help="run：含第三方或收费节点时也允许断线后重跑")
+    p.add_argument("--accept-risk", action="store_true", help="verify：操作员看过风险项并接受")
+    p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
     p = sub.add_parser("update", help="更新（PB-92、PB-104）：status / check / auto on|off（客户端自动更新，默认关）/ subscribe|unsubscribe <类> / apply <类> [版本] / rollback [备份]")
     p.add_argument("action", choices=["status", "check", "auto", "subscribe", "unsubscribe", "apply", "rollback"])
     p.add_argument("kind", nargs="?", default="", help="client / skill / advanced；auto 时是 on 或 off；rollback 时是备份名")
@@ -616,6 +639,8 @@ def main(argv=None) -> int:
         return _feature(a)
     if a.cmd == "thesis":
         return _thesis(a)
+    if a.cmd == "comfy":
+        return _comfy(a)
     if a.cmd in ("p2p", "tunnel"):   # PB-98 / PB-99
         return _p2p(a)
     if a.cmd == "update":

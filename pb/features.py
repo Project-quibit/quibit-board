@@ -53,6 +53,9 @@ REGISTRY = {
     "thesis": dict(title="逑比德开题板", ver=1, impl=True, deps=[], ask_only=True, setup=True,   # KT-2
                    what="把研究课题画成命题白板；你要求时才提交、刷新和分享，没有自动同步，服务器不查文献也不排版",
                    where="由你选：服务器代存，或只在本机", who="只在本机时只有你；服务器代存时是团队成员，生成分享链接后是拿到链接的人"),
+    "comfy": dict(title="ComfyUI 工作流", ver=1, impl=True, deps=[],   # CU-4
+                  what="用 diff 脚本构建和调整 ComfyUI 工作流，检查后签名打包；你要求时才提交和取回，没有自动同步；运行时把签名请求交给你选定的算力调度端",
+                  where="本机 comfy/ 目录；提交后存一份在协调服务", who="提交后团队成员都能看到节点图和提示词；图片和模型不上传；运行时算力机主人也能看到"),
     "rules": dict(title="规则强度档", ver=1, impl=False, deps=[],
                   what="允许把客户端规则调到需理由、需人确认、拦截三档（PB-89）",
                   where="本机 .pb/rules.toml", who="本机和大屏"),

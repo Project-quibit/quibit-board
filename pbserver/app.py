@@ -22,7 +22,7 @@ from pbcore import objects as O, proto, content, cbor
 from pbcore.ratelimit import TokenBucket
 
 from .store import Store, StoreError
-from . import chat, member, ghapp, pools, image, linktoken, admin, thesis
+from . import chat, member, ghapp, pools, image, linktoken, admin, thesis, comfy, compute
 
 try:                                    # PBS-49：自建部署可选的连接检查，仓库里不带
     from . import site_guard
@@ -1085,6 +1085,48 @@ async def h_thesis(s, m):
     s.send({"t": "res", "id": m.get("id"), **r})
 
 
+async def h_comfy(s, m):
+    """PBS-52：ComfyUI 工作流。按账号核对权限；只应答，不主动推送。"""
+    hub, region, st, op = s.hub, m.get("region"), s.hub.store, m["t"].split(".", 1)[1]
+    try:
+        if (hub.host_mode or not isinstance(region, str) or s.scope not in (None, region)
+                or not await hub.db(st.can_access, s.account, region)):
+            r = {"ok": False, "error": "no_access"}
+        elif op == "push":
+            r = await hub.db(comfy.push, st, region, s.account, s.pub, m)
+        elif op == "list":
+            r = await hub.db(comfy.listing, st, region)
+        elif op == "delete":
+            r = await hub.db(comfy.delete, st, region, s.account, m.get("name"))
+        else:
+            r = await hub.db(comfy.get if op == "get" else comfy.log, st, region, m.get("name"))
+    except comfy.C.ComfyError as e:
+        r = e.res
+    except ValueError as e:
+        r = {"ok": False, "error": str(e)}
+    s.send({"t": "res", "id": m.get("id"), **r})
+
+
+async def h_compute(s, m):
+    """PBS-53：算力信箱。只存放和转交签名信封。"""
+    hub, region, st, op = s.hub, m.get("region"), s.hub.store, m["t"].split(".", 1)[1]
+    try:
+        if (hub.host_mode or not isinstance(region, str) or s.scope not in (None, region)
+                or not await hub.db(st.can_access, s.account, region)):
+            r = {"ok": False, "error": "no_access"}
+        elif op == "post":
+            r = await hub.db(compute.post, st, region, s.account, s.pub, m)
+        elif op == "take":
+            r = await hub.db(compute.take, st, region, s.pub, m)
+        else:
+            r = await hub.db(compute.pools, st, region)
+    except comfy.C.ComfyError as e:
+        r = e.res
+    except ValueError as e:
+        r = {"ok": False, "error": str(e)}
+    s.send({"t": "res", "id": m.get("id"), **r})
+
+
 class Feeder:
     """主持把服务器来的批和本机存的原始批灌进组内日志（PB-99-13）。对 Hub 来说像一条连接。"""
 
@@ -1117,7 +1159,7 @@ HANDLERS = {
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
     "bundle.relay": h_relay, "p2p.state": h_p2p, "p2p.key_put": h_p2p, "p2p.key_get": h_p2p, "p2p.elect": h_p2p, "p2p.host": h_p2p, "p2p.reelect": h_p2p,
-    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "chat.post": h_chat_post, "chat.img": h_chat_img, **{f"thesis.{x}": h_thesis for x in ("begin", "blob", "commit", "list", "get", "read", "share", "delete")}, "team.link_pub": h_link_pub,
+    "conflict.list": h_conflict, "git.link": h_git_link, "git.history": h_git_history, "area.set": h_area, "chat.sync": h_chat, "chat.got": h_chat, "chat.post": h_chat_post, "chat.img": h_chat_img, **{f"thesis.{x}": h_thesis for x in ("begin", "blob", "commit", "list", "get", "read", "share", "delete")}, **{f"compute.{x}": h_compute for x in ("post", "take", "pools")}, **{f"comfy.{x}": h_comfy for x in ("push", "list", "get", "log", "delete")}, "team.link_pub": h_link_pub,
 }
 
 
@@ -1225,6 +1267,17 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         text = await hub.db(thesis.page, hub.store, q.get("nonce"), q.get("share"), q.get("account"), q.get("region"), q.get("board"))
         return PlainTextResponse(text or "", status_code=200 if text else 404)
 
+    async def local_comfy(request):   # PBS-52-4：同上
+        if outsider(request):
+            return PlainTextResponse("", status_code=404)
+        q = request.query_params
+        if request.path_params["what"] == "list":
+            return JSONResponse({"flows": await hub.db(comfy.mine, hub.store, q.get("account") or "")})
+        if request.path_params["what"] == "compute":   # PBS-53-5
+            return PlainTextResponse(await hub.db(compute.page, hub.store, q.get("account") or ""))
+        text = await hub.db(comfy.page, hub.store, q.get("account"), q.get("region"), q.get("flow"), q.get("v"))
+        return PlainTextResponse(text or "", status_code=200 if text else 404)
+
     async def local_chat(request):
         h = request.headers
         if outsider(request):
@@ -1295,6 +1348,7 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
     app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"]), Route("/local/board/{region}/layout", local_layout, methods=["POST"]),
                             Route("/local/board/{region}/image", local_image, methods=["POST"]), Route("/local/board/{region}/image/{hash}", local_image, methods=["GET"]),
                             Route("/local/thesis/{what}", local_thesis, methods=["GET"]),
+                            Route("/local/comfy/{what}", local_comfy, methods=["GET"]),
                             Route("/local/web", local_web, methods=["POST"])], lifespan=lifespan)
     app.state.hub = hub
     return app

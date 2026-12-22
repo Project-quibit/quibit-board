@@ -113,6 +113,15 @@ TOOLS = [
          "action": {"type": "string", "enum": ["status", "push", "pull", "list", "share", "unshare", "delete", "store"]},
          "dir": {"type": "string", "description": "课题目录，默认项目根"}, "board": {"type": "string", "description": "板号；目录提交过就不用"},
          "store": {"type": "string", "enum": ["server", "local"]}, "confirmed": {"type": "boolean"}, "paid": {"type": "boolean"}}, "required": ["action"]}},
+    {"name": "comfy_manage", "description": "ComfyUI 工作流的构建、传送和运行。new 新建；import 导入 API 格式文件；patch 应用 diff 脚本（diff 直接给对象，或 file）；diff 导出差异；check 检查并给出 base；"
+                                            "build 签名打包；verify 验包；trust / untrust 信任名单（name=公钥）；push、pull、list、log、delete 连服务器，操作员要求时才用。pool 选定算力调度端（name=公钥）；run 把工作流交给它运行，runs 看状态和没派出去的原因，cancel（name=运行号）、nodes 看机器。返回 need_confirm 时讲给操作员听，答应后再带 confirmed。",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["pool", "run", "runs", "cancel", "nodes", "new", "import", "patch", "diff", "check", "build", "verify", "trust", "untrust", "push", "pull", "status", "list", "log", "delete"]},
+         "name": {"type": "string"}, "file": {"type": "string", "description": "相对项目根"},
+         "diff": {"type": "object", "description": "{format:1, base, intent, ops:[…]}；op 有 add_node、remove_node、replace_node、set_input、remove_input、connect{from:[节点,序号],to:[节点,输入]}、disconnect、set_title、set_param、remove_param"},
+         "params": {"type": "object", "description": "run：要替换的已登记参数"}, "priority": {"type": "integer", "enum": [0, 1, 2]}, "may_repeat": {"type": "boolean"},
+         "intent": {"type": "string"}, "dry_run": {"type": "boolean"}, "accept_risk": {"type": "boolean", "description": "操作员看过风险项并接受"},
+         "confirmed": {"type": "boolean"}}, "required": ["action"]}},
     {"name": "p2p_server", "description": "点对点协作的子开关：off 关闭与服务器数据交换（自己不会被选为协作主持者，也不负责和服务器交换数据），on 重新打开，status 查看。"
                                         "只在 p2p 已开启且操作员要求时调用，不需要确认。返回里有 peer_server_off 时，主动问操作员是否也关闭。",
      "inputSchema": {"type": "object", "properties": {
@@ -143,7 +152,7 @@ OPS.update({k.replace("_", ".", 1): v for k, v in OPS.items() if "_" in k})
 
 # PB-109-1：工具跟着高级功能显隐；没列出的照样能调用，功能没开时返回 feature_off
 NEEDS = {"sync_pull": "sync", "sync_manage": "sync", "smoke_report": "sync", "smoke_list": "sync",
-         "task_update": "tasks", "conflict_negotiate": "negotiate", "p2p_server": "p2p", "tunnel_manage": "p2p", "thesis_manage": "thesis"}
+         "task_update": "tasks", "conflict_negotiate": "negotiate", "p2p_server": "p2p", "tunnel_manage": "p2p", "thesis_manage": "thesis", "comfy_manage": "comfy"}
 
 
 def visible(pb_dir: str) -> list:
@@ -191,6 +200,15 @@ def handle(req: dict, client: Client, lane: str):
             g = dict(p.get("arguments") or {})
             res = thesis.run(client.repo, client.pb_dir, g.get("action") or "", g.get("dir") or "", g.get("board") or "",
                              g.get("confirmed") is True, g.get("paid") is True, g.get("store") or "")
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}],
+                    "isError": not res.get("ok", True)}
+        if p.get("name") == "comfy_manage":                # PBC-18：同上
+            from . import comfy
+            g = dict(p.get("arguments") or {})
+            res = comfy.run(client.repo, client.pb_dir, g.get("action") or "", g.get("name") or "",
+                            os.path.join(client.repo, g["file"]) if g.get("file") else "", g.get("diff"), g.get("intent") or "",
+                            g.get("confirmed") is True, g.get("dry_run") is True, g.get("accept_risk") is True,
+                            g.get("params") or {}, g.get("priority", 1), g.get("may_repeat") is True)
             return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}],
                     "isError": not res.get("ok", True)}
         if p.get("name") in ("feature_manage", "client_update"):   # PB-91 / PB-92：本机文件，不经守护进程
@@ -375,7 +393,7 @@ def serve(repo: str, stdin=None, stdout=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
         stdout = sys.stdout
     # PBD-35-6：先加载全部模块，免得自动更新换了文件后新旧混用
-    from . import features, gitlayer, thesis, tunnel, update, upstream, web  # noqa: F401
+    from . import comfy, features, gitlayer, thesis, tunnel, update, upstream, web  # noqa: F401
     lane = "mcp-" + os.urandom(3).hex()
     client = Client(repo)
     client.chat = True

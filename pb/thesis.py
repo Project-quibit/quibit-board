@@ -181,6 +181,8 @@ def secrets_in(root, files) -> dict:
 # ------------------------------------------------------------------ 连服务器：一次一连
 
 class Link:
+    kind = "thesis"                             # 请求前缀；ComfyUI 工作流共用这条连接（PBC-18）
+
     def __init__(self, pb_dir):
         self.cfg, self.pb_dir = load_config(pb_dir), pb_dir
         if not self.cfg.get("server") or not self.cfg.get("region"):
@@ -210,9 +212,16 @@ class Link:
 
     async def __call__(self, op, **kw) -> dict:
         try:
-            r = await self.c.request({"t": f"thesis.{op}", "region": self.cfg["region"], **kw}, timeout=60)
+            r = await self.c.request({"t": f"{self.kind}.{op}", "region": self.cfg["region"], **kw}, timeout=60)
         except (ConnectionError, asyncio.TimeoutError, OSError):
             raise Fail("offline")
+        # ----2026-12-23 01:20 服务器重启时连接库抛自己的异常，按断线处理，不让常驻进程退出 PBC-19-6s
+        except Exception as e:
+            from websockets.exceptions import WebSocketException
+            if isinstance(e, WebSocketException):
+                raise Fail("offline")
+            raise
+        # ----2026-12-23 01:20 服务器重启时连接库抛自己的异常，按断线处理，不让常驻进程退出 PBC-19-6e
         r.pop("t", None), r.pop("id", None)
         if not r.get("ok"):
             r.pop("ok", None)

@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 
-from . import chat, member, pools, thesis
+from . import chat, comfy, compute, member, pools, thesis
 
 from pbcore import cbor, globs, privacy
 from pbcore import linemap, refs as refidx, content
@@ -250,7 +250,7 @@ class Store:
             confine(t)
         else:
             t = Sandbox(self.root, dir_id).open_db(_open)   # PB-96：每个板一个沙箱，库连接只能碰自己的文件
-        t.executescript(SCHEMA + chat.SCHEMA + thesis.SCHEMA)
+        t.executescript(SCHEMA + chat.SCHEMA + thesis.SCHEMA + comfy.SCHEMA + compute.SCHEMA)
         t.execute("CREATE TABLE IF NOT EXISTS board_layout (region TEXT, key TEXT, value TEXT, account TEXT, t REAL, PRIMARY KEY(region, key))")   # PBS-46-1
         chat.migrate(t)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
@@ -1647,6 +1647,8 @@ class Store:
                         "revoked_at=COALESCE(revoked_at, ?) WHERE account_id=?", (now, account))
         chat.forget(self, account)
         thesis.forget(self, account)                  # KT-4
+        comfy.forget(self, account)                   # CU-5-5
+        compute.forget(self, account)
         self.db.execute("DELETE FROM org_members WHERE account_id=?", (account,))
         self.audit("account_delete", detail=f"{len(rows)} devices")
         return len(rows)
