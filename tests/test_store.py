@@ -387,10 +387,10 @@ def test_team_link_pending(tmp_path):   # PBS-26
     from pbserver.store import Store, StoreError
     st = Store(str(tmp_path / "s.db"), proto.server_config(None))
     t = st.team_create("a@x.com", "A")
-    r = st.team_link(t["org"], "a@x.com", "repo", "liketocood345/quibit-board")
+    r = st.team_link(t["org"], "a@x.com", "repo", "Project-quibit/quibit-board")
     assert r["state"] == "pending" and len(r["link_state"]) == 32
     st.team_link(t["org"], "a@x.com", "org", "my-org")
-    assert [x["name"] for x in st.team_info(t["org"])["links"]] == ["liketocood345/quibit-board", "my-org"]
+    assert [x["name"] for x in st.team_info(t["org"])["links"]] == ["Project-quibit/quibit-board", "my-org"]
     for bad in (("repo", "nope"), ("org", "a/b"), ("repo", "a/b.git"), ("x", "a")):
         with pytest.raises(StoreError):
             st.team_link(t["org"], "a@x.com", *bad)

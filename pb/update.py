@@ -24,7 +24,7 @@ import zipfile
 from . import __version__
 from .localstore import pb_home, read_json, write_json
 
-API = "https://api.github.com/repos/liketocood345/quibit-board/releases"
+API = "https://api.github.com/repos/Project-quibit/quibit-board/releases"
 KINDS = {"client": "轻量客户端", "skill": "基础 skill（project-manual、git-collab）",
          "advanced": "高级功能的 skill（quibit-board 及其附录）"}
 SKILLS = {"skill": ("project-manual", "git-collab"), "advanced": ("quibit-board",)}

@@ -376,7 +376,7 @@
     if (!empty && !first) { if (hint) { hint.remove(); hint = null; } return; }
     if (hint || dismissed) return;
     const region = s.region || '';
-    const ask = id => '请从 https://github.com/liketocood345/quibit-board/releases/latest 下载 pb 客户端并核对发布哈希，先阅读 skill 目录下 project-manual、git-collab、quibit-board 三份 SKILL.md。用当前项目的 Git 工作树执行 python -m pb init --server wss://quibit.work/pbg --region '+region+' --pair '+id+'；步同步属于高级功能，先向我说明会上传什么，我同意后执行 python -m pb feature request sync，由我在浏览器里点同意，然后执行 python -m pb status 核对在线状态。复用本机已登录的浏览器，不要索要邮箱或登录凭据。';
+    const ask = id => '请从 https://github.com/Project-quibit/quibit-board/releases/latest 下载 pb 客户端并核对发布哈希，先阅读 skill 目录下 project-manual、git-collab、quibit-board 三份 SKILL.md。用当前项目的 Git 工作树执行 python -m pb init --server wss://quibit.work/pbg --region '+region+' --pair '+id+'；步同步属于高级功能，先向我说明会上传什么，我同意后执行 python -m pb feature request sync，由我在浏览器里点同意，然后执行 python -m pb status 核对在线状态。复用本机已登录的浏览器，不要索要邮箱或登录凭据。';
     hint = document.createElement('div');
     hint.style.cssText = 'position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);max-width:min(560px,86vw);z-index:50;' +
       'background:rgba(10,14,20,.92);border:1px solid rgba(120,200,255,.35);border-radius:12px;padding:16px 18px;color:#dfe8f0;font-size:14px;line-height:1.7';

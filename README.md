@@ -27,11 +27,11 @@
 
 最省事的做法是把下面这句话交给你的 AI agent，由它替你完成登录、登记本机和接入：
 
-> 从 https://github.com/liketocood345/quibit-board 下载 pb 客户端，先阅读 skill 目录下 project-manual、git-collab、quibit-board 三份 SKILL.md，然后替我登录 quibit.work 并接入团队；要开启步同步等高级功能时先向我说明，由我确认。
+> 从 https://github.com/Project-quibit/quibit-board 下载 pb 客户端，先阅读 skill 目录下 project-manual、git-collab、quibit-board 三份 SKILL.md，然后替我登录 quibit.work 并接入团队；要开启步同步等高级功能时先向我说明，由我确认。
 
 手动操作：
 
-1. 下载 [Releases](https://github.com/liketocood345/quibit-board/releases) 里的客户端压缩包，解压后安装依赖：
+1. 下载 [Releases](https://github.com/Project-quibit/quibit-board/releases) 里的客户端压缩包，解压后安装依赖：
 
        python -m pip install -r requirements.txt
 
