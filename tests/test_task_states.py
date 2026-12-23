@@ -9,7 +9,7 @@ def make():
     st = Store.__new__(Store)
     db = sqlite3.connect(":memory:")
     db.execute("CREATE TABLE board_tasks (region TEXT, task TEXT, title TEXT, members TEXT, descr TEXT, range TEXT, poster TEXT, "
-               "state, note, state_by, state_at REAL, PRIMARY KEY(region,task))")
+               "state, note, state_by, state_at REAL, img, poster_acct, PRIMARY KEY(region,task))")
     st._t = lambda region: db
     st.db = db
     db.row_factory = sqlite3.Row

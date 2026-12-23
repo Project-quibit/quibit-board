@@ -18,7 +18,7 @@ const hashS = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.c
 // PB-57: hosted demos keep all changes in this document only.
 const offline = location.protocol === 'file:';
 const LIVE = window.PB_LIVE || null;   // PB-68：实时大屏，数据来自快照，第一版只读
-const liveRO = () => { say('实时大屏第一版只读：领取、改范围、指派请用轻量客户端'); return true; };
+const liveRO = () => { say('领取、改范围、指派请用轻量客户端'); return true; };
 if ($('restartDemo')) $('restartDemo').onclick = () => location.reload();
 if (matchMedia('(max-width:760px)').matches) document.body.classList.add('fold');
 const KEY = 'pb-my-avatar';
@@ -358,7 +358,8 @@ const usedSlots = () => Object.values(M).filter(m => !m.offline && (m.state === 
 
 // PBE-52：任务的四个状态
 const TASK_ST = { pending: '未领取', claimed: '正在进行', verifying: '完成并正在验证', verified: '完成并充分验证' };
-const taskShown = (t) => !t.unlisted && t.state !== 'verified';   // 还要画范围、排进待办的任务
+const taskShown = (t) => !t.unlisted && t.state !== 'verified';   // 还排进待办的任务
+const areaShown = (t) => taskShown(t) && t.state !== 'verifying';      // PBE-52-3：还要画区域的任务
 const TASKS = LIVE ? [] : [
   { id: 'pb-7f3a', title: '面捕转换输出新 pose 格式', desc: '主 UI 与面捕转换之间的 pose 向量加上眨眼置信度', state: 'claimed', poster: 'd', claimer: 'b', range: ['mocap', 'ui'], src: 'claimed' },
   { id: 'pb-2c91', title: '统一 TensorRT 引擎缓存目录', desc: '缓存路径写进同一份配置，THA4 推理与打包脚本同时改', state: 'pending', poster: 'a', range: ['poser', 'pkg'], src: 'auto' },
@@ -485,7 +486,7 @@ let mdrag = null, dragMoved = false;
 // PBE-53：选中的工作区；拖过的模块记下位置，重新排版后放回原处
 let picked = null;
 const MOVED = new Map();
-const pickedTask = () => TASKS.find(t => t.id === picked && t.range && taskShown(t));
+const pickedTask = () => TASKS.find(t => t.id === picked && t.range && areaShown(t));
 function pickArea(t) {
   picked = t ? t.id : null;
   for (const g of $('ranges').children) g.classList.toggle('picked', g.dataset.task === picked);
@@ -500,7 +501,7 @@ const keepMoved = () => CODE_MODS.forEach(m => { const p = MOVED.get(m.id); if (
 function toggleMyTask(t) {
   if (LIVE) return liveRO();
   if (!t || (t.busy && !t.claimer) || t.unlisted) return;
-  if (t.state === 'verified') return say(`${t.id} 已充分验证，要改先退回`);
+  if (t.state === 'verified' || t.state === 'verifying') return say(`${t.id} ${TASK_ST[t.state]}，要改先退回`);
   if (M.me.task === t.id) {
     leaveTask(M.me);
   } else {
@@ -524,7 +525,7 @@ function renderRanges() {
   if (mode === 'git') return;
   if (altOn()) { if (codeView === 'chord') drawBoard(); return; }   // PBE-43：弦图自己画工作区虚线框
   TASKS.forEach(t => {
-    if (!t.range || !taskShown(t)) return;
+    if (!t.range || !areaShown(t)) return;
     const bs = boxesFor(t.range); if (!bs.length) return;               // 范围在当前模式里没有对应块
     const col = t.state !== 'pending' && M[t.claimer] ? hue(M[t.claimer]) : '#6b7580';
     const gg = mk('g', { class: 'range' + (t.id === picked ? ' picked' : '') }, g);
@@ -537,11 +538,12 @@ function renderRanges() {
       mk('rect', { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, rx: 16, stroke: col }, gg);
       if (k) { const p = bs[k - 1]; mk('path', { d: `M${p.x1 - 8} ${p.y0 + 14}H${b.x0}`, class: 'rlink', stroke: col }, gg); }
     });
-    mk('text', { x: bs[0].x0 + 12, y: bs[0].y0 + (mode === 'manual' ? -4 : 18), fill: col }, gg).textContent = `${t.id} ${t.title}${{ pending: '（未领取）', verifying: '（正在验证）' }[t.state] || ''}`;
+    mk('text', { x: bs[0].x0 + 12, y: bs[0].y0 + (mode === 'manual' ? -4 : 18), fill: col }, gg).textContent = `${t.id} ${t.title}${t.state === 'pending' ? '（未领取）' : ''}`;
   });
 }
 function drawBoard() {
   const keep = focusId; drawBoard0();                                   // PBE-37：重画后保留高亮
+  if (hitIds.length) markHits(hitIds);
   const m = keep && byId[keep]; if (m && altOn()) { m.pinned = true; focusAlt(m.id); } else if (m && m.el) { m.pinned = true; m.el.classList.add('sel'); focusMod(m); } else focusMod(null);
 }
 // ----2026-12-19 11:05 依赖矩阵和弦图画在大屏画布上，不用独立窗口 PBE-41 PBE-43s
@@ -579,7 +581,7 @@ function drawAlt() {
   const tot = {}; E.forEach(e => { tot[e.a] = (tot[e.a] || 0) + e.n; tot[e.b] = (tot[e.b] || 0) + e.n; });
   let ring = ms.filter(m => tot[m.id]); const lone = ms.filter(m => !tot[m.id]);   // 没有连接的不上圆环，码在旁边（PBE-36）
   // PBE-43-2：画了工作区（任务范围）后，同一工作区的扇区排到一起；一个模块在几个工作区里时归第一个
-  const areas = TASKS.filter(t => t.range && taskShown(t)).map(t => ({ t, ids: new Set(viewIds(t.range)) })).filter(a => a.ids.size);
+  const areas = TASKS.filter(t => t.range && areaShown(t)).map(t => ({ t, ids: new Set(viewIds(t.range)) })).filter(a => a.ids.size);
   const grp = (m) => { const k = areas.findIndex(a => a.ids.has(m.id)); return k < 0 ? areas.length : k; };
   ring = ring.map((m, i) => [grp(m), i, m]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
   const R = Math.max(260, ring.length * 14), cx = R + 260, cy = R + 200;
@@ -682,7 +684,7 @@ function drawBoard0() {
       const nm = s.name.length > 12 ? '…' + s.name.slice(-11) : s.name;
       mk('text', { x: 8, y: 20 }, sg).textContent = `${nm} ${s.files.length}`;
     });
-    g.addEventListener('mousedown', (ev) => { if (ev.button === 0 && (pickedOver(ev.clientX, ev.clientY, m) || taskOverMod(ev.clientX, ev.clientY, m))) return; ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });   // PB-58-5：任务赢时交给画布
+    g.addEventListener('mousedown', (ev) => { if (ev.button === 0 && (ev.shiftKey || pickedOver(ev.clientX, ev.clientY, m) || taskOverMod(ev.clientX, ev.clientY, m))) return; ev.stopPropagation(); mdrag = { m, sx: ev.clientX, sy: ev.clientY, ox: m.x, oy: m.y, moved: false }; });   // PB-58-5：任务赢时交给画布
     g.addEventListener('mouseenter', () => { if (!mdrag && !adrag) showPanel(m, false); });
     g.addEventListener('click', (ev) => { ev.stopPropagation(); if (dragMoved) { dragMoved = false; return; } if (taskOverMod(ev.clientX, ev.clientY, m)) return; showPanel(m, true); });
     g.addEventListener('dblclick', (ev) => { ev.stopPropagation(); const tk = taskOverMod(ev.clientX, ev.clientY, m); if (tk) return toggleMyTask(tk); if (window.PBOpenModule) window.PBOpenModule(m.id); });   // PBE-27：双击打开模块内大屏
@@ -983,6 +985,7 @@ function pickedOver(x, y, m) {
 }
 $('cv').addEventListener('mousedown', (e) => {
   if (e.button === 1) { e.preventDefault(); pan = [e.clientX - vx, e.clientY - vy]; return; }
+  if (e.button === 0 && e.shiftKey) { sel = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY }; e.preventDefault(); return; }   // PBE-57-3
   const modEl = e.target.closest('.mod'), onMod = modEl && MODS.find(q => q.el === modEl);
   const held = e.button === 0 ? pickedOver(e.clientX, e.clientY, onMod) : null;
   if (e.button !== 0 || (modEl && !held && !taskOverMod(e.clientX, e.clientY, onMod))) return;
@@ -996,12 +999,37 @@ $('cv').addEventListener('mousedown', (e) => {
 });
 $('cv').addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
 function selRect() { return { x: Math.min(sel.x0, sel.x1), y: Math.min(sel.y0, sel.y1), w: Math.abs(sel.x1 - sel.x0), h: Math.abs(sel.y1 - sel.y0) }; }
+// PBE-57-1：框住自身一半以上，或框的九成以上落在它里面，才算框中
+function selHit() {
+  const s = selRect(), r = cvr(), b = { x: (s.x - r.left - vx) / vs, y: (s.y - r.top - vy) / vs, w: s.w / vs, h: s.h / vs };
+  const inside = (x, y, w, h) => { const a = Math.max(0, Math.min(b.x + b.w, x + w) - Math.max(b.x, x)) * Math.max(0, Math.min(b.y + b.h, y + h) - Math.max(b.y, y)); return a > 0 && (a >= w * h / 2 || a >= b.w * b.h * .9); };
+  const hits = MODS.filter(m => m.kind !== 'entry' && inside(m.x, m.y, m.w || W, m.h || H));
+  if (hits.length === 1 && hits[0].subs && !hits[0].folded && b.y > hits[0].y + 50) {   // PB-43-5：框只罩住某模块里的几个子模块
+    const inner = hits[0].subs.filter(q => { const o = subObj(q.id); return inside(o.x, o.y, o.w, o.h); });
+    if (inner.length && inner.length < hits[0].subs.length) return { ids: inner.map(q => q.id), subs: true };
+  }
+  return { ids: [...new Set(hits.map(m => m.id))], subs: false };
+}
+let hitIds = [];
+function markHits(ids) {                                                // PBE-57-2：框中的描边变亮；表单开着时重画后保留
+  hitIds = ids; const on = new Set(ids.map(id => byId[id] ? id : parentOf(id)));
+  MODS.forEach(m => { if (m.el) m.el.classList.toggle('hit', mode === 'code' && on.has(m.id)); });
+}
+function selTip(e) {
+  if (Math.max(selRect().w, selRect().h) < 5) return;
+  const tip = $('dragTip'), can = canMove(), h = can ? selHit() : null;
+  if (h) markHits(h.ids);
+  tip.textContent = !can ? '切到代码模块的连线图里才能框选' : h.ids.length ? `${h.ids.length} 个${h.subs ? '子模块' : '模块'}，松手新建任务（Esc 取消）` : '还没框中模块（至少框住一半）';
+  tip.style.display = 'block'; tip.style.left = (e.clientX + 18) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+}
+function stopSel() { sel = null; $('fxSel').setAttribute('display', 'none'); $('dragTip').style.display = 'none'; markHits(draftRange()); }
 function selMods(b = selRect()) {
   const r = cvr(), w0 = (b.x - r.left - vx) / vs, h0 = (b.y - r.top - vy) / vs, w1 = w0 + b.w / vs, h1 = h0 + b.h / vs;
   return MODS.filter(m => m.kind !== 'entry' && m.x < w1 && m.x + (m.w || W) > w0 && m.y < h1 && m.y + (m.h || H) > h0);
 }
 function endSel() {
-  const selPoint = [sel.x0,sel.y0], b = selRect(); $('fxSel').setAttribute('display', 'none'); sel = null;
+  const selPoint = [sel.x0,sel.y0], b = selRect(), hit = canMove() && Math.max(b.w, b.h) >= 5 ? selHit() : null; stopSel();
+  if (Math.max(b.w, b.h) >= 5) { dragMoved = true; setTimeout(() => { dragMoved = false; }, 0); }   // 松手后的那次点击不算点模块
   if (Math.max(b.w,b.h) < 5) {
     pickArea(null);
     const el = document.elementFromPoint(selPoint[0], selPoint[1]);
@@ -1011,18 +1039,9 @@ function endSel() {
     return;
   }
   if (Math.min(b.w,b.h) < Math.max(4,Math.min(12,12*vs))) return;
-  if (LIVE) return liveRO();
-  if (mode !== 'code') return say('任务范围在「代码模块」模式下画（手册和 git 模式只看）');
-  const hits = selMods(b);
-  let ids = [...new Set(hits.map(m => m.id))], subs = false;
-  if (hits.length === 1 && hits[0].subs && !hits[0].folded) {          // PB-43-5：框只罩住某模块里的几个子模块
-    const m = hits[0], r = cvr(), w0 = (b.x - r.left - vx) / vs, h0 = (b.y - r.top - vy) / vs, w1 = w0 + b.w / vs, h1 = h0 + b.h / vs;
-    const inner = m.subs.filter(s => { const q = subObj(s.id); return q.x < w1 && q.x + q.w > w0 && q.y < h1 && q.y + q.h > h0; });
-    if (h0 > m.y + 50 && inner.length && inner.length < m.subs.length) { ids = inner.map(s => s.id); subs = true; }
-  }
-  if (!ids.length) return say('框里没有模块，没有建任务');
-  const tk = { id: newId(), title: '新任务（拖框画出的范围）', desc: '范围：' + ids.map(nameOf).join('、'), state: 'pending', poster: 'me', range: ids, src: 'auto' };
-  TASKS.unshift(tk); renderTasks(); renderRanges(); toast(`画出范围 → ${tk.id}（${ids.length} 个${subs ? '子模块' : '模块'}），拖形象进框就能指派`);
+  if (!hit) return say('框选只在代码模块的连线图里有效');
+  if (!hit.ids.length) return say('没有框中模块：至少要框住模块的一半');
+  openNewTask(hit.ids);                                                 // PBE-56：填好范围，确认才发布
 }
 window.addEventListener('mousemove', (e) => {
   if (adrag) return dragAvatarMove(e);
@@ -1045,6 +1064,7 @@ window.addEventListener('mousemove', (e) => {
   else if (sel) {
     sel.x1 = e.clientX; sel.y1 = e.clientY; const b = selRect();
     const el = $('fxSel'); el.setAttribute('display', ''); el.setAttribute('x', b.x); el.setAttribute('y', b.y); el.setAttribute('width', b.w); el.setAttribute('height', b.h);
+    selTip(e);
   }
 });
 function endRangeDrag() {
@@ -1082,15 +1102,83 @@ function renderTasks() {
   $('slots').textContent = `并行 ${usedSlots()}/${SLOTS}`;
 }
 const GRP_SHUT = { verified: true };
+// ---------- 新建任务的表单（PBE-56） ----------
+const NT = { range: [], files: [], busy: false };
+const draftRange = () => $('newTask').hidden ? [] : NT.range;
+(() => {
+  const f = $('newTask'), inp = document.createElement('input'), ta = document.createElement('textarea'), file = document.createElement('input');
+  inp.type = 'text'; inp.maxLength = 100; inp.placeholder = '标题'; inp.setAttribute('aria-label', '任务标题');
+  ta.maxLength = 500; ta.placeholder = '描述：为什么做、要改哪里、做到什么算完成'; ta.setAttribute('aria-label', '任务描述');
+  file.type = 'file'; file.multiple = true; file.hidden = true; file.accept = 'image/*,.svg,video/mp4,video/webm,video/quicktime';
+  const cnt = document.createElement('small'), rng = div('nrow'), fl = div('nrow'), end = div('nrow'), msg = document.createElement('small');
+  msg.setAttribute('role', 'status');
+  const btn = (t, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.className = cls || ''; b.onclick = fn; return b; };
+  const go = btn('发布', () => submit(), 'go'), pick = btn('附件', () => file.click());
+  end.append(go, btn('收起', () => show(false)), msg); f.append(inp, ta, cnt, rng, fl, end, file);
+  const tell = (t, bad) => { msg.textContent = t || ''; msg.className = bad ? 'bad' : ''; };
+  const count = () => { cnt.textContent = `${ta.value.length}/500${ta.value.trim().length < 50 ? ' · 建议至少 50 字' : ''}`; };
+  function draw() {
+    count(); rng.replaceChildren(div('', '范围：' + (NT.range.length ? '' : '不画（在图上拖框可以选）')));
+    NT.range.forEach(id => { const b = btn(nameOf(id) + ' ✕', () => { NT.range = NT.range.filter(x => x !== id); draw(); }, 'chip'); b.setAttribute('aria-label', '去掉范围 ' + nameOf(id)); rng.appendChild(b); });
+    fl.replaceChildren(pick); pick.disabled = NT.busy || NT.files.length >= 4;
+    NT.files.forEach(x => { const b = btn(`${x.name} ✕`, () => { if (!NT.busy) { NT.files = NT.files.filter(y => y !== x); draw(); } }, 'chip'); b.title = x.name; fl.appendChild(b); });
+    go.disabled = NT.busy; go.textContent = NT.busy ? '发布中…' : '发布'; markHits(draftRange());
+  }
+  function show(on) {
+    if (on) { if (document.body.classList.contains('fold')) setFold(false); window.showPane('tasks'); }
+    f.hidden = !on; $('btnNew').setAttribute('aria-expanded', String(on)); draw();
+    if (on) inp.focus(); else $('btnNew').focus({ preventScroll: true });
+  }
+  window.openNewTask = (ids) => { if (NT.busy) return; if (ids) NT.range = ids; tell(''); show(true); };
+  $('btnNew').onclick = () => f.hidden ? window.openNewTask() : show(false);
+  ta.oninput = count;
+  file.onchange = () => { const fs = [...file.files]; file.value = ''; tell(NT.files.length + fs.length > 4 ? '最多 4 个附件' : '', true); NT.files = NT.files.concat(fs).slice(0, 4); draw(); };
+  f.onkeydown = (e) => {
+    if (e.isComposing) return;                                          // 拼音还没选字时的回车不算
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); show(false); }
+    else if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); submit(); }
+    else if (e.key === 'Enter' && e.target === inp) { e.preventDefault(); ta.focus(); }
+  };
+  const WHY = { not_member: '你不在这个团队里', self_host: '组织启用了自主持协作，请用客户端发布', rate: '太频繁了，等一分钟再试', login: '登录过期了，请刷新页面', too_big: '附件超过 50 MB', too_long: '内容太长，少框几个模块',
+    full_team: '团队的附件空间满了', bad_image: '附件的格式不支持', bad_file: '附件失效了，请重新选', invalid_range: '范围太多，少框几个模块' };
+  async function submit() {                                             // 不用 <form>：演示页的沙箱不许提交表单
+    if (NT.busy) return;
+    const title = inp.value.trim(), desc = ta.value.trim();
+    if (!title) { tell('先写标题', true); return inp.focus(); }
+    const globs = LIVE ? window.PBGlobsOf(NT.range) : [];
+    if (globs.length > 32) return tell(`范围有 ${globs.length} 段，最多 32 段，少框几个模块`, true);
+    NT.busy = true; draw(); let id = null;
+    try {
+      const img = [], files = [];
+      for (const [i, x] of NT.files.entries()) {
+        const n = NT.files.length > 1 ? `${i + 1}/${NT.files.length} · ` : '';
+        tell(`准备附件 ${n}`); const p = await window.PBChat.prep(x, t => tell(n + t));
+        const r = await window.PBChat.upload(p.blob, p.thumb, k => tell(`上传附件 ${n}${Math.round(k * 100)}%`));
+        if (!r || !r.hash) throw r && r.error || 'off';
+        img.push(r.hash); files.push({ h: r.hash, w: 0, ht: 0, b: p.blob.size, k: p.blob.type, p: false });
+      }
+      if (LIVE) { const r = await window.PBPublishTask({ title, desc, range: globs, img }); if (!r.ok) throw r.error; id = r.task; }
+      else { id = newId(); TASKS.unshift({ id, title, desc, files, state: 'pending', poster: 'me', range: NT.range.length ? NT.range : null, src: NT.range.length ? 'manual' : 'none' }); }
+    } catch (err) { NT.busy = false; draw(); return tell(WHY[err] || (typeof err === 'string' && /[\u4e00-\u9fff]/.test(err) ? err : '没有发出去，稍后再试'), true); }
+    NT.busy = false; NT.range = []; NT.files = []; inp.value = ta.value = ''; tell(''); show(false);
+    renderTasks(); renderRanges(); toast(`已发布 ${id}：${title}`);
+    for (let i = 0; i < 40; i++) {                                      // 实时大屏等快照带回来再展开
+      const t = TASKS.find(q => q.id === id); if (t && t.el) { GRP_SHUT.pending = false; renderTasks(); focusTask(t); break; }
+      await new Promise(r => setTimeout(r, 250));
+    }
+  }
+  draw();
+})();
 function setTaskState(t, st) {                                           // PBE-52-4：只在演示页里用
-  if (st === 'verified') Object.values(M).filter(m => m.task === t.id).forEach(m => { const c = t.claimer; t.state = 'verified'; leaveTask(m); t.claimer = c; });
+  if (st === 'verified' || st === 'verifying') { const c = t.claimer; t.state = st; Object.values(M).filter(m => m.task === t.id).forEach(leaveTask); t.claimer = c; }   // PBE-52-3：形象离开区域
   t.state = st === 'claimed' && !t.claimer ? 'pending' : st;
+  if (st === 'claimed' && t.claimer === 'me' && !M.me.task) { meRest(false); joinTask(M.me, t); }
   if (st === 'verified') { GRP_SHUT.verified = false; t.note = '演示：测试通过，已试用'; }
   renderTasks(); renderRanges(); if (mode === 'git') { drawBoard(); fitView(); }
   say(`${t.id}：${TASK_ST[t.state]}`);
 }
-function taskCard(box, t, shut) {
-    if (!t.el) { t.el = div('task'); t.el.dataset.id = t.id; t.el.onclick = e => { if (e.detail < 2) t.el.classList.toggle('open'); };
+function taskCard(box, t, shut, stay) {
+    if (!t.el) { t.el = div('task'); t.el.dataset.id = t.id; t.el.onclick = e => { if (e.detail < 2) { t.el.classList.toggle('open'); if (t.files && t.files.length) taskCard(t.el.parentNode, t, false, true); } };
       t.el.ondblclick = () => toggleMyTask(t); }
     const c = t.el, open = c.classList.contains('open');
     c.replaceChildren();
@@ -1101,14 +1189,23 @@ function taskCard(box, t, shut) {
     c.appendChild(div('st', TASK_ST[t.state] + (t.claimer ? ' · ' + (t.claimerName || nm(t.claimer)) : '') + ' · ' + rs));
     if (M.me.task === t.id) c.appendChild(div('st', t.claimer === 'me' ? '我已领取' : '我已加入'));
     c.appendChild(div('more', `描述：${t.desc}\n发布者：${t.posterName || nm(t.poster)}\n领取者：${t.claimer ? t.claimerName || nm(t.claimer) : '—'}${t.note ? '\n验证：' + t.note : ''}`));
-    const acts = LIVE ? [] : t.state === 'verified' ? [['退回', 'pending']] : M.me.task !== t.id ? [] : t.state === 'claimed' ? [['报完成', 'verifying']] : [['充分验证', 'verified'], ['退回', 'claimed']];
+    if (open && t.files && t.files.length && window.PBChat) {             // PBE-54：展开才加载
+      const k = t.files.map(x => x.h).join();
+      if (t.fk !== k) {
+        t.fk = k; t.fel = div('tfiles');
+        t.fel.onclick = t.fel.ondblclick = e => { if (e.target !== t.fel) e.stopPropagation(); };
+        t.files.forEach(x => t.fel.appendChild(window.PBChat.media(x)));
+      }
+      c.appendChild(t.fel);
+    }
+    const acts = LIVE ? [] : t.state === 'verified' ? [['退回', 'pending']] : t.state === 'verifying' ? (t.claimer === 'me' ? [['充分验证', 'verified'], ['退回', 'claimed']] : []) : M.me.task === t.id && t.state === 'claimed' ? [['报完成', 'verifying']] : [];
     if (acts.length) {
       const row = div('tacts');
       acts.forEach(([txt, st]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.onclick = (e) => { e.stopPropagation(); if (st === 'pending') t.claimer = null; setTaskState(t, st); }; b.ondblclick = (e) => e.stopPropagation(); row.appendChild(b); });
       c.appendChild(row);
     }
     c.classList.toggle('ghost', t.state === 'claimed'); c.classList.toggle('open', open);
-    box.appendChild(c);
+    if (!stay) box.appendChild(c);
 }
 const barPoint = () => { const r = $('tasks').getBoundingClientRect(); return [r.left + r.width * 0.72, r.top + 26]; };
 const cardPoint = (t) => () => { const r = t.el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
@@ -1286,14 +1383,16 @@ function taskBoxAt(x, y) { const p = taskPick(x, y); return p && p.t; }
 // 点在模块上时：放大看时模块赢；缩到 TASK_FIRST_AT 以下任务赢，先选范围里含这个模块的任务（范围最小的）
 function taskOverMod(x, y, m) {
   if (vs >= TASK_FIRST_AT || mode === 'git') return null;
-  const own = TASKS.filter(t => t.range && taskShown(t) && m && rangeHas(t, m.id)).sort((a, b) => a.range.length - b.range.length);
+  const own = TASKS.filter(t => t.range && areaShown(t) && m && rangeHas(t, m.id)).sort((a, b) => a.range.length - b.range.length);
   return own[0] || taskBoxAt(x, y);
 }
 // ----2026-12-19 01:55 重叠的大框也能点到；缩小时任务优先于模块 PB-58-5e
-const inRest = (x, y) => { const r = document.querySelector('.rest').getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
+const restEl = () => docked ? $('restOpen') : document.querySelector('.rest');
+const inRest = (x, y) => { const r = restEl().getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
 function previewText(m, x, y) {
   const tk = taskBoxAt(x, y), self = m === M.me;
-  if (inRest(x, y)) return '松手取消';
+  if (inRest(x, y)) return self && m.state !== 'rest' ? '我去休息' : '松手取消';
+  if (self && m.state === 'rest') return !LIVE && tk ? `我结束休息，进入 ${tk.id}` : '我结束休息';
   if (m.state === 'rest') return tk ? `提醒 ${m.name} 上线，上线后接手 ${tk.id}` : `提醒 ${m.name} 上线`;
   if (tk) return self ? (tk.state === 'pending' ? `我来领取 ${tk.id}` : `我加入 ${tk.id}`) : `指派给 ${m.name}：${tk.id}`;
   return self ? (m.task ? `我退出 ${m.task}` : '放回协作板') : (m.task ? `请 ${m.name} 退出 ${m.task}` : `${m.name} 当前没有任务`);
@@ -1303,7 +1402,7 @@ window.addEventListener('mousedown', (e) => {
   if (e.target.closest('#taskbar,header,button,.range text,.gnode,.panel')) return;
   const m = avatarAt(e.clientX, e.clientY); if (!m) return;
   e.preventDefault(); e.stopPropagation();
-  adrag = { m, x: e.clientX, y: e.clientY, was: m.state };
+  adrag = { m, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, was: m.state };
   m.dragging = true; if (m !== M.me && M.me.state === 'wander' && !M.me.script.length) M.me.tow = m;
   $('dragTip').style.display = 'block';
 }, true);
@@ -1311,10 +1410,11 @@ function dragAvatarMove(e) {
   const m = adrag.m; adrag.x = e.clientX; adrag.y = e.clientY;
   m.x = m.ax = e.clientX; m.y = m.ay = e.clientY; m.vx = m.vy = 0;
   const tip = $('dragTip'); tip.textContent = previewText(m, e.clientX, e.clientY) + '（Esc 取消）';
+  restEl().classList.toggle('over', m === M.me && inRest(e.clientX, e.clientY));
   tip.style.left = (e.clientX + 18) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
 }
-function endDrag() { if (!adrag) return; adrag.m.dragging = false; M.me.tow = null; $('dragTip').style.display = 'none'; const a = adrag; adrag = null; return a; }
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && adrag) { endDrag(); say('已取消'); } else if (e.key === 'Escape' && picked) pickArea(null); });
+function endDrag() { if (!adrag) return; restEl().classList.remove('over'); adrag.m.dragging = false; M.me.tow = null; $('dragTip').style.display = 'none'; const a = adrag; adrag = null; return a; }
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && sel) { stopSel(); say('已取消框选'); } else if (e.key === 'Escape' && adrag) { const m = adrag.m; endDrag(); m.arrive = true; say('已取消'); } else if (e.key === 'Escape' && picked) pickArea(null); });
 function leaveTask(m) {
   const tk = TASKS.find(x => x.id === m.task);
   if (tk && tk.claimer === m.k) {
@@ -1341,9 +1441,27 @@ function joinTask(m, tk) {
   else if (!tk.claimer) { tk.claimer = m.k; m.carry = tk; }
   m.task = tk.id; m.state = 'box'; m.wt = null; renderTasks(); renderRanges();
 }
+// PBE-55：自己进出休息区
+function meRest(on) {
+  const m = M.me; if (on === (m.state === 'rest')) return;
+  if (on) { if (!LIVE && m.task) leaveTask(m); ensureSlot(m); m.state = 'rest'; m.offline = true; m.tagText = '去休息了'; }
+  else { dropSlot(m); m.state = 'wander'; m.ww = null; m.offline = false; m.tagText = ''; }
+  m.arrive = true; renderTasks();
+}
+async function setMyRest(on) {
+  if (on === (M.me.state === 'rest')) { M.me.arrive = true; return; }
+  meRest(on); say(on ? '你在休息，全队都看得到；拖出来就结束' : '休息结束');
+  if (!LIVE) return;
+  const r = await window.PBSetRest(on);
+  if (!r.ok) { meRest(!on); say('没有存上，稍后再试'); }
+}
 function dragAvatarEnd(e) {
-  if (LIVE) { endDrag(); return liveRO(); }
   const a = endDrag(); const m = a.m, x = e.clientX, y = e.clientY, tk = taskBoxAt(x, y);
+  if (m === M.me && Math.hypot(x - a.x0, y - a.y0) >= 5) {
+    if (inRest(x, y)) return setMyRest(true);
+    if (m.state === 'rest') { setMyRest(false); if (LIVE || !tk) return; }
+  }
+  if (LIVE) { m.arrive = true; return m === M.me ? undefined : liveRO(); }
   if (inRest(x, y)) return;
   if (m.state === 'rest') {                       // 提醒上线；拖进框 = 上线后接手
     toAgent(m, tk ? `pb! wake from=我 task=${tk.id}` : 'pb! wake from=我');
@@ -1413,7 +1531,7 @@ $('btnIdle').onclick = () => {
   ensureSlot(m); m.arrive = true; m.state = 'rest'; m.offline = true; renderTasks(); say(`${m.name}：30 分钟无行动，进入休息区`);
 };
 $('btnWake').onclick = () => {
-  const m = Object.values(M).find(x => x.state === 'rest'); if (!m) return say('休息区没有人');
+  const m = Object.values(M).find(x => x.state === 'rest' && x !== M.me); if (!m) return say('休息区没有人');
   comeOnline(m); say(`${m.name}：上线，开始游荡`);
 };
 // ----2026-12-19 11:05 顶栏按钮按关系分组 PBE-45s
@@ -1508,7 +1626,7 @@ const later = (fn) => (...a) => { if (!pressing) return fn(...a); held.delete(fn
 addEventListener('pointerdown', () => { pressing = true; }, true);
 ['pointerup', 'pointercancel'].forEach(t => addEventListener(t, () => { pressing = false; if (held.size) setTimeout(() => { if (pressing) return; const q = [...held]; held.clear(); q.forEach(([fn, a]) => fn(...a)); }); }, true));
 // ----2026-12-20 20:40 按住鼠标时轮询不重画，松开再补画 PBE-27-5e
-if (LIVE) window.PBLiveHooks = { subRangeOf, updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges: later(renderRanges), drawBoard: later(drawBoard), ensureSlot, dropSlot, joinTask, leaveTask, toast, say, get mode() { return mode; } };
+if (LIVE) window.PBLiveHooks = { subRangeOf, subPath: (id) => { const r = SUB_BY[id]; return r ? { mod: r.m.id, dir: r.s.name.endsWith('/') ? (r.m.files[0] || '') + r.s.name : '' } : null; }, updateLiveModules, fitView, M, TASKS, addMember, initAvatar, renderTasks, renderRanges: later(renderRanges), drawBoard: later(drawBoard), ensureSlot, dropSlot, meRest, joinTask, leaveTask, toast, say, get mode() { return mode; } };
 drawBoard(); renderTasks();
 fitView();
 window.addEventListener('resize', () => { if (document.body.classList.contains('bm')) fitView(); });

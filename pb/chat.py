@@ -174,7 +174,7 @@ class Chat:
         except (ValueError, IndexError):
             return {"ok": False, "error": "cannot_open"}
 
-    async def _upload(self, c, path: str, thumb: bytes | None) -> dict:
+    async def _upload(self, c, path: str, thumb: bytes | None, task=False) -> dict:
         total, done, seq = os.path.getsize(path), 0, 0
         with open(path, "rb") as f:
             while True:
@@ -183,6 +183,8 @@ class Chat:
                 m = {"t": "chat.img", "region": self.d.region, "seq": seq, "data": part, "last": done >= total}
                 if seq == 0 and thumb:
                     m["thumb"] = thumb
+                if seq == 0 and task:
+                    m["for"] = "task"
                 r = await c.request(m, timeout=60)
                 if not r.get("ok") or m["last"]:
                     return r
@@ -192,6 +194,19 @@ class Chat:
         c = self.conn()
         if c is None:
             return {"ok": False, "error": "offline", "message": "现在连不上协调服务（或组织不与服务器交换数据），发不出去。"}
+        r = await self.put_files(c, images)
+        if not r["ok"]:
+            return r
+        hashes, shrunk = r["hashes"], r["compressed"]
+        to = [x.strip() for x in to.split(",") if x.strip()] if isinstance(to, str) and to not in ("area", "all") else to
+        r = await c.request({"t": "chat.post", "region": self.d.region, "ch": to or "area", "text": text, "img": hashes}, timeout=10)
+        r.pop("t", None), r.pop("id", None)
+        if shrunk:
+            r["compressed"] = shrunk
+        return r
+
+    async def put_files(self, c, images, task=False) -> dict:
+        """逐个传图；task=True 是任务附件，也收视频（PB-113）。有一个不成就整体不成。"""
         images = [str(x) for x in (images or [])]
         if len(images) > 4:
             return {"ok": False, "error": "too_many_images", "limit": 4}
@@ -205,7 +220,10 @@ class Chat:
                 except OSError:
                     return {"ok": False, "error": "no_file", "file": src}
                 svg = b"<svg" in head.lower()
-                if not (head.startswith(SNIFF) or head[4:8] == b"ftyp" or svg):
+                video = task and (head[:4] == b"\x1a\x45\xdf\xa3" or head[4:8] == b"ftyp" and head[8:12] not in (b"avif", b"avis"))
+                if video and size > IMG_MAX:
+                    return {"ok": False, "error": "video_too_big", "file": src, "limit": IMG_MAX, "message": "视频超过 50 MB，请先压到 50 MB 以内。"}
+                if not (head.startswith(SNIFF) or head[4:8] == b"ftyp" or svg or video):
                     return {"ok": False, "error": "bad_image", "file": src}
                 path, thumb = src, None
                 if size > IMG_MAX:                    # PB-105-14：超过 50 MB 先压到 50 MB 以内
@@ -219,18 +237,13 @@ class Chat:
                                                      if r.get("error") == "image_tool_missing" else {}))
                     shrunk.append({"file": src, "from": size, "to": r["bytes"], "frames": r.get("frames")})
                     path, size = out, r["bytes"]
-                if size > IMG_SMALL and not svg:      # 大图带一张小预览图；没装 Pillow 就不带
+                if size > IMG_SMALL and not svg and not video:      # 大图带一张小预览图；没装 Pillow 就不带
                     t = os.path.join(tmp, f"{i}.t.webp")
                     if (await self._tool("thumb", path, t)).get("ok"):
                         with open(t, "rb") as f:
                             thumb = f.read()
-                r = await self._upload(c, path, thumb)
+                r = await self._upload(c, path, thumb, task)
                 if not r.get("ok"):
                     return dict(r, file=src)
                 hashes.append(r["hash"])
-        to = [x.strip() for x in to.split(",") if x.strip()] if isinstance(to, str) and to not in ("area", "all") else to
-        r = await c.request({"t": "chat.post", "region": self.d.region, "ch": to or "area", "text": text, "img": hashes}, timeout=10)
-        r.pop("t", None), r.pop("id", None)
-        if shrunk:
-            r["compressed"] = shrunk
-        return r
+        return {"ok": True, "hashes": hashes, "compressed": shrunk}

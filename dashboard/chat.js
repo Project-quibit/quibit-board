@@ -22,8 +22,9 @@
   file.type = 'file'; file.accept = 'image/*,.svg'; file.multiple = true; file.hidden = true;
   bar.append(box, send, more); root.append(log, pick, tip, bar, file);
   document.body.append(root);
-  const light = el('div', 'clight'), lightImg = el('img'), lightCap = el('div', 'clcap');
-  light.hidden = true; light.setAttribute('role', 'dialog'); light.setAttribute('aria-label', '查看图片'); light.append(lightImg, lightCap);
+  const light = el('div', 'clight'), lightImg = el('img'), lightVid = el('video'), lightCap = el('div', 'clcap');
+  light.hidden = true; light.setAttribute('role', 'dialog'); light.setAttribute('aria-label', '查看图片'); light.append(lightImg, lightVid, lightCap);
+  lightVid.hidden = true; lightVid.controls = true; lightVid.playsInline = true; lightVid.onclick = (e) => e.stopPropagation();
   document.body.append(light);
 
   let S = { channels: [], msgs: {} }, me = '', cur = null, api = null, locked = '', busy = false, drawn = '', shownIds = new Set(), first = true;
@@ -46,6 +47,12 @@
 
   // ---------- 消息：[频道]人：内容 ----------
   function imgNode(m, x) {
+    if (/^video\//.test(x.k)) {                       // PBE-54：任务附件里的视频
+      const v = el('span', 'cl-chip', `▶ 视频 ${mb(x.b)}`);
+      v.tabIndex = 0; v.title = '双击播放'; v.ondblclick = () => zoom(x, v);
+      v.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); zoom(x, v); } };
+      return v;
+    }
     const anim = /gif|webp|png/.test(x.k), px = (x.w || 0) * (x.ht || 0);
     const raw = x.b <= SMALL && px <= 16e6 || anim && x.b <= ANIM_SMALL && px <= 16e6 || x.k === 'image/svg+xml' && x.b <= SMALL;
     let n;
@@ -236,6 +243,16 @@
     }
     drawTip();
   }
+  // PBE-56-3：任务附件的准备，压缩和预览图与聊天相同；视频不压缩
+  async function prepTask(f, progress) {
+    if (/^video\//.test(f.type) || /\.(mp4|webm|mov|m4v)$/i.test(f.name || '')) {
+      if (f.size > IMG_MAX) throw '视频超过 50 MB，请先压到 50 MB 以内';
+      return { blob: f, thumb: null };
+    }
+    if (!isImg(f)) throw '只能带图片、GIF 或视频';
+    const blob = f.size > IMG_MAX ? await shrink(f, progress) : f;
+    return { blob, thumb: blob.size > SMALL ? await preview(blob).catch(() => null) : null };
+  }
   file.onchange = () => { addFiles(file.files); file.value = ''; };
   box.addEventListener('paste', (e) => { const fs = e.clipboardData && e.clipboardData.files; if (fs && fs.length && [...fs].some(isImg)) { e.preventDefault(); addFiles(fs); } });
   root.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); root.classList.add('drop'); } });
@@ -338,6 +355,14 @@
   let lastFocus = null;
   function zoom(x, from) {
     lastFocus = from; light.hidden = false; lightImg.removeAttribute('style'); lightImg.alt = '图片';
+    const vid = /^video\//.test(x.k); lightVid.hidden = !vid; lightImg.hidden = vid;
+    light.setAttribute('aria-label', vid ? '播放视频' : '查看图片');
+    if (vid) {
+      lightCap.textContent = `视频 ${mb(x.b)} · 点空白或按 Esc 关闭`;
+      lightVid.onerror = () => { lightCap.textContent = '这个浏览器放不了这种视频 · 点空白关闭'; };
+      lightVid.src = api.src(x.h, false); lightVid.play().catch(() => {});
+      light.tabIndex = -1; light.focus(); return;
+    }
     lightCap.textContent = `正在加载原图 ${mb(x.b)}…`;
     lightImg.onload = () => {
       const w = lightImg.naturalWidth || x.w || 480, h = lightImg.naturalHeight || x.ht || 480, vw = innerWidth * .92, vh = innerHeight * .86;
@@ -349,9 +374,9 @@
     lightImg.src = api.src(x.h, false);
     light.tabIndex = -1; light.focus();
   }
-  function unzoom() { light.hidden = true; lightImg.removeAttribute('src'); if (lastFocus) lastFocus.focus(); }
+  function unzoom() { light.hidden = true; lightImg.removeAttribute('src'); lightVid.onerror = null; lightVid.pause(); lightVid.removeAttribute('src'); lightVid.load(); if (lastFocus) lastFocus.focus(); }
   light.onclick = unzoom;
-  light.onkeydown = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); unzoom(); } };
+  light.onkeydown = (e) => { if (e.key === 'Escape' || e.key === 'Enter' && e.target !== lightVid) { e.preventDefault(); e.stopPropagation(); unzoom(); } };
 
   // ---------- 语音：空输入框长按，松开结束 → 16 kHz 单声道 WAV → 本站识别 → 填进输入框 ----------
   async function wav(blob) {
@@ -418,6 +443,9 @@
 
   window.PBChat = {
     init(o) { me = o.me; api = o.api; S = o.chat || S; locked = o.locked || ''; draw(true); },
+    prep: prepTask, mb,
+    upload: (blob, thumb, prog) => api.upload(blob, thumb, prog, true),
+    media: (x) => imgNode(null, x),                   // PBE-54：任务卡片借用图片和视频的显示
     update(chat, lock) { if (chat) S = chat; locked = lock || ''; draw(); },
   };
   if (!document.getElementById('pb-live-init')) {      // Live Demo：只在本页模拟，不录音、不发出、不上传（PBE-49-9）
