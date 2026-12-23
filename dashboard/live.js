@@ -253,6 +253,27 @@
     } catch (e) { return false; }
   };
 
+  // PBE-55、PBE-56：本人去休息、新建任务
+  const act = async (op, body) => {
+    try {
+      const r = await fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op, org: ORG, ...body }) });
+      return r.ok ? await r.json() : { ok: false, error: { 401: 'login', 403: 'login', 404: 'not_member', 413: 'too_long', 429: 'rate' }[r.status] || 'off' };
+    } catch (e) { return { ok: false, error: 'off' }; }
+  };
+  let restHold = null;                                                // 刚拖完，快照还没跟上时先按本人的操作显示
+  window.PBSetRest = async (on) => {
+    const h = restHold = { on, until: Date.now() + 15000 }, r = await act('board.rest', { on });
+    if (!r.ok && restHold === h) restHold = null;
+    return r;
+  };
+  window.PBPublishTask = (t) => act('board.task', t);
+  // 模块 id → 路径范围：整个模块「目录/**」，本层「目录/*」，子模块按子目录；不是目录的子模块退回所在模块
+  window.PBGlobsOf = (ids) => [...new Set(ids.flatMap(id => {
+    const g = groups.get(id); if (g) return g.prefixes.map(p => p + (id.endsWith('~') ? '*' : '**'));
+    const q = H.subPath(id); if (!q) return [];
+    return q.dir ? [q.dir + '**'] : (groups.get(q.mod)?.prefixes || []).map(p => p + '**');
+  }))];
+
   // ---------- 成员 ----------
   const cfgOf = (m) => m.appearance && m.appearance.avatar && Array.isArray(m.appearance.avatar.sym) ?
     Object.assign(PBAvatar.makeConfig(m.appearance.avatar.seed || m.id), m.appearance.avatar) :   // PBE-39：账号保存的完整形象
@@ -261,9 +282,9 @@
   const now = () => Date.now() / 1000;
   function want(m, s) {
     const idle = !m.last_action || now() - m.last_action > REST_AFTER;
-    if (!m.online) return { state: 'rest' };
-    const own = (s.tasks || []).filter(t => t.state !== 'verified' && machines(t).some(x => (m.ids || [m.id]).includes(x)));
-    const tk = own.find(t => t.state !== 'verifying') || own[0];   // PBE-52：手上正在做的优先于在验证的
+    if (!m.online || (s.rest || []).includes(m.account)) return { state: 'rest' };   // PBE-55
+    const own = (s.tasks || []).filter(t => t.state !== 'verified' && t.state !== 'verifying' && machines(t).some(x => (m.ids || [m.id]).includes(x)));
+    const tk = own[0];                                                // PBE-52-3：在验证的不画区域，形象也不进去
     if (tk) return { state: 'box', task: tk.id, mod: modOf((tk.range || [])[0] || (m.files || [])[0]) };
     if (idle) return {state:'rest'};
     if ((m.files || []).length) return { state: 'orbit', mod: modOf(m.files[0]) };
@@ -282,7 +303,8 @@
         intent: latest.intent || rep.intent, seq: Math.max(...ds.map(d => d.seq || 0)), mine: !!ME && rep.account === ME };
     });
   }
-  const keyOfMachine = (s, mid) => { const p = people(s).find(x => x.ids.includes(mid)); return p ? p.key : 'x' + mid; };
+  const keyOfMachine = (s, mid) => { if (String(mid).startsWith('web:')) return mid.slice(4) === ME ? 'me' : 'xu-' + mid.slice(4);   // PBS-57-2
+    const p = people(s).find(x => x.ids.includes(mid)); return p ? p.key : 'x' + mid; };
   // ----2026-12-19 02:45 同一账号多台设备在大屏上出现多个形象 PBE-33e
   window.PBLiveInit = (M, addMember) => {
     people(snap0).filter(m => !m.mine).forEach(m => {
@@ -300,21 +322,23 @@
       if (!x) { x = { id: t.id }; T.push(x); }
       const range = (H.subRangeOf && H.subRangeOf(t.range)) || [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];   // PB-43-5
       Object.assign(x, { title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), posterName: t.poster_name, claimerName: (t.members || [])[0]?.name, claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
-        state: { verifying: 'verifying', verified: 'verified' }[t.state] || ((t.members || []).length ? 'claimed' : 'pending'), note: t.note || '', range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
+        state: { verifying: 'verifying', verified: 'verified' }[t.state] || ((t.members || []).length ? 'claimed' : 'pending'), note: t.note || '', files: t.files || [], range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
     });
     for (let i = T.length - 1; i >= 0; i--) if (!ids.has(T[i].id)) { if (T[i].el) T[i].el.remove(); T.splice(i, 1); }
   }
   function applyMembers(s) {
-    const M = H.M, ids = new Set();
+    const M = H.M, ids = new Set(), inRest = (s.rest || []).includes(ME);
+    if (restHold && (restHold.on === inRest || Date.now() > restHold.until)) restHold = null;
+    H.meRest(restHold ? restHold.on : inRest);                          // PBE-55
     people(s).forEach(m => {
-      if (m.mine) { const me = M.me; if (me) { me.live = m; me.tagText = m.intent ? m.intent.slice(0, 16) : ''; } return; }   // 自己账号的设备显示在「我」身上
+      if (m.mine) { const me = M.me; if (me) { me.live = m; if (me.state !== 'rest') me.tagText = m.intent ? m.intent.slice(0, 16) : ''; } return; }   // 自己账号的设备显示在「我」身上
       const k = m.key; ids.add(k);
       if (!M[k]) { H.addMember(k, m.name, cfgOf(m), 'wander', { live: m }); H.initAvatar(M[k]); M[k].arrive = true; }
       const a = M[k], w = want(m, s);
       if(a.name!==m.name || JSON.stringify(a.live?.appearance)!==JSON.stringify(m.appearance)){
         a.cfg=cfgOf(m);a.name=m.name;a.nameT.textContent=m.name;
       }
-      a.live = m; a.tagText = m.intent ? m.intent.slice(0, 16) : '';
+      a.live = m; a.tagText = m.online && (s.rest || []).includes(m.account) ? '去休息了' : m.intent ? m.intent.slice(0, 16) : '';
       if (w.state === 'rest') {
         if (a.state !== 'rest') { if (a.task) H.leaveTask(a); a.task = null; a.carry = null; H.ensureSlot(a); a.state = 'rest'; a.offline = true; a.arrive = true; }
       } else {
@@ -520,20 +544,20 @@
     ['btnPostR', 'btnPost', 'btnClaim', 'btnIdle', 'btnWake', 'esave', 'ecommit'].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = 'none'; });
     const lg = document.querySelector('.legend');
     if (lg) { const keep = [...lg.children].filter(x => x.querySelector('#lg1') || x.querySelector('i.r'));
-      const help = document.createElement('span'); help.textContent = '滚轮缩放 · 中键拖动平移 · 领取、改范围、指派请用轻量客户端';
+      const help = document.createElement('span'); help.textContent = '滚轮缩放 · 中键拖动平移 · 拖框新建任务（Shift 可从任何地方起手）· 把自己拖进休息区表示去休息 · 领取、改范围、指派请用轻量客户端';
       lg.replaceChildren(...keep, help); }
     const fr = document.querySelector('.snav [data-p=friends]'); if (fr) fr.style.display = 'none';
     const info = document.querySelector('.preview-info');
     if (info) { info.replaceChildren(); const b = document.createElement('strong'); b.textContent = '实时大屏';
-      const sp = document.createElement('span'); sp.textContent = `${TEAM} · 除聊天外只读`; const st = document.createElement('span'); st.id = 'liveState';
+      const sp = document.createElement('span'); sp.textContent = `${TEAM} · 可聊天、新建任务`; const st = document.createElement('span'); st.id = 'liveState';
       info.append(b, sp, st); }
     if (window.PBChat) PBChat.init({ me: ME, chat: snap0.chat, locked: chatLock(snap0), api: {   // PB-105
       send: (ch, text, voice, img) => fetch('/', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
         body: JSON.stringify({ op: 'board.chat', org: ORG, ch, text, voice, img }) }).then(chatRes),
       src: (h, thumb) => `/board/image/${ORG}/${h}` + (thumb ? '?thumb=1' : ''),   // PB-105-14
-      upload: (blob, thumb, prog) => new Promise((ok) => {
+      upload: (blob, thumb, prog, task) => new Promise((ok) => {
         const x = new XMLHttpRequest(), tn = thumb ? thumb.size : 0;
-        x.open('POST', `/board/image?org=${encodeURIComponent(ORG)}&thumb=${tn}`); x.setRequestHeader('X-CSRF-Token', csrf);
+        x.open('POST', `/board/image?org=${encodeURIComponent(ORG)}&thumb=${tn}${task ? '&task=1' : ''}`); x.setRequestHeader('X-CSRF-Token', csrf);
         x.upload.onprogress = (e) => { if (e.lengthComputable) prog(e.loaded / e.total); };
         x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
           ok(x.status === 200 ? j : { error: x.status === 429 ? 'rate' : x.status === 413 ? 'too_big' : x.status === 401 || x.status === 403 ? 'login' : x.status === 404 ? 'not_member' : j.error || 'off' }); };

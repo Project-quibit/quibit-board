@@ -1,7 +1,7 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""聊天里的图片（PB-105-14、PBS-44-9）：原样存在团队沙箱的 chat-img/ 里，库里只记哈希和尺寸。"""
+"""聊天里的图片（PB-105-14、PBS-44-9）和任务附件（PB-113、PBS-56）：原样存在团队沙箱的 chat-img/ 里，库里只记哈希和尺寸。"""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ MAX_THUMB, THUMB_SIDE = 64 * 1024, 512
 TEAM_BYTES = 2 * 1024 ** 3
 DISK_FREE = 10 * 1024 ** 3
 PER_MSG = 4
+TASK_KEEP = 7 * 86400              # 任务充分验证后附件再留多久（PBS-56-5）
 ORPHAN = 86400                      # 传了没发出去的，一天后删
 CHUNK = 512 * 1024                  # 设备经 WebSocket 分片上传，每片最多多大
 
@@ -94,6 +95,19 @@ def sniff(b: bytes):
     return _svg(b) if b[:1] in (b"<", b"\xef", b" ", b"\n", b"\r", b"\t") else None
 
 
+def video(b: bytes):
+    """任务附件的视频（PBS-56-2）：只认浏览器能放的 MP4 类、QuickTime、WebM。"""
+    if b[4:8] == b"ftyp":
+        k = b[8:12]
+        if k == b"qt  ":
+            return ("video/quicktime", 0, 0)
+        if k[:3] in (b"iso", b"mp4", b"avc", b"M4V", b"3gp") or k in (b"dash", b"MSNV", b"f4v "):
+            return ("video/mp4", 0, 0)
+    if b[:4] == b"\x1a\x45\xdf\xa3" and b"webm" in b[:64]:
+        return ("video/webm", 0, 0)
+    return None
+
+
 def _ispe(b: bytes):
     """AVIF：宽高在 ispe 框里。"""
     i = b.find(b"ispe", 0, 65536)
@@ -122,14 +136,15 @@ def begin(store, region, account) -> dict:
     return {"ok": True, "tmp": tmp}
 
 
-def finish(store, region, account, tmp, digest, size, thumb: bytes | None, now=None) -> dict:
+def finish(store, region, account, tmp, digest, size, thumb: bytes | None, now=None, task=False) -> dict:
     """收完：核对文件头、大小和预览图，按哈希放好（同一张图只存一份）。不合格就删掉临时文件。"""
     now = time.time() if now is None else now
     try:
         if size > MAX_BYTES:
             return {"ok": False, "error": "too_big", "limit": MAX_BYTES}
         with open(tmp, "rb") as f:
-            k = sniff(f.read(65536))
+            head = f.read(65536)
+        k = sniff(head) or (video(head) if task else None)
         if k is None or size <= 0:
             return {"ok": False, "error": "bad_image"}
         tk = None
@@ -165,23 +180,26 @@ def drop(tmp) -> None:
         pass
 
 
-def put(store, region, account, data: bytes, thumb: bytes | None = None, now=None) -> dict:
+def put(store, region, account, data: bytes, thumb: bytes | None = None, now=None, task=False) -> dict:
     """测试和管理命令用：一次给齐。"""
     b = begin(store, region, account)
     if not b["ok"]:
         return b
     with open(b["tmp"], "wb") as f:
         f.write(data)
-    return finish(store, region, account, b["tmp"], hashlib.sha256(data).hexdigest(), len(data), thumb, now)
+    return finish(store, region, account, b["tmp"], hashlib.sha256(data).hexdigest(), len(data), thumb, now, task)
 
 
-def check(store, region, hashes) -> list | None:
-    """发消息时带的图：都得是本区域已经传上来的。"""
+def check(store, region, hashes, task=False) -> list | None:
+    """发消息、发任务时带的文件：都得是本区域已经传上来的；聊天不收视频。"""
     if not isinstance(hashes, list) or len(hashes) > PER_MSG or not all(isinstance(x, str) and HASH.fullmatch(x) for x in hashes):
         return None
+    if not hashes:
+        return []
     db = store._t(region)
     rows = {r["hash"] for r in db.execute(
-        "SELECT hash FROM chat_img WHERE region=? AND hash IN (%s)" % ",".join("?" * len(hashes)), (region, *hashes))} if hashes else set()
+        "SELECT hash FROM chat_img WHERE region=? AND hash IN (%s)" % ",".join("?" * len(hashes))
+        + ("" if task else " AND mime NOT LIKE 'video/%'"), (region, *hashes))}
     return list(dict.fromkeys(hashes)) if rows >= set(hashes) else None
 
 
@@ -211,11 +229,25 @@ def path(store, region, h, thumb=False):
     return (r["thumb"] if thumb else r["mime"], p) if os.path.isfile(p) else None
 
 
+def task_file(store, region, m) -> dict:
+    """PBS-56-4：分段取任务附件，只给这条任务带着的。"""
+    db, h, off, task = store._t(region), m.get("h"), m.get("off"), m.get("task")
+    r = db.execute("SELECT img FROM board_tasks WHERE region=? AND task=?", (region, task if isinstance(task, str) else "")).fetchone()
+    got = path(store, region, h) if r and isinstance(h, str) and h in json.loads(r["img"] or "[]") else None
+    if got is None or type(off) is not int or off < 0:
+        return {"ok": False, "error": "no_file"}
+    with open(got[1], "rb") as f:
+        f.seek(off)
+        return {"ok": True, "data": f.read(CHUNK), "size": os.path.getsize(got[1])}
+
+
 def sweep(store, org, db, now) -> None:
-    """没被任何消息用到的图：传上来一天还没发出，或消息已过期，删掉。"""
+    """没被任何消息和任务用到的图：传上来一天还没发出，或消息已过期，删掉。"""
     used = set()
     for r in db.execute("SELECT img FROM chat WHERE img IS NOT NULL"):
         used.update(json.loads(r["img"]))
+    for r in db.execute("SELECT img FROM board_tasks WHERE img IS NOT NULL AND (state IS NULL OR state!='verified' OR state_at>?)", (now - TASK_KEEP,)):
+        used.update(json.loads(r["img"]))             # PBS-56-5
     sb = store.sandbox(org)
     for r in db.execute("SELECT region, hash FROM chat_img WHERE t<=?", (now - ORPHAN,)).fetchall():
         if r["hash"] in used:
@@ -236,5 +268,10 @@ def forget(store, account, now=None) -> None:
         db = store._team_by_org(org)
         if db is None:
             continue
+        mine = {r["hash"] for r in db.execute("SELECT hash FROM chat_img WHERE account=?", (account,))}
+        for r in db.execute("SELECT rowid AS n, img FROM board_tasks WHERE img IS NOT NULL").fetchall():   # PBS-56-5
+            old = json.loads(r["img"])
+            if mine & set(old):
+                db.execute("UPDATE board_tasks SET img=? WHERE rowid=?", (json.dumps([h for h in old if h not in mine]), r["n"]))
         db.execute("UPDATE chat_img SET t=0 WHERE account=?", (account,))
         sweep(store, org, db, time.time() if now is None else now)

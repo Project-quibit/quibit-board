@@ -64,11 +64,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"module": {"type": "string"}}, "required": ["module"]}},
     {"name":"task_update","description":"发布、列出、查询、领取或加入、确认、退出任务，改任务范围或状态。领取后立刻向操作员确认再执行。"
                                       "状态：open 未领取、doing 正在进行、verifying 完成并正在验证、verified 完成并充分验证。done 报完成；verified 要操作员同意并在 note 写依据；reopen 退回。"
-                                      "list 不需要 task；range 只有发布者和任务成员能改。",
+                                      "list 不需要 task；range 只有发布者和任务成员能改；files 把任务附件取到本机，返回路径。",
      "inputSchema":{"type":"object","properties":{
-         "action":{"type":"string","enum":["publish","list","get","claim","confirm","release","range","done","verified","reopen"]},
+         "action":{"type":"string","enum":["publish","list","get","files","claim","confirm","release","range","done","verified","reopen"]},
          "task":{"type":"string"},"title":{"type":"string"},
          "desc":{"type":"string","description":"任务说明（publish 用）"},
+         "files":{"type":"array","items":{"type":"string"},"maxItems":4,"description":"publish 带的图片、GIF 或视频的本机路径"},
          "note":{"type":"string","description":"验证依据或说明（done、verified、reopen 用）"},
          "range":{"type":"array","items":{"type":"string"},"description":"任务范围：模块名或路径 glob（publish、range 用）"}},
          "required":["action"]}},
@@ -226,7 +227,7 @@ def handle(req: dict, client: Client, lane: str):
         args = dict(p.get("arguments") or {})
         args["lane"] = lane
         try:
-            res = client.call(op, _timeout=900 if args.get("action") == "send" else None, **args)   # 发图要等压缩和上传
+            res = client.call(op, _timeout=900 if args.get("action") in ("send", "files") or args.get("files") else None, **args)   # 发图要等压缩和上传
         except (DaemonUnavailable, OSError) as e:
             res = {"ok": False, "state": "offline", "error": f"本机守护进程不可用：{e}"}
             client.close()

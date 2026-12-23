@@ -239,4 +239,6 @@ def forget(store, account) -> None:
     """注销账号时删掉这个人说过的话和传的图。"""
     for t in store._all_teams():
         t.execute("DELETE FROM chat WHERE account=?", (account,))
+        t.execute("DELETE FROM board_rest WHERE account=?", (account,))                              # PBS-57-5
+        t.execute("UPDATE board_tasks SET poster_acct=NULL WHERE poster_acct=?", (account,))
     image.forget(store, account)

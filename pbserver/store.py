@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import sqlite3
 import time
 
-from . import chat, member, pools, thesis
+from . import chat, image, member, pools, thesis
 
 from pbcore import cbor, globs, privacy
 from pbcore import linemap, refs as refidx, content
@@ -252,6 +253,7 @@ class Store:
             t = Sandbox(self.root, dir_id).open_db(_open)   # PB-96：每个板一个沙箱，库连接只能碰自己的文件
         t.executescript(SCHEMA + chat.SCHEMA + thesis.SCHEMA)
         t.execute("CREATE TABLE IF NOT EXISTS board_layout (region TEXT, key TEXT, value TEXT, account TEXT, t REAL, PRIMARY KEY(region, key))")   # PBS-46-1
+        t.execute("CREATE TABLE IF NOT EXISTS board_rest (region TEXT, account TEXT, t REAL, PRIMARY KEY(region, account))")   # PBS-57-4
         chat.migrate(t)
         if 'discussion' not in {r[1] for r in t.execute("PRAGMA table_info(conflicts)")}:
             t.execute("ALTER TABLE conflicts ADD COLUMN discussion TEXT")
@@ -259,7 +261,7 @@ class Store:
         for c in ("descr", "range", "poster"):        # PB-65：任务说明、范围、发布者
             if c not in cols:
                 t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c} TEXT")
-        for c in ("state", "note", "state_by", "state_at REAL"):   # PBS-48：完成后的两个状态，空表示还没报完成
+        for c in ("state", "note", "state_by", "state_at REAL", "img", "poster_acct"):   # PBS-48：完成后的两个状态，空表示还没报完成
             if c.split()[0] not in cols:
                 t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c}")
         cols = {r[1] for r in t.execute("PRAGMA table_info(git_links)")}
@@ -340,8 +342,10 @@ class Store:
         r = self.db.execute("SELECT account_id, name FROM devices WHERE machine_id=?", (machine,)).fetchone()
         return member.show_name(self.db, r["account_id"], r["name"]) if r else "已离开的成员"
 
-    def task_names(self, poster, members, seen):
-        """PBS-55：任务的发布者、领取者用账号自己取的名字。seen 是本次查询的缓存。"""
+    def task_names(self, poster, members, seen, acct=None):
+        """PBS-55：任务的发布者、领取者用账号自己取的名字。seen 是本次查询的缓存。acct：网页发布的任务记的账号（PBS-57-2）。"""
+        if poster and poster.startswith("web:"):
+            seen.setdefault(poster, member.show_name(self.db, acct) if acct else "已注销成员")
         def who(mid):
             if mid not in seen:
                 seen[mid] = self.shown_name(mid)
@@ -656,9 +660,10 @@ class Store:
                             "leases": [x["path"] for x in ls][:32], "files": files[:32],
                             "intent": privacy.scrub_text(intent, 200), "add": add, "del": dele, "seq": seq})
         names = {}
-        tasks = [dict(id=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5],
-                      state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "")
-                 for x in t.execute("SELECT task, title, members, descr, range, poster, state, note FROM board_tasks WHERE region=? "
+        tasks = [dict(id=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names, x[9]), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5],
+                      state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "",
+                      files=image.info(self, region, json.loads(x[8] or "[]")))   # PBS-56-3
+                 for x in t.execute("SELECT task, title, members, descr, range, poster, state, note, img, poster_acct FROM board_tasks WHERE region=? "
                                     "AND (state IS NULL OR state!='verified' OR rowid IN (SELECT rowid FROM board_tasks "
                                     "WHERE region=? AND state='verified' ORDER BY state_at DESC LIMIT 50)) ORDER BY rowid",
                                     (region, region))]                                     # PBS-48-4
@@ -685,8 +690,36 @@ class Store:
         sh = member.self_host_state(self.db, org)   # PB-99-7
         sh["history"] = bool(reg and reg["head_seq"])
         layout = {r[0]: r[1] for r in t.execute("SELECT key, value FROM board_layout WHERE region=?", (region,))}   # PBS-46-1
-        return {"layout": layout, "chat": chat.snapshot(self, region, account_tag, now), "self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [member.show_name(self.db, gift[0]),gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
+        rest = [account_tag(r[0]) for r in t.execute("SELECT account FROM board_rest WHERE region=? AND t>? ORDER BY account", (region, now - self.REST_MAX))]   # PBS-57-4
+        return {"rest": rest, "layout": layout, "chat": chat.snapshot(self, region, account_tag, now), "self_host": sh, "smoke":smoke,"pool_until": pools.advance(self.db,region), "gift": [member.show_name(self.db, gift[0]),gift[1],gift[2]] if gift else None,"schema": "pbb.1", "region": region, "t": now, "head": reg["head_seq"] if reg else 0,
                 "members": members, "tasks": tasks, "conflicts": conf, "paths": paths, "commits": commits, **view}
+
+    REST_MAX = 12 * 3600                               # PB-114-1：忘了拖出来，12 小时后自动结束
+
+    def rest_set(self, region: str, account: str, on: bool, now: float | None = None) -> dict:
+        """PBS-57-4：本人在大屏上去休息或回来。"""
+        if not account or not self.can_access(account, region):
+            return {"ok": False, "error": "not_member"}
+        t = self._t(region)
+        if on:
+            t.execute("INSERT OR REPLACE INTO board_rest VALUES (?,?,?)", (region, account, time.time() if now is None else now))
+        else:
+            t.execute("DELETE FROM board_rest WHERE region=? AND account=?", (region, account))
+        return {"ok": True}
+
+    def task_web(self, region: str, account: str, m: dict) -> dict:
+        """PBS-57-2：本人在大屏上新建任务。编号由这里生成，账号来自登录会话。"""
+        if not account or not self.can_access(account, region):
+            return {"ok": False, "error": "not_member"}
+        if self.self_host(region)["effective"]:
+            return {"ok": False, "error": "self_host"}
+        if not isinstance(m.get("title"), str) or not m["title"].strip():
+            return {"ok": False, "error": "title_required"}
+        task = "pb-" + secrets.token_hex(3)
+        req = {"t": "task.update", "action": "publish", "task": task, "range": m.get("range") or None,
+               **{k: m.get(k) for k in ("title", "desc", "img")}}
+        r = self.collab(region, "web:" + account_tag(account), req, acct=account)
+        return r if r["ok"] or r["error"] != "invalid_action" else {"ok": False, "error": "retry"}
 
     LAYOUT_VALUES = {"subs": ("auto", "dir", "refs", "none")}
 
@@ -1421,7 +1454,7 @@ class Store:
     def task_state(stage, members) -> str:        # PBS-48-1
         return stage or ("doing" if members else "open")
 
-    def collab(self, region, machine, req):
+    def collab(self, region, machine, req, acct=None):
         """PB-59..61: serialized in the existing team DB worker."""
         db = self._t(region)
         action = req.get("action")
@@ -1494,12 +1527,13 @@ class Store:
                        (region,module,json.dumps(row),prev[0] if prev else None))
             return {"ok":True,"module":module,"runs":[row]+([json.loads(prev[0])] if prev else [])}
         if req["t"] == "task.update" and action == "list":     # PB-65：看全部任务
-            rows = db.execute("SELECT task, title, members, descr, range, poster, state, note FROM board_tasks WHERE region=? "
+            rows = db.execute("SELECT task, title, members, descr, range, poster, state, note, img, poster_acct FROM board_tasks WHERE region=? "
                               "ORDER BY rowid DESC LIMIT 200", (region,)).fetchall()
             names = {}
-            return {"ok": True, "tasks": [dict(task=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names), desc=x[3] or "",
+            return {"ok": True, "tasks": [dict(task=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names, x[9]), desc=x[3] or "",
                                                range=json.loads(x[4] or "[]"), poster=x[5],
-                                               state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "") for x in rows]}
+                                               state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "",
+                                               files=image.info(self, region, json.loads(x[8] or "[]"))) for x in rows]}
         if req["t"] == "task.update":
             task = field("task")
             rng = req.get("range")
@@ -1510,11 +1544,19 @@ class Store:
             if not task or task != req["task"] or "\n" in task:
                 return {"ok":False,"error":"invalid_task"}
             key = (region,task)
-            r = db.execute("SELECT title, members, state, poster, note FROM board_tasks WHERE region=? AND task=?",key).fetchone()
+            r = db.execute("SELECT title, members, state, poster, note, img, poster_acct FROM board_tasks WHERE region=? AND task=?",key).fetchone()
+            if r and r[6]:                                    # PBS-57-2：网页发布的，本账号的任何设备都算发布者
+                me_ = self.db.execute("SELECT account_id FROM devices WHERE machine_id=?", (machine,)).fetchone()
+                is_poster = bool(me_) and me_[0] == r[6]
+            else:
+                is_poster = bool(r) and machine == r[3]
             if action == "publish" and not r and field("title"):
-                db.execute("INSERT INTO board_tasks (region, task, title, members, descr, range, poster) VALUES (?,?,?,?,?,?,?)",
-                           (*key, field("title"), "[]", field("desc", 500), json.dumps(rng or []), machine))
-                return {"ok":True,"task":task,"state":"open"}
+                img = image.check(self, region, req.get("img") or [], task=True)            # PBS-56-3
+                if img is None:
+                    return {"ok": False, "error": "bad_file"}
+                db.execute("INSERT INTO board_tasks (region, task, title, members, descr, range, poster, img, poster_acct) VALUES (?,?,?,?,?,?,?,?,?)",
+                           (*key, field("title"), "[]", field("desc", 500), json.dumps(rng or []), machine, json.dumps(img) if img else None, acct))
+                return {"ok":True,"task":task,"state":"open", **({"files": len(img)} if img else {})}
             if not r:
                 return {"ok":False,"error":"unknown_task"}
             stage, note = r[2], r[4] or ""
@@ -1524,7 +1566,7 @@ class Store:
                 team = json.loads(r[1])
                 state = self.task_state(stage, team)
                 inside = machine in {x["machine"] for x in team}
-                if not inside and (action == "done" or machine != r[3]):
+                if not inside and (action == "done" or not is_poster):
                     return {"ok": False, "error": "not_participant", "state": state}
                 if state not in {"done": ("doing",), "verified": ("verifying",), "reopen": ("verifying", "verified")}[action]:
                     return {"ok": False, "error": "invalid_state", "state": state}
@@ -1538,8 +1580,8 @@ class Store:
             if action == "range":                              # PB-64、PB-65：只有发布者和任务成员能改范围
                 if rng is None:
                     return {"ok": False, "error": "invalid_range"}
-                pr = db.execute("SELECT poster, members FROM board_tasks WHERE region=? AND task=?", key).fetchone()
-                if machine != pr[0] and machine not in {x["machine"] for x in json.loads(pr[1])}:
+                pr = db.execute("SELECT members FROM board_tasks WHERE region=? AND task=?", key).fetchone()
+                if not is_poster and machine not in {x["machine"] for x in json.loads(pr[0])}:
                     return {"ok": False, "error": "not_participant"}
                 db.execute("UPDATE board_tasks SET range=? WHERE region=? AND task=?", (json.dumps(rng), *key))
                 return {"ok": True, "task": task, "range": rng}
@@ -1561,8 +1603,13 @@ class Store:
                 return {"ok":False,"error":"invalid_action"}
             if action != "get":
                 db.execute("UPDATE board_tasks SET members=? WHERE region=? AND task=?",(json.dumps(members),*key))
-            return dict(ok=True,task=task,title=r[0],members=members,state=self.task_state(stage,members),note=note,owner=members[0]["machine"] if members else None,
-                        agent_message=f"本机{msg} {task}（{r[0]}）任务，请及时和操作员确认" if msg else "")
+            files = image.info(self, region, json.loads(r[5] or "[]"))
+            if msg and files:
+                msg_files = f"。任务带 {len(files)} 个附件，用 task_update action=files 取回再看"
+            else:
+                msg_files = ""
+            return dict(ok=True,task=task,title=r[0],members=members,files=files,state=self.task_state(stage,members),note=note,owner=members[0]["machine"] if members else None,
+                        agent_message=f"本机{msg} {task}（{r[0]}）任务，请及时和操作员确认{msg_files}" if msg else "")
         try:
             cid = bytes.fromhex(req.get("cid",""))
         except (ValueError,TypeError):

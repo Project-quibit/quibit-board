@@ -66,7 +66,7 @@ class Session:
         self.th_up = None
         self.closed = False
 
-    def send(self, msg: dict, droppable: bool = False, region=None, seq=None) -> bool:
+    def send(self, msg: dict, droppable: bool = False, region=None, seq=None, meter: bool = True) -> bool:
         if self.closed:
             return False
         data = proto.pack(msg)
@@ -78,7 +78,7 @@ class Session:
                 self.q.put_nowait(g)
             return False
         key=msg.get("region") or region or next(iter(self.regions),None)
-        if key in self.regions:
+        if meter and key in self.regions:
             self.traffic[key]=self.traffic.get(key,0)+len(data)
         self.qbytes += len(data)
         self.q.put_nowait(data)
@@ -984,7 +984,7 @@ async def h_chat_img(s, m):
             s.send({"t": "res", "id": m.get("id"), **b})
             return
         thumb = m.get("thumb")
-        up = s.img_up = {"region": region, "tmp": b["tmp"], "seq": 0, "n": 0, "h": hashlib.sha256(),
+        up = s.img_up = {"region": region, "tmp": b["tmp"], "seq": 0, "n": 0, "h": hashlib.sha256(), "task": m.get("for") == "task",   # PBS-56-2
                          "thumb": bytes(thumb) if isinstance(thumb, (bytes, bytearray)) and len(thumb) <= image.MAX_THUMB else None}
     elif not up or up["region"] != region or m.get("seq") != up["seq"]:
         s.send({"t": "res", "id": m.get("id"), "ok": False, "error": "bad_request"})
@@ -1003,8 +1003,16 @@ async def h_chat_img(s, m):
         s.send({"t": "res", "id": m.get("id"), "ok": True})
         return
     s.img_up = None
-    r = await hub.db(image.finish, hub.store, region, s.account, up["tmp"], up["h"].hexdigest(), up["n"], up["thumb"])
+    r = await hub.db(image.finish, hub.store, region, s.account, up["tmp"], up["h"].hexdigest(), up["n"], up["thumb"], None, up["task"])
     s.send({"t": "res", "id": m.get("id"), **r})
+
+
+async def h_task_file(s, m):
+    """PBS-56-4：取任务附件，不计入流量池。"""
+    region = _region_ok(s, m)
+    r = (await s.hub.db(image.task_file, s.hub.store, region, m) if region and not s.hub.host_mode
+         else {"ok": False, "error": "no_file" if region else "not_subscribed"})
+    s.send({"t": "res", "id": m.get("id"), **r}, meter=False)
 
 
 async def h_chat(s, m):
@@ -1113,7 +1121,7 @@ class Feeder:
 
 
 HANDLERS = {
-    "conflict.report":h_collab, "smoke.report":h_collab, "probe.report":h_collab, "smoke.list":h_collab, "task.update":h_collab, "conflict.negotiate":h_collab,
+    "conflict.report":h_collab, "smoke.report":h_collab, "probe.report":h_collab, "smoke.list":h_collab, "task.update":h_collab, "task.file":h_task_file, "conflict.negotiate":h_collab,
     "ping": h_ping, "subscribe": h_subscribe, "bundle.put": h_put, "pull": h_pull,
     "lease.acquire": h_lease, "lease.renew": h_lease, "lease.release": h_lease, "lease.force": h_lease,
     "lease.list": h_lease, "slot.release": h_slot, "slot.replace": h_slot, "slot.request": h_slot,
@@ -1215,7 +1223,7 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         except Exception:
             image.drop(b["tmp"])
             return JSONResponse({"ok": False, "error": "too_big" if n > image.MAX_BYTES else "bad_request"})
-        return JSONResponse(await hub.db(image.finish, hub.store, region, account, b["tmp"], hs.hexdigest(), n, bytes(head) or None))
+        return JSONResponse(await hub.db(image.finish, hub.store, region, account, b["tmp"], hs.hexdigest(), n, bytes(head) or None, None, meta.get("task") is True))
 
     async def local_thesis(request):   # PBS-50-5：网页和列表，只给本机主页进程
         if outsider(request):
@@ -1241,6 +1249,22 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
             return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
         r = await hub.db(chat.post, hub.store, region, account, ch, b.get("text"), b.get("voice") is True, None, b.get("img"))
         return JSONResponse(chat_out(hub, region, r))
+
+    async def local_act(request):   # PBS-57：大屏新建任务、去休息，只给本机主页进程
+        if outsider(request):
+            return PlainTextResponse("", status_code=404)
+        try:
+            if int(request.headers.get("content-length") or 0) > 16384:
+                raise ValueError
+            b = json.loads(await request.body())
+            region, account = request.path_params["region"], b["account"]
+            if not isinstance(account, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+        if request.url.path.endswith("/rest"):
+            return JSONResponse(await hub.db(hub.store.rest_set, region, account, b.get("on") is True))
+        return JSONResponse(await hub.db(hub.store.task_web, region, account, b))
 
     # ----2026-12-20 21:30 主页不再直接打开协作板数据库，改走这里 PBS-45s
     def web_run(op, account, arg, name):
@@ -1298,6 +1322,7 @@ def create_app(db_path: str, cfg: dict | None = None, key_path: str | None = Non
         return app
     app = Starlette(routes=[WebSocketRoute("/pbg", ws_endpoint), Route("/healthz", healthz), Route("/local/board/{region}", local_board), Route("/local/board/{region}/doc", local_doc), Route("/local/board/{region}/chat", local_chat, methods=["POST"]), Route("/local/board/{region}/layout", local_layout, methods=["POST"]),
                             Route("/local/board/{region}/image", local_image, methods=["POST"]), Route("/local/board/{region}/image/{hash}", local_image, methods=["GET"]),
+                            Route("/local/board/{region}/task", local_act, methods=["POST"]), Route("/local/board/{region}/rest", local_act, methods=["POST"]),
                             Route("/local/thesis/{what}", local_thesis, methods=["GET"]),
                             Route("/local/web", local_web, methods=["POST"])], lifespan=lifespan)
     app.state.hub = hub

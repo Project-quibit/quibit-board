@@ -335,3 +335,111 @@ def test_imgfit_shrinks_over_limit(tmp_path):
     with Image.open(tmp_path / "g.webp") as w:
         assert r["ok"] and w.is_animated and r["frames"] == w.n_frames >= 2
     assert imgfit.thumb(str(src), str(tmp_path / "t.webp"))["ok"] and os.path.getsize(tmp_path / "t.webp") <= imgfit.THUMB_MAX
+
+
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"v" * 700_000
+
+
+def test_task_file_rules(tmp_path):
+    """PBS-56：视频只给任务用；没验证完的任务留着附件，验证满 7 天删；注销账号时去掉。"""
+    from pbserver import image
+    st = Store(str(tmp_path / "s.db"), proto.server_config(None))
+    st.region_create("r", "org", "free")
+    for a in ("x", "y"):
+        st.member_add("org", a)
+    assert image.video(b"\x1a\x45\xdf\xa3" + b"\0" * 20 + b"webm")[0] == "video/webm"
+    assert image.video(b"\0\0\0\x14ftypqt  ")[0] == "video/quicktime"
+    assert image.video(b"\x1a\x45\xdf\xa3matroska") is None and image.video(b"\0\0\0\x14ftypheic") is None
+    assert image.put(st, "r", "x", MP4)["error"] == "bad_image"                          # 聊天不收视频
+    v = image.put(st, "r", "x", MP4, task=True)
+    g = image.put(st, "r", "y", b"GIF89a\x05\x00\x04\x00" + b"\0" * 40, task=True)
+    assert v["mime"] == "video/mp4" and g["mime"] == "image/gif"
+    assert chat.post(st, "r", "x", "all", "", img=[v["hash"]])["error"] == "bad_image"
+    pub = lambda task, img: st.collab("r", "m1", {"t": "task.update", "action": "publish", "task": task, "title": "看图", "img": img})
+    for bad in (["0" * 32], [v["hash"]] * 5, "x", [1]):
+        assert pub("T0", bad)["error"] == "bad_file"
+    assert st.collab("r", "m1", {"t": "task.update", "action": "get", "task": "T0"})["error"] == "unknown_task"
+    assert pub("T1", [v["hash"], g["hash"]])["files"] == 2
+    assert "files" not in pub("T2", None)
+    got = st.collab("r", "m1", {"t": "task.update", "action": "claim", "task": "T1"})
+    assert [x["k"] for x in got["files"]] == ["video/mp4", "image/gif"] and "2 个附件" in got["agent_message"]
+    assert "附件" not in st.collab("r", "m1", {"t": "task.update", "action": "claim", "task": "T2"})["agent_message"]
+    f = lambda task, h, off=0: image.task_file(st, "r", {"task": task, "h": h, "off": off})
+    assert f("T1", v["hash"])["size"] == len(MP4) and len(f("T1", v["hash"])["data"]) == image.CHUNK
+    for bad in (("T2", v["hash"]), ("T1", "../x"), ("T1", None), (None, v["hash"]), ("T1", v["hash"], -1), ("T1", v["hash"], "0")):
+        assert f(*bad)["error"] == "no_file"
+    now = time.time()
+    chat.purge(st, now + 90 * 86400)                          # 没充分验证：多久都留
+    assert image.path(st, "r", v["hash"])
+    for a in ("done", "verified"):
+        assert st.collab("r", "m1", {"t": "task.update", "action": a, "task": "T1", "note": "试过"})["ok"]
+    chat.purge(st, now + image.TASK_KEEP - 60)
+    assert image.path(st, "r", v["hash"])
+    chat.forget(st, "y")                                       # 只去掉这个人传的
+    assert image.path(st, "r", g["hash"]) is None
+    assert [x["h"] for x in st.collab("r", "m1", {"t": "task.update", "action": "get", "task": "T1"})["files"]] == [v["hash"]]
+    chat.purge(st, now + image.TASK_KEEP + 60)
+    assert image.path(st, "r", v["hash"]) is None
+    assert st.collab("r", "m1", {"t": "task.update", "action": "list"})["tasks"][-1]["files"] == []
+    st.close()
+
+
+def test_task_publish_with_files(trio, tmp_path):
+    """PBC-21：发布带附件，另一台取回；有一个传不成就不发布。"""
+    srv, (a, b, _) = trio
+    mp4, pic, txt = tmp_path / "机密文件名.mp4", tmp_path / "p.png", tmp_path / "t.txt"
+    mp4.write_bytes(MP4), pic.write_bytes(png()), txt.write_text("hi")
+    bad = a.call("task", action="publish", task="F0", title="x", files=[str(pic), str(txt)])
+    assert bad["error"] == "bad_image" and a.call("task", action="get", task="F0")["error"] == "unknown_task"
+    r = a.call("task", action="publish", task="F1", title="照着视频改", desc="见附件", files=[str(mp4), str(pic)])
+    assert r["ok"] and r["files"] == 2, r
+    assert a.call("task", action="publish", task="F1", title="重复", files=[str(pic)])["error"] == "task_exists"
+    got = b.call("task", action="files", task="F1")
+    assert [x["type"] for x in got["files"]] == ["video/mp4", "image/png"]
+    assert [open(x["path"], "rb").read() for x in got["files"]] == [MP4, png()]
+    assert ".git" in got["files"][0]["path"] and b.call("task", action="files", task="F1") == got
+    snap = json.dumps(http(srv, ""), ensure_ascii=False)
+    assert "机密文件名" not in snap and next(t for t in http(srv, "")["tasks"] if t["id"] == "F1")["files"][0]["k"] == "video/mp4"
+    h = next(t for t in http(srv, "")["tasks"] if t["id"] == "F1")["files"][0]["h"]
+    req = urllib.request.Request(f"http://127.0.0.1:{srv.port}/local/board/{REGION}/image/{h}", headers={"X-PB-Local": "1", "Range": "bytes=4-7"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        assert resp.status == 206 and resp.read() == b"ftyp"
+
+
+def test_web_task_and_rest(trio):
+    """PBS-57：网页新建任务、去休息。"""
+    srv, (a, b, _) = trio
+    st = Store(srv.db, proto.server_config(None))
+    st.member_add("org", "web")
+    r = http(srv, "/task", {"account": "web", "title": "手动建的", "desc": "在大屏上打字", "range": ["ui/**"], "poster": "x", "task": "自报编号"})
+    assert r["ok"] and r["task"].startswith("pb-") and len(r["task"]) == 9, r
+    snap = http(srv, "")
+    t = next(x for x in snap["tasks"] if x["id"] == r["task"])
+    assert t["poster"] == "web:" + account_tag("web") and t["poster_name"] == "成员 " + account_tag("web")[:4]
+    assert t["range"] == ["ui/**"] and "poster_acct" not in json.dumps(snap)
+    assert http(srv, "/task", {"account": "stranger", "title": "x"})["error"] == "not_member"
+    assert http(srv, "/task", {"account": "web", "title": "  "})["error"] == "title_required"
+    assert http(srv, "/task", {"account": "web", "title": "x", "range": ["a"] * 33})["error"] == "invalid_range"
+    assert http(srv, "/task", {"account": "web", "title": "x", "img": ["0" * 32]})["error"] == "bad_file"
+    with pytest.raises(urllib.error.HTTPError):
+        http(srv, "/task", {"account": "web", "title": "x"}, headers={})
+    # 发布者本人的设备能改范围，别人的不行
+    acct = lambda m: st.db.execute("SELECT account_id FROM devices WHERE machine_id=?", (m.call("status")["machine"],)).fetchone()[0]
+    mine = http(srv, "/task", {"account": acct(a), "title": "甲在网页上建的"})["task"]
+    other = b if acct(b) != acct(a) else None
+    assert a.call("task", action="range", task=mine, range=["x/**"])["ok"]
+    if other:
+        assert other.call("task", action="range", task=mine, range=["y/**"])["error"] == "not_participant"
+    # 去休息
+    tag = account_tag("web")
+    assert http(srv, "/rest", {"account": "web", "on": True})["ok"] and http(srv, "")["rest"] == [tag]
+    assert http(srv, "/rest", {"account": "stranger", "on": True})["error"] == "not_member"
+    st.rest_set(REGION, "web", True, time.time() - st.REST_MAX - 5)
+    assert st.board_snapshot(REGION, set())["rest"] == []                       # 12 小时后自动结束
+    http(srv, "/rest", {"account": "web", "on": True})
+    assert http(srv, "/rest", {"account": "web", "on": False})["ok"] and http(srv, "")["rest"] == []
+    st.rest_set(REGION, "web", True)
+    chat.forget(st, "web")                                                      # 注销账号
+    snap = st.board_snapshot(REGION, set())
+    assert snap["rest"] == [] and next(x for x in snap["tasks"] if x["id"] == r["task"])["poster_name"] == "已注销成员"
+    st.close()

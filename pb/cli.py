@@ -507,13 +507,14 @@ def main(argv=None) -> int:
     p.add_argument("--since", action="store_true", help="只上报上次之后新增的记录")
     p.add_argument("--every", type=float, default=10.0)
     p.add_argument("--out", default="")
-    p = sub.add_parser("task", help="任务：publish / list / get / claim / confirm / release / range / done / verified / reopen")
-    p.add_argument("action", choices=["publish", "list", "get", "claim", "confirm", "release", "range", "done", "verified", "reopen"])
+    p = sub.add_parser("task", help="任务：publish / list / get / files / claim / confirm / release / range / done / verified / reopen")
+    p.add_argument("action", choices=["publish", "list", "get", "files", "claim", "confirm", "release", "range", "done", "verified", "reopen"])
     p.add_argument("task", nargs="?", default="")
     p.add_argument("range", nargs="*", help="range 动作的新范围；publish 时也可给")
     p.add_argument("--title", default="")
     p.add_argument("--desc", default="")
     p.add_argument("--note", default="", help="验证依据或说明（done / verified / reopen）")
+    p.add_argument("--file", action="append", default=[], help="publish 带的图片、GIF 或视频，最多 4 个，每个 50 MB 以内（PB-113）")
     p = sub.add_parser("negotiate", help="冲突协商：pb negotiate <propose|yield|accept|merged> <冲突编号> [说明]")
     p.add_argument("action", choices=["propose", "yield", "accept", "merged"])
     p.add_argument("cid")
@@ -710,7 +711,9 @@ def main(argv=None) -> int:
             kw = dict(lane=a.lane, action=a.action, task=a.task, title=a.title, desc=a.desc, note=a.note)
             if a.range:
                 kw["range"] = a.range
-            return _out(c.call("task", **kw), a.json, _plain)
+            if a.file:
+                kw["files"] = [os.path.abspath(x) for x in a.file]
+            return _out(c.call("task", _timeout=900 if a.file or a.action == "files" else None, **kw), a.json, _plain)
         if a.cmd == "negotiate":
             return _out(c.call("negotiate", lane=a.lane, action=a.action, cid=a.cid, note=a.note), a.json, _plain)
         if a.cmd == "area":
