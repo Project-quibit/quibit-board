@@ -970,7 +970,7 @@ class Daemon:
             self.notice("review", text)
 
     async def op_sync(self, lane: str = "cli", action: str = "status", mode: str = "", ids=None, note: str = "",
-                      confirmed: bool = False, **_):
+                      confirmed: bool = False, take: str = "draft", **_):
         """PB-102：同步方式。"""
         sy = self.syncer
         if action == "status":
@@ -983,7 +983,7 @@ class Daemon:
                 return {"ok": False, "error": "bad_mode", "modes": MODES}
             if mode == "force" and sy.mode != "force" and not confirmed:   # PB-101
                 return {"ok": False, "error": "need_confirm", "change": "改成无条件强同步：协作者的改动不经审查直接写进本机，"
-                        "包括脚本、构建配置和给 agent 的说明；改到同一行时覆盖本机内容（覆盖前留备份）"}
+                        "包括脚本、构建配置和给 agent 的说明；改到同一行时不覆盖，由 agent 合并"}
             async with self.work_lock:
                 was, sy.mode = sy.mode, mode
                 sy.save()
@@ -993,6 +993,16 @@ class Daemon:
                     self.full_sync()
             self.pump()
             return {"ok": True, **sy.count()}
+        if action in ("merge", "merged"):                          # PB-102-9
+            async with self.work_lock:
+                if action == "merge":
+                    r = await self.in_git(sy.merge_draft, ids)
+                    return {**r, **sy.count()}
+                r = await self.in_git(sy.merge_finish, ids, take)
+                if r["ok"] and r.pop("commit"):
+                    what = {"mine": "留本机的版本", "theirs": "用协作者的版本"}.get(take, "合并两边的改动")
+                    r["step"] = (await self.op_commit(lane, intent=note or f"{r['path']} 两边改到同一行：{what}", files=[r["path"]]))["step"]
+                return {**r, **sy.count()}
         if action not in ("list", "apply", "reject", "now"):
             return {"ok": False, "error": "bad_action"}
         async with self.work_lock:
@@ -1019,7 +1029,8 @@ class Daemon:
                         await asyncio.sleep(0.02)
                     await self.in_git(sy.ingest)
                     for it in sy.items:
-                        it["state"] = "ready"
+                        if it["state"] != "clash":
+                            it["state"] = "ready"
                 r = {"ok": True, "state": self.conn_state, "changes": await self.in_git(sy.run)}
             await self.report_conflicts()
             self.save_state()
@@ -1415,8 +1426,11 @@ class Daemon:
                 res["mode"] = "server"
         res["remote_conflicts"] = remote
         wait = sorted({it["path"] for it in self.syncer.pending() if it["path"] in granted}) if self.syncer.mode == "review" else []
+        clash = sorted({it["path"] for it in self.syncer.clashes() if it["path"] in granted})   # PB-102-9
         if wait:
             res["review_first"] = {"files": wait, "suggest": "这些文件有协作者的改动等你审，先 sync_manage action=list 处理，再动手改"}
+        if clash:
+            res["merge_first"] = {"files": clash, "suggest": "这些文件和协作者改到了同一行，先释放声明，用 sync_manage action=merge 合并，再动手改"}
         res["inbox"] = self.take_inbox(lane)
         res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         return res

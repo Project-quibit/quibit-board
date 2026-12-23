@@ -147,6 +147,10 @@ def r_sync(res):
         if res.get("error") == "need_confirm":
             print("操作员答应后加 --yes 再运行")
         return
+    if "draft" in res:
+        print(f"合并稿：{res['draft'] or '没有'}（{res.get('conflicts', 0)} 处要合）\n{res['suggest']}")
+    if "take" in res:
+        print(f"{res['path']} 已合并{'并上报' if res.get('step') else ''}；本机原内容在 {res['backup']}")
     for r in res.get("git", []):
         print(f"{r['repo'] or '仓库'}：git 树已更新，传了 {r['sent']} 个提交，收起 {r['gone']} 个作废的（HEAD {r['head']}，远程主干 {r['main'] or '没有'}）")
     for it in res.get("items", []):
@@ -162,9 +166,11 @@ def r_sync(res):
         print(f"同步方式：{res['mode_name']}；待审 {res['review']} 项，工作区外攒着 {res['held']} 项")
         for w in res["waiting"]:
             print(f"  等待：{w['path']}，{w['why']}")
+        for w in res.get("merge", []):
+            print(f"  改到同一行，等合并：[{w['id']}] {w['path']}（pb sync merge {w['id']}）")
 
 
-SYNC_STATUS = {"applied": "已写入", "unchanged": "内容相同", "overwritten": "已用较新版本覆盖，原内容有备份"}
+SYNC_STATUS = {"applied": "已写入", "unchanged": "内容相同", "need_merge": "改到同一行，没有写入，等合并：pb sync merge <编号>"}
 
 
 def r_status(res):
@@ -570,8 +576,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("area", help="工作区：不带参数查看；带范围就是声明工作区变化（整组替换），例如 pb area 'src/**' lib/a.py")
     p.add_argument("globs", nargs="*")
     sub.add_parser("pull")
-    p = sub.add_parser("sync", help="同步方式（PB-102）：status / mode force|review|manual [--yes] / list / apply <编号…|all> / reject <编号…> [--note] / now / git 更新大屏的 git 树历史（PB-115）")
-    p.add_argument("action", nargs="?", default="status", choices=["status", "mode", "list", "apply", "reject", "now", "git"])
+    p = sub.add_parser("sync", help="同步方式（PB-102）：status / mode force|review|manual [--yes] / list / apply <编号…|all> / reject <编号…> [--note] / now / git 更新大屏的 git 树历史（PB-115）/ merge <编号> 取合并稿、merged <编号> [--take mine|theirs] 交回（PB-102-9）")
+    p.add_argument("--take", default="draft", choices=["draft", "mine", "theirs"], help="merged：用合并稿（默认）、留本机的或用协作者的")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "mode", "list", "apply", "reject", "now", "git", "merge", "merged"])
     p.add_argument("args", nargs="*")
     p.add_argument("--note", default="")
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")
@@ -757,7 +764,7 @@ def main(argv=None) -> int:
                                         else "可选：off 不接收、area 只接收工作区内消息、all 接收工作区与全局消息、global 只接收全局消息"))
         if a.cmd == "sync":
             res = c.call("sync", lane=a.lane, action=a.action, mode=a.args[0] if a.action == "mode" and a.args else "",
-                         ids=a.args, note=a.note, confirmed=a.yes)
+                         ids=a.args, note=a.note, confirmed=a.yes, take=a.take)
             return _out(res, a.json, r_sync)
         if a.cmd == "status":
             return _out(c.call("status", lane=a.lane), a.json, r_status)
