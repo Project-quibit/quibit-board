@@ -239,7 +239,9 @@
     if (!commits.length) return { branches: { main: '0000000' }, commits: [{ h: '0000000', parent: null, msg: '还没有挂接的提交', author: '', when: '', files: {} }] };
     const repos = [...new Set(cs.map(c => c.repo || ''))].sort((a, b) => cs.filter(c => (c.repo || '') === b).length - cs.filter(c => (c.repo || '') === a).length);
     const branches = {};
-    repos.forEach((r, i) => { const last = [...cs].reverse().find(c => (c.repo || '') === r); branches[i ? r || 'other' : 'main'] = key(last, last.id); });
+    const kid = {}; cs.forEach(c => (c.parents || []).forEach(p => { kid[key(c, p)] = c; }));   // PBE-59：同一父提交留时间最晚的子提交
+    repos.forEach((r, i) => { let last = [...cs].reverse().find(c => (c.repo || '') === r);
+      for (let n = 0; n < cs.length && kid[key(last, last.id)]; n++) last = kid[key(last, last.id)]; branches[i ? r || 'other' : 'main'] = key(last, last.id); });
     return { branches, commits };
   }
   // ----2026-12-19 02:20 git 树只有接入后的提交，而且按时间连成一条线 PBE-31e
@@ -321,7 +323,7 @@
       let x = T.find(y => y.id === t.id);
       if (!x) { x = { id: t.id }; T.push(x); }
       const range = (H.subRangeOf && H.subRangeOf(t.range)) || [...new Set((t.range || []).map(modOf).filter(id => groups.has(id)))];   // PB-43-5
-      Object.assign(x, { title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), posterName: t.poster_name, claimerName: (t.members || [])[0]?.name, claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
+      Object.assign(x, { batch: t.batch || '', title: t.title, desc: t.desc || '', poster: keyOfMachine(s, t.poster), posterName: t.poster_name, claimerName: (t.members || [])[0]?.name, claimer: machines(t)[0] ? keyOfMachine(s, machines(t)[0]) : null,
         state: { verifying: 'verifying', verified: 'verified' }[t.state] || ((t.members || []).length ? 'claimed' : 'pending'), note: t.note || '', files: t.files || [], range: range.length ? range : null, src: range.length ? 'manual' : 'none' });
     });
     for (let i = T.length - 1; i >= 0; i--) if (!ids.has(T[i].id)) { if (T[i].el) T[i].el.remove(); T.splice(i, 1); }

@@ -261,13 +261,15 @@ class Store:
         for c in ("descr", "range", "poster"):        # PB-65：任务说明、范围、发布者
             if c not in cols:
                 t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c} TEXT")
-        for c in ("state", "note", "state_by", "state_at REAL", "img", "poster_acct"):   # PBS-48：完成后的两个状态，空表示还没报完成
+        for c in ("state", "note", "state_by", "state_at REAL", "img", "poster_acct", "batch"):   # PBS-48：完成后的两个状态，空表示还没报完成
             if c.split()[0] not in cols:
                 t.execute(f"ALTER TABLE board_tasks ADD COLUMN {c}")
         cols = {r[1] for r in t.execute("PRAGMA table_info(git_links)")}
         for c in ("repo", "parents", "subject"):      # PBS-33：往期历史
             if c not in cols:
                 t.execute(f"ALTER TABLE git_links ADD COLUMN {c} TEXT")
+        if "gone" not in cols:                          # PBS-58：已不在任何分支上的提交，快照不列
+            t.execute("ALTER TABLE git_links ADD COLUMN gone INTEGER")
         t.execute("CREATE TABLE IF NOT EXISTS p2p_keys (machine TEXT PRIMARY KEY, network TEXT, ct BLOB, by_machine TEXT, at REAL)")   # PBS-41：只存密文
         t.execute("CREATE TABLE IF NOT EXISTS index_ver (v INTEGER)")   # PBS-32：识别规则变了就清掉索引，按新规则补建
         v = t.execute("SELECT v FROM index_ver").fetchone()
@@ -662,8 +664,8 @@ class Store:
         names = {}
         tasks = [dict(id=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names, x[9]), desc=x[3] or "", range=json.loads(x[4] or "[]"), poster=x[5],
                       state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "",
-                      files=image.info(self, region, json.loads(x[8] or "[]")))   # PBS-56-3
-                 for x in t.execute("SELECT task, title, members, descr, range, poster, state, note, img, poster_acct FROM board_tasks WHERE region=? "
+                      files=image.info(self, region, json.loads(x[8] or "[]")), batch=x[10] or "")   # PBS-56-3、PBS-59
+                 for x in t.execute("SELECT task, title, members, descr, range, poster, state, note, img, poster_acct, batch FROM board_tasks WHERE region=? "
                                     "AND (state IS NULL OR state!='verified' OR rowid IN (SELECT rowid FROM board_tasks "
                                     "WHERE region=? AND state='verified' ORDER BY state_at DESC LIMIT 50)) ORDER BY rowid",
                                     (region, region))]                                     # PBS-48-4
@@ -676,7 +678,7 @@ class Store:
                         repo=r["repo"] or "", parents=json.loads(r["parents"] or "[]"), subject=r["subject"] or "",
                         **{"add": r["add"], "del": r["del"]})
                    for r in t.execute('SELECT commit_id, machine_id, author_name, t, files, "add", del, repo, parents, subject FROM git_links '
-                                      "WHERE region_id=? ORDER BY t DESC LIMIT 300", (region,))]
+                                      "WHERE region_id=? AND gone IS NULL ORDER BY t DESC LIMIT 300", (region,))]
         reg = t.execute("SELECT head_seq FROM regions WHERE id=?", (region,)).fetchone()
         view = self._index_view(t, region, paths, reg["head_seq"] if reg else 0)   # PBS-32
         view = {**view, "probe": self._probe_view(t, region, paths, now)}   # PBS-35
@@ -1527,13 +1529,13 @@ class Store:
                        (region,module,json.dumps(row),prev[0] if prev else None))
             return {"ok":True,"module":module,"runs":[row]+([json.loads(prev[0])] if prev else [])}
         if req["t"] == "task.update" and action == "list":     # PB-65：看全部任务
-            rows = db.execute("SELECT task, title, members, descr, range, poster, state, note, img, poster_acct FROM board_tasks WHERE region=? "
+            rows = db.execute("SELECT task, title, members, descr, range, poster, state, note, img, poster_acct, batch FROM board_tasks WHERE region=? "
                               "ORDER BY rowid DESC LIMIT 200", (region,)).fetchall()
             names = {}
             return {"ok": True, "tasks": [dict(task=x[0], title=x[1], **self.task_names(x[5], json.loads(x[2]), names, x[9]), desc=x[3] or "",
                                                range=json.loads(x[4] or "[]"), poster=x[5],
                                                state=self.task_state(x[6], json.loads(x[2])), note=x[7] or "",
-                                               files=image.info(self, region, json.loads(x[8] or "[]"))) for x in rows]}
+                                               files=image.info(self, region, json.loads(x[8] or "[]")), batch=x[10] or "") for x in rows]}
         if req["t"] == "task.update":
             task = field("task")
             rng = req.get("range")
@@ -1544,7 +1546,7 @@ class Store:
             if not task or task != req["task"] or "\n" in task:
                 return {"ok":False,"error":"invalid_task"}
             key = (region,task)
-            r = db.execute("SELECT title, members, state, poster, note, img, poster_acct FROM board_tasks WHERE region=? AND task=?",key).fetchone()
+            r = db.execute("SELECT title, members, state, poster, note, img, poster_acct, batch FROM board_tasks WHERE region=? AND task=?",key).fetchone()
             if r and r[6]:                                    # PBS-57-2：网页发布的，本账号的任何设备都算发布者
                 me_ = self.db.execute("SELECT account_id FROM devices WHERE machine_id=?", (machine,)).fetchone()
                 is_poster = bool(me_) and me_[0] == r[6]
@@ -1554,8 +1556,8 @@ class Store:
                 img = image.check(self, region, req.get("img") or [], task=True)            # PBS-56-3
                 if img is None:
                     return {"ok": False, "error": "bad_file"}
-                db.execute("INSERT INTO board_tasks (region, task, title, members, descr, range, poster, img, poster_acct) VALUES (?,?,?,?,?,?,?,?,?)",
-                           (*key, field("title"), "[]", field("desc", 500), json.dumps(rng or []), machine, json.dumps(img) if img else None, acct))
+                db.execute("INSERT INTO board_tasks (region, task, title, members, descr, range, poster, img, poster_acct, batch) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           (*key, field("title"), "[]", field("desc", 500), json.dumps(rng or []), machine, json.dumps(img) if img else None, acct, field("batch", 40) or None))
                 return {"ok":True,"task":task,"state":"open", **({"files": len(img)} if img else {})}
             if not r:
                 return {"ok":False,"error":"unknown_task"}
@@ -1585,6 +1587,11 @@ class Store:
                     return {"ok": False, "error": "not_participant"}
                 db.execute("UPDATE board_tasks SET range=? WHERE region=? AND task=?", (json.dumps(rng), *key))
                 return {"ok": True, "task": task, "range": rng}
+            if action == "batch":                              # PBS-59
+                if not is_poster and machine not in {x["machine"] for x in json.loads(r[1])}:
+                    return {"ok": False, "error": "not_participant"}
+                db.execute("UPDATE board_tasks SET batch=? WHERE region=? AND task=?", (field("batch", 40) or None, *key))
+                return {"ok": True, "task": task, "batch": field("batch", 40)}
             members = json.loads(r[1])
             me = next((x for x in members if x["machine"] == machine),None)
             msg = ""
@@ -1608,7 +1615,7 @@ class Store:
                 msg_files = f"。任务带 {len(files)} 个附件，用 task_update action=files 取回再看"
             else:
                 msg_files = ""
-            return dict(ok=True,task=task,title=r[0],members=members,files=files,state=self.task_state(stage,members),note=note,owner=members[0]["machine"] if members else None,
+            return dict(ok=True,task=task,title=r[0],members=members,files=files,batch=r[7] or "",state=self.task_state(stage,members),note=note,owner=members[0]["machine"] if members else None,
                         agent_message=f"本机{msg} {task}（{r[0]}）任务，请及时和操作员确认{msg_files}" if msg else "")
         try:
             cid = bytes.fromhex(req.get("cid",""))
@@ -1822,6 +1829,14 @@ class Store:
         Store._ref_cache[region] = (key, view)
         return view
 
+    @staticmethod
+    def _git_known(t, region: str, cid: str, repo: str) -> bool:
+        """这个提交已经有了；之前收起过的恢复显示（PBS-58-2）。"""
+        r = t.execute("SELECT MAX(IFNULL(gone,0)) FROM git_links WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=?", (region, cid, repo)).fetchone()[0]
+        if r:
+            t.execute("UPDATE git_links SET gone=NULL WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=?", (region, cid, repo))
+        return r is not None
+
     def git_history(self, region: str, machine: str, m: dict) -> int:
         """PBS-33：往期提交按（区域、仓库、提交号）去重写入。"""
         t = self._t(region)
@@ -1831,13 +1846,18 @@ class Store:
         room = GIT_MAX - t.execute("SELECT COUNT(*) FROM git_links WHERE region_id=?", (region,)).fetchone()[0]
         commits = m.get("commits") if isinstance(m.get("commits"), list) else []
         # ----2026-12-20 22:05 提交记录每个区域没有上限，成员可以无限写满磁盘：每区域最多 GIT_MAX 条 BH-84e
-        for c in commits[:max(0, min(100, room))]:
+        gone = m.get("gone") if isinstance(m.get("gone"), list) else []
+        for x in gone[:200]:                              # PBS-58：只能收起本设备上报的
+            t.execute("UPDATE git_links SET gone=1 WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=? AND machine_id=?",
+                      (region, str(x)[:64], repo, machine))
+        for c in commits[:100]:
             if not isinstance(c, dict):
                 continue
             cid = str(c.get("commit", ""))[:64]
-            if not cid or t.execute("SELECT 1 FROM git_links WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=?",
-                                    (region, cid, repo)).fetchone():
+            if not cid or self._git_known(t, region, cid, repo):
                 continue
+            if n >= room:
+                break
             parents = [str(x)[:64] for x in (c.get("parents") or [])[:4]]
             t.execute('INSERT INTO git_links(region_id, machine_id, commit_id, author_name, t, mseq_from, mseq_to, files, "add", del, repo, parents, subject) '
                       "VALUES (?,?,?,?,?,0,0,?,?,?,?,?,?)",
@@ -1852,7 +1872,8 @@ class Store:
         # ----2026-12-18 11:18 提交时间从 time 字段读取（t 是消息类型键） PBV-14s
         t = self._t(region)
         repo, cid = str(link.get("repo") or "")[:40], str(link.get("commit", ""))[:64]
-        if t.execute("SELECT 1 FROM git_links WHERE region_id=? AND commit_id=? AND IFNULL(repo,'')=?", (region, cid, repo)).fetchone():
+        if self._git_known(t, region, cid, repo):
+            t.commit()
             return                                  # PBS-33：历史里已经有了
         # ----2026-12-20 22:05 提交记录每个区域没有上限，成员可以无限写满磁盘：每区域最多 GIT_MAX 条 BH-84s
         if t.execute("SELECT COUNT(*) FROM git_links WHERE region_id=?", (region,)).fetchone()[0] >= GIT_MAX:

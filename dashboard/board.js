@@ -359,12 +359,13 @@ const usedSlots = () => Object.values(M).filter(m => !m.offline && (m.state === 
 // PBE-52：任务的四个状态
 const TASK_ST = { pending: '未领取', claimed: '正在进行', verifying: '完成并正在验证', verified: '完成并充分验证' };
 const taskShown = (t) => !t.unlisted && t.state !== 'verified';   // 还排进待办的任务
-const areaShown = (t) => taskShown(t) && t.state !== 'verifying';      // PBE-52-3：还要画区域的任务
+const oneMod = (t) => !!t.range && new Set(t.range.map(parentOf)).size < 2;   // PBE-58：只含一个模块
+const areaShown = (t) => taskShown(t) && t.state !== 'verifying' && !oneMod(t);   // PBE-52-3、PBE-58：还要画区域的任务
 const TASKS = LIVE ? [] : [
   { id: 'pb-7f3a', title: '面捕转换输出新 pose 格式', desc: '主 UI 与面捕转换之间的 pose 向量加上眨眼置信度', state: 'claimed', poster: 'd', claimer: 'b', range: ['mocap', 'ui'], src: 'claimed' },
-  { id: 'pb-2c91', title: '统一 TensorRT 引擎缓存目录', desc: '缓存路径写进同一份配置，THA4 推理与打包脚本同时改', state: 'pending', poster: 'a', range: ['poser', 'pkg'], src: 'auto' },
+  { id: 'pb-2c91', batch: '启动与部署整理', title: '统一 TensorRT 引擎缓存目录', desc: '缓存路径写进同一份配置，THA4 推理与打包脚本同时改', state: 'pending', poster: 'a', range: ['poser', 'pkg'], src: 'auto' },
   { id: 'pb-91e0', title: '透明输出窗换配色', desc: '加载动画与输出窗边框跟随新的配色', state: 'pending', poster: 'e', range: null, src: 'none', guess: ['art', 'ui'] },
-  { id: 'pb-c08d', title: '启动参数整理成一份配置', desc: '各脚本的启动参数集中到同一份配置文件', state: 'verified', note: '全套测试通过，两台机器各试用一天', poster: 'a', claimer: 'e', range: null, src: 'none' }
+  { id: 'pb-c08d', batch: '启动与部署整理', title: '启动参数整理成一份配置', desc: '各脚本的启动参数集中到同一份配置文件', state: 'verified', note: '全套测试通过，两台机器各试用一天', poster: 'a', claimer: 'e', range: null, src: 'none' }
 ];
 if (!LIVE) M.b.carry = TASKS[0];
 const SRC = { auto: '发布时自动画', claimed: '领取后补画', manual: '手动画', none: '未画' };
@@ -556,11 +557,24 @@ function altPick(m) { if (!m) return; showPanel(m, true); focusAlt(m.id); }
 function focusAlt(id) { focusId = id; const g = $('mods'); g.classList.toggle('hov', !!id);
   g.querySelectorAll('[data-a]').forEach(p => p.classList.toggle('on', p.dataset.a === id || p.dataset.b === id)); }
 const altName = (m, k) => { const t = String(m.name || m.id); return t.length > k ? '…' + t.slice(-(k - 1)) : t; };
+// PBE-43-3 弦图标题避让
+const textW = (t, px) => [...t].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e7f ? 1 : .62), 0) * px;   // 估宽，偏大
+function spreadAngles(want, gap) {                                     // 已按角度排好的一圈目标角，挪到两两至少隔 gap，总挪动最小、顺序不变
+  const n = want.length; if (n < 2) return want.slice();
+  gap = Math.min(gap, 2 * Math.PI / n);
+  let cut = 0, best = -1; want.forEach((a, i) => { const d = i ? a - want[i - 1] : a + 2 * Math.PI - want[n - 1]; if (d > best) { best = d; cut = i; } });
+  const ord = want.map((_, k) => (cut + k) % n), un = ord.map(i => want[i] + (i < cut ? 2 * Math.PI : 0)), blk = [];   // 从最大的空档切开
+  un.forEach((a, k) => { let b = { s: a - k * gap, n: 1 }; while (blk.length && blk[blk.length - 1].s / blk[blk.length - 1].n > b.s / b.n) { const p = blk.pop(); b = { s: p.s + b.s, n: p.n + b.n }; } blk.push(b); });
+  const x = blk.flatMap(b => Array(b.n).fill(b.s / b.n)).map((v, k) => v + k * gap);
+  const over = x[n - 1] - x[0] - (2 * Math.PI - gap);                  // 首尾碰上：按比例收回来
+  if (over > 0) { const free = x.map((v, k) => v - x[0] - k * gap), f = free[n - 1] ? Math.max(0, 1 - over / free[n - 1]) : 0; x.forEach((v, k) => { x[k] = x[0] + over / 2 + k * gap + free[k] * f; }); }
+  const out = []; ord.forEach((i, k) => { out[i] = x[k] - (i < cut ? 2 * Math.PI : 0); }); return out;
+}
 function drawAlt() {
   const g = $('mods'), ms = CODE_MODS.filter(m => m.kind !== 'entry').sort((a, b) => String(a.root).localeCompare(String(b.root)));
   ms.forEach(m => { m.alt = null; m.el = null; }); g.setAttribute('class', 'alt ' + codeView);
   const E = CODE_EDGES.filter(e => e.n && byId[e.a] && byId[e.b]);
-  svgAdd(g, 'text', { x: 0, y: -26, class: 'altt' }, codeView === 'chord'
+  const head = svgAdd(g, 'text', { x: 0, y: -26, class: 'altt' }, codeView === 'chord'
     ? `环形弦图 · ${lineMode === 'runtime' ? '运行时调用' : '静态引用'}：弧长 = 连接总量，弦宽 = 两个模块之间的量`
     : `依赖矩阵 · ${lineMode === 'runtime' ? '运行时调用' : '静态引用'}：行引用列，颜色越深越多`);
   if (codeView === 'matrix') {
@@ -600,33 +614,61 @@ function drawAlt() {
     const p = svgAdd(gR, 'path', { d, class: 'rb', fill: `hsl(${src ? src.hue : 200} 62% 62%)` }); p.dataset.a = e.a; p.dataset.b = e.b;
     svgAdd(p, 'title', {}, `${byId[e.a].name} → ${byId[e.b].name}：${e.ab || 0}\n${byId[e.b].name} → ${byId[e.a].name}：${e.ba || 0}${e.runtime ? '\n' + e.label : ''}`);
   });
-  ring.forEach(m => {
+  const rl = R + 34 + (areas.length ? 4 + (areas.length - 1) * 7 : 0), marks = [], ext = { x0: cx - R - 60, y0: cy - R - 60, x1: cx + R + 60, y1: cy + R + 60 };   // rl：模块名起点，在最外层虚线框之外
+  const grow = (x, y) => { ext.x0 = Math.min(ext.x0, x); ext.x1 = Math.max(ext.x1, x); ext.y0 = Math.min(ext.y0, y); ext.y1 = Math.max(ext.y1, y); };
+  const la = spreadAngles(ring.map(m => (arc[m.id].a0 + arc[m.id].a1) / 2), 19 / rl);
+  ring.forEach((m, i) => {
     const { a0: s0, a1: s1 } = arc[m.id], r1 = R + 4, r2 = R + 18, big = s1 - s0 > Math.PI ? 1 : 0;
     const ga = svgAdd(gA, 'g', { class: 'ar', 'data-id': m.id });
     svgAdd(ga, 'path', { d: `M${f(pt(s0, r1))}A${r1} ${r1} 0 ${big} 1 ${f(pt(s1, r1))}L${f(pt(s1, r2))}A${r2} ${r2} 0 ${big} 0 ${f(pt(s0, r2))}Z`, fill: `hsl(${m.hue} 62% 58%)` });
-    const mid = (s0 + s1) / 2, lp = pt(mid, r2 + 8), deg = mid * 180 / Math.PI, flip = Math.cos(mid) < 0;
-    svgAdd(ga, 'text', { x: lp[0], y: lp[1], 'text-anchor': flip ? 'end' : 'start', 'dominant-baseline': 'middle', class: 'lab', transform: `rotate(${flip ? deg + 180 : deg} ${lp[0]} ${lp[1]})` }, altName(m, 22));
+    const mid = (s0 + s1) / 2, at = la[i], lp = pt(at, rl), deg = at * 180 / Math.PI, flip = Math.cos(at) < 0, nm = altName(m, 22), len = textW(nm, 15);
+    if (rl - r2 > 14 || Math.abs(at - mid) * rl > 1) svgAdd(ga, 'path', { d: `M${f(pt(mid, r2 + 2))}L${f(pt(at, rl - 3))}`, class: 'lead', stroke: `hsl(${m.hue} 40% 50%)` });
+    for (let d = 0; d <= len; d += 8) marks.push(pt(at, rl + d)); grow(...pt(at, rl + len));
+    svgAdd(ga, 'text', { x: lp[0], y: lp[1], 'text-anchor': flip ? 'end' : 'start', 'dominant-baseline': 'middle', class: 'lab', transform: `rotate(${flip ? deg + 180 : deg} ${lp[0]} ${lp[1]})` }, nm);
     svgAdd(ga, 'title', {}, `${m.name}：${tot[m.id]}`);
     const c = pt(mid, R + 70); m.alt = { x: c[0] - 40, y: c[1] - 20, w: 80, h: 40 };          // 形象停在弧外侧
     ga.onmouseenter = () => { if (!focusId) focusAlt(m.id); }; ga.onmouseleave = () => { if (!byId[focusId] || !byId[focusId].pinned) focusAlt(null); };
     ga.onclick = (ev) => { ev.stopPropagation(); altPick(m); };
   });
+  const boxes = [], leads = [];                                        // 已放好的工作区标题和引线（PBE-43-3）
+  function placeTitle(u, r1, w) {                                      // 圈外找空位：引线走两个模块名之间，标题不碰名字、标题和引线
+    const mid = (u.a0 + u.a1) / 2, cand = [], n = ring.length;
+    for (let i = u.i0; i <= u.i + 1; i++) { const p = la[(i - 1 + n) % n] - (i ? 0 : 2 * Math.PI), q = la[i % n] + (i < n ? 0 : 2 * Math.PI); cand.push((p + q) / 2); }
+    cand.sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid));
+    const hit = (b, [x, y], p) => x > b[0] - p && x < b[2] + p && y > b[1] - p && y < b[3] + p;
+    let last;
+    for (let r = rl + 12; r < rl + 900; r += 10) for (const c of cand) {
+      const [x, y] = pt(c, r), cs = Math.cos(c), side = Math.abs(cs) < .3 ? 0 : Math.sign(cs), yy = side ? y : y + Math.sign(Math.sin(c)) * 13;
+      const x0 = side > 0 ? x + 6 : side < 0 ? x - 6 - w : x - w / 2, b = [x0, yy - 10, x0 + w, yy + 10], ln = [];
+      for (let q = r1; q <= r; q += 8) ln.push(pt(c, q));
+      last = { b, ln, c, r, tx: side > 0 ? x + 6 : side < 0 ? x - 6 : x, ty: yy, anchor: side > 0 ? 'start' : side < 0 ? 'end' : 'middle' };
+      if (marks.some(p => hit(b, p, 10)) || leads.some(p => hit(b, p, 4)) || boxes.some(o => b[0] < o[2] + 8 && b[2] > o[0] - 8 && b[1] < o[3] + 3 && b[3] > o[1] - 3 || ln.some(p => hit(o, p, 4)))) continue;
+      return last;
+    }
+    return last;
+  }
   areas.forEach((a, k) => {                                          // 每个工作区按连续的几段扇区画虚线框
     const col = a.t.state !== 'pending' && M[a.t.claimer] ? hue(M[a.t.claimer]) : '#9aa4ae', runs = [];
     ring.forEach((m, i) => { if (!a.ids.has(m.id)) return; const L = runs[runs.length - 1];
-      if (L && L.i === i - 1) { L.a1 = arc[m.id].a1; L.i = i; } else runs.push({ a0: arc[m.id].a0, a1: arc[m.id].a1, i }); });
+      if (L && L.i === i - 1) { L.a1 = arc[m.id].a1; L.i = i; } else runs.push({ a0: arc[m.id].a0, a1: arc[m.id].a1, i, i0: i }); });
     const r0 = R - 14 - k * 7, r1 = R + 26 + k * 7, gw = svgAdd(g, 'g', { class: 'wsf', 'data-task': a.t.id });
-    runs.forEach((u, n) => { const s0 = u.a0 - 0.006, s1 = u.a1 + 0.006, big = s1 - s0 > Math.PI ? 1 : 0;
+    const main = runs.reduce((p, u) => !p || u.a1 - u.a0 > p.a1 - p.a0 ? u : p, null);   // 标题挂在最长的一段上
+    runs.forEach(u => { const s0 = u.a0 - 0.006, s1 = u.a1 + 0.006, big = s1 - s0 > Math.PI ? 1 : 0;
       svgAdd(gw, 'path', { d: `M${f(pt(s0, r0))}A${r0} ${r0} 0 ${big} 1 ${f(pt(s1, r0))}L${f(pt(s1, r1))}A${r1} ${r1} 0 ${big} 0 ${f(pt(s0, r1))}Z`, stroke: col });
-      if (!n) { const mid = (s0 + s1) / 2, lp = pt(mid, r0 - 12); svgAdd(gw, 'text', { x: lp[0], y: lp[1], fill: col, 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, `${a.t.id} ${a.t.title}`); } });
+      if (u !== main) return;
+      const tt = String(a.t.title || ''), txt = `${a.t.id} ${tt.length > 24 ? tt.slice(0, 23) + '…' : tt}`, p = placeTitle(u, r1, textW(txt, 16));
+      boxes.push(p.b); leads.push(...p.ln); grow(p.b[0], p.b[1]); grow(p.b[2], p.b[3]);
+      svgAdd(gw, 'path', { d: `M${f(pt(p.c, r1))}L${f(pt(p.c, p.r))}`, class: 'lead', stroke: col });
+      svgAdd(gw, 'text', { x: p.tx, y: p.ty, fill: col, 'text-anchor': p.anchor, 'dominant-baseline': 'middle' }, txt); });
   });
-  const x0 = cx + R + 220, rows = Math.max(6, Math.floor((2 * R + 200) / 30));
+  const x0 = Math.max(cx + R + 220, ext.x1 + 40), rows = Math.max(6, Math.floor((2 * R + 200) / 30));
   if (lone.length) svgAdd(g, 'text', { x: x0, y: 14, class: 'lab' }, `没有连接的模块（${lone.length}）`);
   lone.forEach((m, k) => { const gx = x0 + Math.floor(k / rows) * 200, gy = 26 + (k % rows) * 30, gl = svgAdd(g, 'g', { class: 'lone' });
     svgAdd(gl, 'rect', { x: gx, y: gy, width: 188, height: 24, rx: 5, fill: '#17131c', stroke: `hsl(${m.hue} 40% 40%)` });
     svgAdd(gl, 'text', { x: gx + 8, y: gy + 16, class: 'lab' }, altName(m, 24)); m.alt = { x: gx, y: gy, w: 188, h: 24 };
     gl.onclick = (ev) => { ev.stopPropagation(); altPick(m); }; });
-  window.ALT_BOX = { x0: 0, y0: -50, x1: lone.length ? x0 + Math.ceil(lone.length / rows) * 200 : cx + R + 260, y1: cy + R + 200 };
+  const top = Math.min(-26, ext.y0 - 40), left = Math.min(0, ext.x0 - 20); head.setAttribute('x', left); head.setAttribute('y', top);
+  window.ALT_BOX = { x0: left - 10, y0: top - 24, x1: lone.length ? x0 + Math.ceil(lone.length / rows) * 200 : Math.max(cx + R + 260, ext.x1 + 20), y1: Math.max(cy + R + 200, ext.y1 + 20) };
 }
 // ----2026-12-19 11:05 依赖矩阵和弦图画在大屏画布上，不用独立窗口 PBE-41 PBE-43e
 function drawBoard0() {
@@ -855,7 +897,11 @@ function drawGit() {
   if (P) Object.keys(pos).forEach(h => { const [x, y] = pos[h]; pos[h] = [y * 1.6, x]; });
   const gc = (ax, ay, bx, by) => { if (P) { const my = (ay + by) / 2; return `M${ax} ${ay}C${ax} ${my} ${bx} ${my} ${bx} ${by}`; } const mx = (ax + bx) / 2; return `M${ax} ${ay}C${mx} ${ay} ${mx} ${by} ${bx} ${by}`; };
   const head = 'c:' + R.branches.main, hx = pos[R.branches.main][0], hy = pos[R.branches.main][1];
-  const nTask = TASKS.filter(t => taskShown(t) && !(t.state !== 'pending' && t.claimer)).length;
+  // PBE-60：同批任务合成一组：批次一行，任务缩进列在下面
+  const solo = [], groups = new Map();
+  TASKS.forEach(t => { if (!t.batch) { if (taskShown(t)) solo.push(t); return; } if (!groups.has(t.batch)) groups.set(t.batch, []); groups.get(t.batch).push(t); });
+  groups.forEach((ts, k) => { if (!ts.some(taskShown)) groups.delete(k); });
+  const nTask = solo.filter(t => !(t.state !== 'pending' && t.claimer)).length + [...groups.values()].reduce((a, ts) => a + 1.3 + ts.filter(taskShown).length * .7, 0);
   gitHead = pos[R.branches.main];
   const working = Object.values(M).filter(m => (m.state === 'orbit' || m.state === 'box') && !m.offline);
   if (window.pbWebSteps && window.pbWebSteps() > 0 && !working.includes(M.me)) working.push(M.me);
@@ -864,32 +910,43 @@ function drawGit() {
     ...(P ? { x: hx + 120 - 12, y: hy + 80 + nTask * 34 + 40 + i * 60 - 12 } : { x: hx + 170 - 12, y: 330 + i * 94 - 12 }) }));
   // PB-52-12：git 树里任务不画框：还没开始的是从主干头拉出的灰线，进行中的是领取人那条虚线分叉
   const tx0 = hx + 12;
-  TASKS.filter(taskShown).forEach((t, i) => {
+  let row = 0;                                                         // 已占的行，单独的任务一行，批次按 PBE-60 排
+  groups.forEach((ts, name) => {
+    const shown = ts.filter(taskShown), id = 'batch-' + name, top = row + shown.length * .7;
+    const at = (r) => P ? { x: hx - 140 - 12, y: hy + 80 + r * 34 - 12 } : { x: tx0 + 150, y: 120 - r * 34 - 12 };
+    nodes.push({ id, kind: 'batch', name, tasks: ts, w: 24, h: 24, parent: head, ...at(P ? row : top) });
+    shown.forEach((t, k) => { const w = t.claimer && byId_wip(t.claimer); if (t.state !== 'pending' && w) w.task = t;
+      const p = at(P ? row + (k + 1) * .7 : top - (k + 1) * .7); nodes.push({ id: 'task-' + t.id, kind: 'task', task: t, batch: name, w: 24, h: 24, parent: id, x: p.x + 24, y: p.y }); });
+    row = top + 1.3;
+  });
+  solo.forEach((t) => {
     const w = t.claimer && byId_wip(t.claimer);
     if (t.state !== 'pending' && w) { w.task = t; return; }
+    const i = row++;
     nodes.push({ id: 'task-' + t.id, kind: 'task', task: t, w: 24, h: 24, parent: head,
       ...(P ? { x: hx - 140 - 12, y: hy + 80 + i * 34 - 12 } : { x: tx0 + 150, y: 120 - i * 34 - 12 }) });
   });
   function byId_wip(k) { return nodes.find(n => n.id === 'wip-' + k); }
   MODS = nodes; byId = Object.fromEntries(nodes.map(n => [n.id, n]));
-  nodes.filter(n => n.kind === 'task').forEach(n => {
+  nodes.filter(n => n.kind === 'task' || n.kind === 'batch').forEach(n => {
     const Pn = byId[n.parent], ax = Pn.x + 12, ay = Pn.y + 12, bx = n.x + 12, by = n.y + 12;
-    mk('path', { d: gc(ax, ay, bx, by), class: 'gl todo' }, $('edges'));
-    mk('text', { x: bx + 8, y: by + 4, class: 'gtask' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（${TASK_ST[n.task.state]}）`;
+    mk('path', { d: n.batch ? `M${ax} ${ay}V${by}H${bx}` : gc(ax, ay, bx, by), class: 'gl todo' }, $('edges'));
+    if (n.kind === 'batch') { mk('text', { x: bx + 10, y: by + 4, class: 'gtask batch' }, $('edges')).textContent = batchLine(n); return; }
+    mk('text', { x: bx + 8, y: by + 4, class: 'gtask' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（${TASK_ST[n.task.state]}${n.batch && n.task.state !== 'pending' && M[n.task.claimer] ? ' · ' + M[n.task.claimer].name : ''}）`;
   });
   nodes.filter(n => n.kind === 'wip' && n.task).forEach(n => {
     mk('text', { x: n.x + 12 + 14, y: n.y + 12 + (P ? 20 : -10), class: 'gtask on' }, $('edges')).textContent = `${n.task.id} ${n.task.title}（${TASK_ST[n.task.state]}）`;
   });
   nodes.forEach(n => {
     // ----2026-12-18 17:15 区分未领取任务与成员分支，避免 Git 树中断 BH-8s
-    if (!n.parent || n.kind === 'task') return; const Pn = byId[n.parent];
+    if (!n.parent || n.kind === 'task' || n.kind === 'batch') return; const Pn = byId[n.parent];
     const ax = Pn.x + 12, ay = Pn.y + 12, bx = n.x + 12, by = n.y + 12;
     mk('path', { d: gc(ax, ay, bx, by), class: 'gl' + (n.kind === 'wip' ? ' wip' : '') }, $('edges'));
     if (n.merge) { const Q = byId[n.merge]; mk('path', { d: gc(Q.x + 12, Q.y + 12, bx, by), class: 'gl' }, $('edges')); }
   });
   nodes.forEach(n => {
     const g = mk('g', { class: 'gnode ' + n.kind, transform: `translate(${n.x + 12} ${n.y + 12})` }, $('mods')); n.el = g;
-    mk('circle', { r: n.kind === 'task' ? 4 : n.kind === 'wip' ? 7 : 9 }, g);
+    mk('circle', { r: n.kind === 'task' ? 4 : n.kind === 'batch' ? 6 : n.kind === 'wip' ? 7 : 9 }, g);
     if (n.kind === 'git') {
       const hi = n.stagger ? 14 : 0;                                    // PBE-32：挤在一起时上下错开
       const tm = mk('text', P ? { x: 16, y: 4, class: 'gm' } : { y: -17 - hi, 'text-anchor': 'middle', class: 'gm' }, g); tm.textContent = [...n.commit.msg].slice(0, 9).join('') + (n.commit.msg.length > 9 ? '…' : '');   // PBE-47：竖屏说明放右边
@@ -907,6 +964,7 @@ function drawGit() {
   });
   gitBounds = $('world').getBBox();
 }
+const batchLine = (n) => `${n.name} · ${n.tasks.length} 个任务（${Object.keys(TASK_ST).map(s => [TASK_ST[s], n.tasks.filter(t => t.state === s).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join('、')}）`;
 function showGitPanel(n) {
   const p = $('panel'); p.replaceChildren();
   const h = document.createElement('h3'); p.appendChild(h);
@@ -914,6 +972,9 @@ function showGitPanel(n) {
     const c = n.commit; h.textContent = c.msg;
     p.appendChild(div('meta', `${M[c.author] ? M[c.author].name : c.author} · ${c.when} · ${c.h} · 点击看 diff`));
     const ul = document.createElement('ul'); Object.keys(c.files).forEach(f => { const li = document.createElement('li'); li.textContent = f; ul.appendChild(li); }); p.appendChild(ul);
+  } else if (n.kind === 'batch') {                                     // PBE-60-3
+    h.textContent = n.name; p.appendChild(div('meta', batchLine(n)));
+    const ul = document.createElement('ul'); n.tasks.forEach(t => { const li = document.createElement('li'); li.textContent = `${t.id} ${t.title}（${TASK_ST[t.state]}）`; ul.appendChild(li); }); p.appendChild(ul);
   } else if (n.kind === 'task') {
     h.textContent = n.task.id + ' ' + n.task.title;
     p.appendChild(div('meta', n.task.desc || '等待领取'));
@@ -945,7 +1006,7 @@ function fitView() {
   let x0 = Math.min(...xs.map(m => m.x)), y0 = Math.min(...xs.map(m => m.y)) - (mode === 'manual' ? 110 : 30);
   let x1 = Math.max(...xs.map(m => m.x + (m.w || W))), y1 = Math.max(...xs.map(m => m.y + (m.h || H)));
   if (altOn() && window.ALT_BOX) ({ x0, y0, x1, y1 } = window.ALT_BOX);   // PBE-43
-  const top = 112, bottom = 54;
+  const alt = altOn(), top = alt ? 136 : 112, bottom = alt ? 96 : 54;      // PBE-43-3：弦图、矩阵让开休息区和底部图例
   vs = Math.max(.05, Math.min(1, (r.width - 40) / (x1 - x0), (r.height - top - bottom) / (y1 - y0)));
   vx = 20 - x0 * vs + Math.max(0, (r.width - 40 - (x1 - x0) * vs) / 2); vy = top - y0 * vs; applyView();
 }
@@ -1260,6 +1321,10 @@ function dockRest(side) {
 document.querySelectorAll('[data-dock]').forEach(b => b.onclick = () => dockRest(b.dataset.dock));
 $('restOpen').onclick = () => dockRest(null);
 const inBoxState = (m) => m.state === 'box' || m.state === 'pendbox' || m.state === 'squeezed';
+function orbitGoal(m, mod, t) {
+  const B = boxOf(mod), mw = B.w || W, mh = B.h || H, [cx, cy] = w2c(B.x + mw / 2, B.y + mh / 2), a = t * 0.22 + m.ph;
+  return [cx + Math.cos(a) * (mw / 2 * vs + 26), cy + Math.sin(a) * (mh / 2 * vs + 24), 120];
+}
 function freeGoal(m, t) {
   if (m.state === 'rest') { const s = m.slotAv.getBoundingClientRect(); return [s.left + s.width / 2, s.top + s.height / 2, 150]; }
   if (mode === 'git' && !m.tow) {
@@ -1274,12 +1339,13 @@ function freeGoal(m, t) {
   }
   if (m.state === 'orbit') {
     const mod = viewMod(m); if (!mod) { m.state = 'wander'; return [m.ax, m.ay, 40]; }
-    const B = boxOf(mod), mw = B.w || W, mh = B.h || H, [cx, cy] = w2c(B.x + mw / 2, B.y + mh / 2), a = t * 0.22 + m.ph;
-    return [cx + Math.cos(a) * (mw / 2 * vs + 26), cy + Math.sin(a) * (mh / 2 * vs + 24), 120];
+    return orbitGoal(m, mod, t);
   }
   if (inBoxState(m)) {
     const tk = TASKS.find(x => x.id === m.task);
     if (!tk || !tk.range) { m.state = 'wander'; return [m.ax, m.ay, 40]; }
+    const only = m.state === 'box' && oneMod(tk) && byId[mode === 'manual' ? viewIds(tk.range)[0] : parentOf(tk.range[0])];   // PBE-58-2：没有框，绕着模块
+    if (only) return orbitGoal(m, only, t);
     const b = boxC(tk.range);
     if (m.state === 'pendbox') return [b.x0 - 24, lerp(b.y0, b.y1, 0.5), 150];          // 待确认：停在框边
     if (m.state === 'squeezed') return [b.x1 + 30, lerp(b.y0, b.y1, 0.5) + Math.sin(t) * 6, 150];   // 被挤出框外等空位
@@ -1389,8 +1455,14 @@ function taskOverMod(x, y, m) {
 // ----2026-12-19 01:55 重叠的大框也能点到；缩小时任务优先于模块 PB-58-5e
 const restEl = () => docked ? $('restOpen') : document.querySelector('.rest');
 const inRest = (x, y) => { const r = restEl().getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
+// 拖形象时的落点：落在模块上先找只含它的任务，再看任务框（PBE-58-2）
+function dropTask(x, y) {
+  const t = taskBoxAt(x, y); if (mode !== 'code' || altOn()) return t;
+  const [a, b] = c2w(x, y), q = MODS.find(o => o.kind !== 'entry' && a > o.x && a < o.x + (o.w || W) && b > o.y && b < o.y + (o.h || H));
+  return q && TASKS.find(o => taskShown(o) && o.state !== 'verifying' && oneMod(o) && parentOf(o.range[0]) === q.id) || t;
+}
 function previewText(m, x, y) {
-  const tk = taskBoxAt(x, y), self = m === M.me;
+  const tk = dropTask(x, y), self = m === M.me;
   if (inRest(x, y)) return self && m.state !== 'rest' ? '我去休息' : '松手取消';
   if (self && m.state === 'rest') return !LIVE && tk ? `我结束休息，进入 ${tk.id}` : '我结束休息';
   if (m.state === 'rest') return tk ? `提醒 ${m.name} 上线，上线后接手 ${tk.id}` : `提醒 ${m.name} 上线`;
@@ -1456,7 +1528,7 @@ async function setMyRest(on) {
   if (!r.ok) { meRest(!on); say('没有存上，稍后再试'); }
 }
 function dragAvatarEnd(e) {
-  const a = endDrag(); const m = a.m, x = e.clientX, y = e.clientY, tk = taskBoxAt(x, y);
+  const a = endDrag(); const m = a.m, x = e.clientX, y = e.clientY, tk = dropTask(x, y);
   if (m === M.me && Math.hypot(x - a.x0, y - a.y0) >= 5) {
     if (inRest(x, y)) return setMyRest(true);
     if (m.state === 'rest') { setMyRest(false); if (LIVE || !tk) return; }
@@ -1760,9 +1832,10 @@ function frame(ts) {
     m.g.setAttribute('display', m.hidden ? 'none' : '');
     m.tag.textContent = m.tagText || '';
     if (m.carry && m.carry.el && !m.hidden) {
-      m.bub.setAttribute('display', ''); m.bubT.textContent = m.carry.id;
+      const titled = altOn() && codeView === 'chord' && m.carry.range && areaShown(m.carry);   // PBE-43-3：标题已写编号，气泡会压住标题
+      m.bub.setAttribute('display', titled ? 'none' : ''); m.bubT.textContent = m.carry.id;
       const rc = m.carry.el.getBoundingClientRect(), left = document.body.classList.contains('left');
-      const sx = left ? rc.right : rc.left, sy = rc.top + rc.height / 2, k = Math.max(m.sc || 1, .6), ex = m.x + 43 * k, ey = m.y + bob - 29 * k;
+      const sx = left ? rc.right : rc.left, sy = rc.top + rc.height / 2, k = Math.max(m.sc || 1, .6), ex = m.x + (titled ? 22 : 43) * k, ey = m.y + bob - (titled ? 0 : 29) * k;
       m.line.setAttribute('d', `M${sx} ${sy}C${(sx + ex) / 2} ${sy} ${(sx + ex) / 2} ${ey} ${ex} ${ey}`);
       m.line.setAttribute('display', rc.width ? '' : 'none');
     } else { m.bub.setAttribute('display', 'none'); m.line.setAttribute('display', 'none'); }
