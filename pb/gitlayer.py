@@ -472,11 +472,26 @@ class Git:
                 "parents": parents.split(), "subject": subject}
         # ----2026-12-18 11:18 提交时间字段改名 time，避免展开进 git.link 消息时覆盖类型键 t PBV-14e
 
-    def history(self, limit: int = 300) -> list:
+    def main_ref(self):
+        """PBD-39：远程主干的提交号，没有返回 None。"""
+        rc, out = self.run_rc("for-each-ref", "--format=%(refname)", "refs/remotes")
+        refs = out.decode("utf-8", "replace").split() if rc == 0 else []
+        for tail in ("/HEAD", "/main", "/master"):
+            for r in sorted((r for r in refs if r.count("/") == 3 and r.endswith(tail)), key=lambda r: not r.startswith("refs/remotes/origin/")):
+                if (cid := self.rev(r)):
+                    return cid
+        return None
+
+    def orphans(self, old: str, limit: int = 200):
+        """PBD-39：从 old 往回、已不在任何分支、标签和 HEAD 上的提交；old 已被清理返回 None。"""
+        rc, out = self.run_rc("rev-list", f"-n{int(limit)}", old, "--not", "HEAD", "--branches", "--tags", "--remotes")
+        return out.decode().split() if rc == 0 else None
+
+    def history(self, limit: int = 300, tips=("HEAD",)) -> list:
         """PBD-30：HEAD 往回最近 limit 个提交，带父提交、作者名、时间、说明首行和改动统计。"""
         try:
             out = self.run("log", "--topo-order", f"-n{int(limit)}", "--shortstat",
-                           "--format=%x1e%H%x00%P%x00%an%x00%at%x00%s", "HEAD")
+                           "--format=%x1e%H%x00%P%x00%an%x00%at%x00%s", *tips)
         except Exception:
             return []
         res = []

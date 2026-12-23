@@ -58,6 +58,11 @@ def test_snapshot_refs_heads_history(tmp_path):
     st.git_link(region, mid, {"commit": "c2", "repo": "code", "time": 20})          # 已有：不重复
     cs = {c["id"]: c for c in st.board_snapshot(region, set())["commits"]}
     assert set(cs) == {"c1", "c2"} and cs["c2"]["parents"] == ["c1"] and cs["c2"]["subject"] == "第二次" and cs["c2"]["repo"] == "code"
+    # PBS-58：作废的收起；别的设备不能收起；又报到就恢复
+    ids = lambda: {c["id"] for c in st.board_snapshot(region, set())["commits"]}
+    st.git_history(region, "其他设备", {"repo": "code", "commits": [], "gone": ["c2"]}); assert ids() == {"c1", "c2"}
+    st.git_history(region, mid, {"repo": "code", "commits": [], "gone": ["c2", None]}); assert ids() == {"c1"}
+    assert st.git_history(region, mid, {"repo": "code", "commits": hist}) == 0 and ids() == {"c1", "c2"}
     # 已有数据补建索引：清掉索引后重新取快照
     t = st.team_db(region)
     t.execute("DELETE FROM file_index"); t.execute("DELETE FROM index_state"); t.commit()

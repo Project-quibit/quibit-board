@@ -975,6 +975,9 @@ class Daemon:
         sy = self.syncer
         if action == "status":
             return {"ok": True, **sy.count()}
+        if action == "git":                                       # PBD-39
+            async with self.work_lock:
+                return await self.refresh_history()
         if action == "mode":
             if mode not in MODES:
                 return {"ok": False, "error": "bad_mode", "modes": MODES}
@@ -1206,12 +1209,50 @@ class Daemon:
                 sent[name] = head
                 self.save_state()
 
+    def note_old_head(self, name: str, old) -> None:
+        """PBD-39-2：HEAD 非快进移动时记下旧的，更新 git 树时再看哪些提交作废了。"""
+        olds = self.state.setdefault("old_heads", {}).setdefault(name, [])
+        if old and old not in olds:
+            olds.append(old)
+            del olds[:-20]
+
+    async def refresh_history(self) -> dict:
+        """PBD-39：合并、rebase、推送之后更新协作板的 git 树。"""
+        await self.link_head()
+        out = []
+        for name, g in (list(self.git.children.items()) if self.git.children else [("", self.git)]):
+            def read(g=g, olds=list(self.state.get("old_heads", {}).get(name, []))):
+                head, main = g.head(), g.main_ref()
+                tips = list(dict.fromkeys(x for x in (head, main) if x))
+                dead = {o: g.orphans(o) for o in olds}
+                return head, main, g.history(300, tips) if tips else [], dead
+            head, main, hist, dead = await self.in_git(read)
+            gone = list(dict.fromkeys(c for v in dead.values() for c in v or []))[:200]
+            if not head and not hist:
+                continue
+            for i in range(0, max(len(hist), 1), 100):
+                part = [dict(c, author=privacy.scrub_text(c["author"], 100), subject=privacy.scrub_text(c["subject"], 120))
+                        for c in hist[i:i + 100]]
+                msg = {"t": "git.history", "region": self.region, "repo": name, "commits": part}
+                if not i and gone:
+                    msg["gone"] = gone
+                if not await self.send_board(msg):
+                    return {"ok": False, "error": "offline", "suggest": "没连上服务器，git 树没更新；连上后再运行一次"}
+            keep = [o for o, v in dead.items() if v == []]          # 还在某个分支上，下次再看
+            self.state.setdefault("old_heads", {})[name] = keep
+            self.state.setdefault("history_sent", {})[name] = head
+            self.save_state()
+            out.append({"repo": name, "head": (head or "")[:10], "main": (main or "")[:10], "sent": len(hist), "gone": len(gone)})
+        return {"ok": True, "git": out}
+
     async def link_head(self):
         if self.git.children:
             heads=self.state.setdefault("repo_heads",{})
             for name,child in self.git.children.items():
                 current=await self.in_git(child.head)
                 if current and heads.get(name)!=current:
+                    if heads.get(name) and not await self.in_git(child.is_ancestor,heads[name],current):
+                        self.note_old_head(name,heads[name])
                     for cid in await self.in_git(child.new_commits,heads.get(name),current):
                         info=await self.in_git(child.commit_info,cid)
                         info.update(author=privacy.scrub_text(info["author"],100),mseq_from=0,mseq_to=0,repo=name,
@@ -1243,6 +1284,8 @@ class Daemon:
             if op.get("rewritten"):
                 self.notice("git_rewrite", "HEAD 非快进移动（rebase / reset / force push），已记一条改写事件（PBG-33-10）",
                             old=op["old"], new=op["new"])
+        if op and op.get("op") != "ff":
+            self.note_old_head("", old_head)
         self.state["last_head"] = head
         self.state["last_link_mseq"] = last
         for ln in links:
@@ -1444,7 +1487,7 @@ class Daemon:
     async def op_smoke(self, lane, script="", result="pass", cmd="", ms=0, module="", **_):
         return await self.collab_request("smoke.report",dict(module=module,script=script,result=result,ms=ms,cmd=cmd))
 
-    async def op_task(self, lane, action, task="", title="", desc="", range=None, note="", files=None, **_):
+    async def op_task(self, lane, action, task="", title="", desc="", range=None, note="", files=None, batch=None, **_):
         if not self.feat.on("tasks"):
             return features.off_reply("tasks")
         req = dict(action=action, task=task, title=title, desc=desc)
@@ -1452,6 +1495,8 @@ class Daemon:
             req["note"] = note
         if range is not None:
             req["range"] = list(range)
+        if batch is not None:                     # PBC-22
+            req["batch"] = batch
         if action == "files":
             return await self.task_files(task)
         if action != "publish" or not files:
