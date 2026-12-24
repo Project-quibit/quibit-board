@@ -31,6 +31,7 @@ cn = {"引文全部早于截止年": 1, "无引文记录": 2, "引文中无相�
 N = {i: [P[i]["title"][:220], int(P[i]["year"]), P[i]["author"], P[i]["journal"][:60], P[i]["pmid"] or P[i]["doi"].replace("https://doi.org/", ""), [s[:240] for s in P[i]["stats"].split(" ‖ ")[:3] if s], lev[i], cn.get(P[i]["stop"], 4), P[i]["seed"], int(i in core), int(P[i]["n_refs"]), par.get(i, "")] for i in keep}
 if len(N) == sum(bool(n[8]) for n in N.values()): sys.exit("没有追溯到相关引文，不生成文献树（白板会自动隐藏该按钮）")
 D = dict(nodes=N, kids={a: sorted(set(b), key=lambda x: -N[x][1]) for a, b in kids.items()}); old = load(os.path.join(ROOT, "board", "citations.json"), {}); D["ris"] = {i: f for i, f in old.get("ris", {}).items() if i in N}
+if old.get("imp"): D["imp"], D["impDate"] = {i: v for i, v in old["imp"].items() if i in N}, old.get("impDate", "")          # 期刊影响力沿用；新增的文献要重跑 journal_impact.py
 
 # ---------- 研究设计：题名 → PubMed 文献类型与主题词 → 摘要 ----------
 K = ["荟萃与系统综述", "叙述性综述", "队列与登记", "病例对照", "横断面与调查", "遗传与家系", "干预试验", "动物与实验", "方法与指南", "设计未标明"]

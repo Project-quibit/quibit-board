@@ -1,9 +1,11 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{TITLE}} · 开题学术板</title>
 <style>
 *{box-sizing:border-box}body{margin:0;height:100dvh;overflow:hidden;display:flex;flex-direction:column;color:#203941;font:14px 'Microsoft YaHei UI','Microsoft YaHei',sans-serif;background:#fafbf9}header,footer,.legend,.tools,.bar{display:flex;align-items:center;gap:9px;white-space:nowrap}header{height:61px;padding:0 19px;border-bottom:1px solid #dbe3e3;background:white;overflow:auto;flex-shrink:0}header strong{font-size:18px;margin-right:8px}header strong b{color:#bc6827;font-size:22px}button,input,select,textarea{font:inherit;color:inherit;background:#fff;border:1px solid #d4dede;border-radius:8px;padding:8px 11px}button,select{cursor:pointer}button:hover,.on{background:#e5efec;border-color:#76a395}.on{color:#124f47}input{margin-left:auto;width:clamp(160px,17vw,325px);background:#f3f6f6}select{max-width:176px}.legend{height:43px;flex-shrink:0;overflow:auto;padding:0 20px;background:white;gap:16px;font-size:12px;border-bottom:1px solid #e4e8e6}.legend i{display:inline-block;width:21px;height:13px;border:2px solid #9b581e;background:#ffe3bb;border-radius:4px;vertical-align:-2px;margin-right:5px}.legend .own{background:#d6f0e7;border:2px dashed #37736e}.legend .open{background:#f7f5fc;border:1px solid #bbc1d3}.legend .scope{background:#f3edff;border:2px solid #8a73b9}#mapkey{height:auto;min-height:43px;flex-wrap:wrap;gap:4px 16px;padding-top:5px;padding-bottom:5px}.legend button.kd{border-color:transparent;padding:4px 6px;background:none}.legend button.kd:hover,.legend button.kd.on{background:#e5efec;border-color:#76a395}#treekey{gap:5px}#treekey .gap{min-width:14px}#treekey span{margin-left:9px}.legend i.k{border:1px solid #c9d3d0;margin-right:4px}.db{background:#f3f6f6;border-radius:8px;padding:6px 10px;margin:8px 0}.db i{display:inline-block;width:15px;height:15px;border-radius:4px;vertical-align:-2px;border:1px solid #c9d3d0}[hidden]{display:none!important}.legend b{background:linear-gradient(90deg,#fab75c,#ffe3a9,#b7e9d1,#89c6e4,#c3b2df,#f4eff9);height:11px;min-width:140px;flex:1;max-width:270px;border-radius:7px}.legend button{padding:4px 8px}.gap{flex:1}main{flex:1;position:relative;overflow:hidden;min-height:0}#map{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}#map:active{cursor:grabbing}g[data-k],g[data-g],g[data-x],g[data-t],g[data-tsrc]{cursor:pointer}g[data-t]:hover rect,g[data-t].sel rect{stroke:#102b40!important;stroke-width:14!important}g[data-k]:hover rect,g[data-k].sel rect{stroke:#102b40!important;stroke-width:4!important}g[data-k].mark rect{stroke:#bf4b16!important;stroke-width:5!important}.fade{opacity:.13}#map text{pointer-events:none}.tools{position:absolute;left:16px;bottom:14px;background:#fff;border:1px solid #d9e2df;box-shadow:0 3px 16px #123c4012;border-radius:10px;padding:3px;gap:1px}.tools button{border:0;font-size:13px}.tools span{font-size:12px;padding:0 7px}footer{flex-shrink:0;height:32px;font-size:12px;padding:0 16px;color:white;background:#193f44;overflow:auto}aside{position:absolute;inset:0 0 0 auto;width:min(397px,94%);z-index:3;background:white;padding:0 19px 25px;overflow:auto;box-shadow:-6px 0 22px #19353e1f}aside .bar{padding:12px 0;position:sticky;top:0;background:white;border-bottom:1px solid #e4ebea}aside button{white-space:normal;line-height:1.55;text-align:left}h2{line-height:1.55;font-size:19px}h3{font-size:14px;color:#24665f;margin:18px 0 8px}p,pre{line-height:1.8;overflow-wrap:anywhere}pre{background:#f0f4f5;white-space:pre-wrap;padding:10px;font-size:12px}small{display:block;font-size:12px;color:#5e7477;margin:4px 0}.row{display:block;width:100%;margin:7px 0;overflow-wrap:anywhere}a{color:#14655f;overflow-wrap:anywhere}textarea{width:100%;height:94px}.dark{background:#22494e;color:white}.dark:hover{background:#316467}.guide{position:absolute;top:12px;left:16px;display:flex;flex-direction:column;gap:5px}.guide button{background:#ffffffdd;font-size:12px;padding:6px 10px;text-align:left}.guide button:hover{background:#e6f0ea}.guide .purple{border-color:#ac96d5;background:#f7f3ff;color:#67498b}#mini{position:absolute;right:14px;bottom:14px;width:177px;height:110px;box-shadow:0 2px 14px #001e3c12;border:1px solid #d2dadc;border-radius:8px;cursor:crosshair;background:white}
+#papers{display:flex;align-items:center;gap:4px;color:#91341c;font-weight:700;font-size:13px}#papers button{background:#fff5eb;color:#91341c;border:1px solid #e6ad8b;padding:6px 9px;font-size:13px}#papers button:hover,#papers button.on{background:#91341c;color:white}.paperInfo{border-left:4px solid #bc4627;background:#fff5ed;padding:12px 14px;margin:10px 0;line-height:1.65}.paperInfo a{display:inline-block;margin-right:12px}
+#v3{position:absolute;inset:0;background:#fcfcf8}#v3 canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}#v3 canvas.d{cursor:grabbing}#swap{border-color:#22494e;font-weight:700}.tools .t3{border-left:1px solid #d9e2df;border-radius:0 8px 8px 0}
 @media(max-width:1190px){.guide{display:none}#mini{width:110px;height:68px}header{padding:0 8px}.legend{padding:0 10px}}
 </style>
-<header><strong><b>◎</b>　{{TITLE}}</strong><button id="radiate" class="on">文献辐射</button><button id="regions" class="on">新范围</button><button id="support" class="on">数据库支持</button><button id="country">按国家染色</button><button id="gap" class="on">数据缺口</button><button id="unk" class="on">数据未知</button><button id="fold">展开分项</button><button id="manual">圈选</button><button id="tree">文献树</button><button id="types" class="on" style="display:none">文献类型</button><input id="q" placeholder="查找命题、编号或关键词  /"><select id="refs"><option value="">全部文献来源</option></select><button id="notes">我的标记</button><button id="export" class="dark">导出整图</button></header>
+<header><strong><b>◎</b>　{{TITLE}}</strong><button id="radiate" class="on">文献辐射</button><button id="regions" class="on">新范围</button><button id="support" class="on">数据库支持</button><button id="country">按国家染色</button><button id="gap" class="on">数据缺口</button><button id="unk" class="on">数据未知</button><button id="fold">展开分项</button><button id="manual">圈选</button><button id="tree">文献树</button><button id="types" style="display:none">文献类型</button><input id="q" placeholder="查找命题、编号或关键词  /"><select id="refs"><option value="">全部文献来源</option></select><button id="notes">我的标记</button><button id="export" class="dark">导出整图</button></header>
 <div class="legend" id="treekey" hidden></div><div class="legend" id="mapkey"><span><i></i>文献结论</span><span><i class="own"></i>本项目实测或判读</span><span><i class="open"></i>尚未验证</span><span><i class="scope"></i>新研究范围</span><span id="dbkey">底色　<i class="k" style="background:#84bb9f"></i>跨库一致　<i class="k" style="background:#c3dfcb"></i>单库实测　<i class="k" style="background:#f0d9a6"></i>各库不一致　<i class="k" style="background:#d5dcdb"></i>间接数据　<i class="k" style="background:#efecec"></i>缺少数据</span><span id="ctrykey" hidden></span><span id="gapkey"></span><span id="unkkey"></span><div class="gap"></div><span>参考论文</span><b></b><span>离参考论文更远</span><button id="help">读图规则</button></div>
 <main><svg id="map" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei UI, Microsoft YaHei, sans-serif"></svg>
 <div class="guide" id="guide"></div>
@@ -209,7 +211,7 @@ function exportSVG(){
 }
 $('guide').innerHTML=ids.map(g=>'<button data-group="'+g+'">'+summary[g][0]+'</button>').join('')+(PJ.length?'<button class="purple" data-act="projects">'+PJ.length+' 个新范围 ↗</button>':'');
 $('refs').innerHTML+=Object.entries(REF).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('');$('refs').onchange=e=>treeOn?treeSource(SEEDS.find(i=>CT[i][8]===e.target.value)||''):cite(e.target.value);
-$('q').oninput=e=>{let q=e.target.value.trim().toLowerCase();if(treeOn){tq=q;tsel=tsrc='';treePaint();if(!q)return treeIntro();let a=TK.filter(i=>treeHit(i,q));panel('找到 '+a.length+' 篇',a.slice(0,120).map(i=>treeRow(i)).join('')||'<p>试试标题中的词、作者或年份。</p>');return}if(!q){clear();return}let a=K.filter(k=>[k,N[k].text,N[k].original,N[k].originalRef,N[k].sub,N[k].source,N[k].caption,...(N[k].members||[]).map(j=>[j,db.nodes[j].sub,db.nodes[j].original,db.nodes[j].text].join(" ")),saved.memos[k]].join(' ').toLowerCase().includes(q));a.sort((a,b)=>(b.toLowerCase()===q)-(a.toLowerCase()===q));panel('找到 '+a.length+' 项',a.map(k=>link(k)).join('')||'<p>试试命题里的词或原始编号。</p>')}
+$('q').oninput=e=>{let q=e.target.value.trim().toLowerCase();if(treeOn){tq=q;tsel=tsrc=tpaper='';treePaint();if(!q)return treeIntro();let a=TK.filter(i=>treeHit(i,q));panel('找到 '+a.length+' 篇',a.slice(0,120).map(i=>treeRow(i)).join('')||'<p>试试标题中的词、作者或年份。</p>');return}if(!q){clear();return}let a=K.filter(k=>[k,N[k].text,N[k].original,N[k].originalRef,N[k].sub,N[k].source,N[k].caption,...(N[k].members||[]).map(j=>[j,db.nodes[j].sub,db.nodes[j].original,db.nodes[j].text].join(" ")),saved.memos[k]].join(' ').toLowerCase().includes(q));a.sort((a,b)=>(b.toLowerCase()===q)-(a.toLowerCase()===q));panel('找到 '+a.length+' 项',a.map(k=>link(k)).join('')||'<p>试试命题里的词或原始编号。</p>')}
 $('home').onclick=()=>{memo();clear();home()};$('reset').onclick=clear;$('back').onclick=()=>{clear();if(back.length){[cx,cy,z]=back.pop();view()}else home()};
 $('plus').onclick=()=>zoom(1.75);$('minus').onclick=()=>zoom(1/1.75);
 $('export').onclick=()=>treeOn?download('<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[tbox[0],tbox[1],tbox[2]-tbox[0],tbox[3]-tbox[1]].join(' ')+'" font-family="Microsoft YaHei UI,Microsoft YaHei,sans-serif">'+renderTree('a')+'</svg>',MT.title+'-文献树.svg','image/svg+xml'):download(exportSVG(),MT.title+'-全部命题.svg','image/svg+xml')
@@ -301,19 +303,26 @@ const CD=db.citations,CT=CD.nodes,CK=CD.kids,CP=CD.pos,CC=CD.cat,GEO=CD.geo,CUP=
 for(let a in CK)for(let b of CK[a])(CUP[b]=CUP[b]||[]).push(a);
 const STOPN=['','引文全部早于 '+MT.stopYear+' 年','没有引文记录','引文中没有相关文献','上一级已到终点'],LVC=[0,1,3,4,5,6,7,8],TR=GEO.r1,TRX=GEO.k*TR;
 const KD=CD.kind,KN=CD.kinds,RIS=CD.ris||{},KC=['#ee8f78','#f5cf6b','#74b5de','#6cc5ad','#bcd873','#b49bdc','#f2a3c6','#c39a72','#8794c9','#dde2e3'];
-let byType=true,tkind=-1,treeOn=false,tsel='',tq='',tsrc='',keepView=null,tbox=GEO.box;
+// 影响力：期刊两年篇均被引（OpenAlex），五档由浅到深；停刊、改名、预印本库等没有可用数值
+const IM=CD.imp||{},HASI=Object.keys(IM).length>0,PAP=Object.fromEntries((MT.papers||[]).map(p=>[p.id,p])),IMN=['没有数值','2 以下','2～4','4～6','6～10','10 及以上'],IMC=['#f3f3ef','#dcebf6','#aecfe8','#86b8e0','#3a78b5','#174a80'],IB={};
+for(const i of TK){const v=IM[i];IB[i]=v==null?0:v<2?1:v<4?2:v<6?3:v<10?4:5}
+const impT=i=>IM[i]==null?'':IM[i]<10?IM[i].toFixed(1):String(Math.round(IM[i])),grpOf=i=>byType?KD[i]:IB[i];
+// 没有影响力数据的旧白板：默认按类型，关掉后按层数由暖到冷
+const treeFill=i=>byType?KC[KD[i]]:HASI?IMC[IB[i]]:colors[Math.min(8,LVC[CT[i][6]]??8)];
+let byType=!HASI,tkind=-1,tpaper='',treeOn=false,tsel='',tq='',tsrc='',keepView=null,tbox=GEO.box;
 const seedName=i=>REF[CT[i][8]]||CT[i][8],surname=n=>n[2].split(' ').at(-1)||'佚名',rootOf=i=>{while(CT[i][11])i=CT[i][11];return i};
 const tpos=(a,r)=>[GEO.k*r*Math.cos(a*Math.PI/180),r*Math.sin(a*Math.PI/180)];
 function treeCard(i,lv){
- let [px,py]=CP[i],n=CT[i],W=GEO.w,H=GEO.h,x=px-W/2,y=py-H/2,seed=!!n[8],stat=n[5].length,core=n[9],d=LVC[n[6]]??8;
- let s='<g data-t="'+i+'" role="button"><title>'+esc(n[0]+'　'+n[1])+'</title>'+(core?'':'<g opacity=".5">')+rec(x,y,W,H,byType?KC[KD[i]]:'url(#d'+d+')',seed?'#a26223':stat?'#2c7169':'#9db3b3',seed?(lv==='a'?30:14):stat?(lv==='a'?15:8):2.5,20)+(core?'':'</g>');
+ let [px,py]=CP[i],n=CT[i],W=GEO.w,H=GEO.h,x=px-W/2,y=py-H/2,seed=!!n[8],stat=n[5].length,core=n[9],b=IB[i],dk=!byType&&b>3,ink=(c,w='#ffffff')=>dk?w:c;
+ let s='<g data-t="'+i+'" role="button"><title>'+esc(n[0]+'　'+n[1])+'</title>'+(core||HASI&&!byType?'':'<g opacity=".5">')+rec(x,y,W,H,byType||HASI?treeFill(i):'url(#d'+(LVC[n[6]]??8)+')',seed?'#a26223':stat?'#2c7169':'#9db3b3',seed?(lv==='a'?30:14):stat?(lv==='a'?15:8):2.5,20)+(core||HASI&&!byType?'':'</g>');
+ if(impT(i)&&lv!=='a')s+='<g opacity="'+(dk?.17:.12)+'">'+txt(px,py+H*.3,impT(i),H*.86,dk?'#ffffff':'#0f3a63',700)+'</g>';
  if(n[7]===1)s+=rec(x-13,y-13,W+26,H+26,'none','#8a5fc0',11,30);
- if(lv==='a')s+=txt(px,py+52,seed?'来源':CC[i],150,core?'#25444c':'#7d9094',600);
- else if(lv==='b'){let a=seed?seedName(i):surname(n);s+=txt(px,py-22,a,Math.min(84,560/Math.max(4,[...a].reduce((q,c)=>q+(c>'⺀'?1:.56),0))),seed?'#59391a':'#173940',700)+txt(px,py+88,n[1]+'　'+CC[i],76,'#3d5a60',500)}
+ if(lv==='a')s+=txt(px,py+52,seed?'来源':CC[i],150,ink(core?'#25444c':'#7d9094'),600);
+ else if(lv==='b'){let a=seed?seedName(i):surname(n);s+=txt(px,py-22,a,Math.min(84,560/Math.max(4,[...a].reduce((q,c)=>q+(c>'⺀'?1:.56),0))),ink(seed?'#59391a':'#173940'),700)+txt(px,py+88,n[1]+'　'+CC[i],76,ink(b===3&&!byType?'#1d3c4a':'#3d5a60','#e6f0f8'),500)}
  else{
-  s+=txt(x+24,y+42,seed?seedName(i):surname(n)+'　'+n[1],26,seed?'#68360f':'#225453',700,'start')+txt(x+W-22,y+42,KN[KD[i]],21,'#425963',600,'end');
+  s+=txt(x+24,y+42,seed?seedName(i):surname(n)+'　'+n[1],26,ink(seed?'#68360f':'#225453'),700,'start')+txt(x+W-22,y+42,KN[KD[i]],21,ink('#425963','#e6f0f8'),600,'end');
   let f=27,a=wrap(n[0],W-40,f);if(a.length>7){f=23;a=wrap(n[0],W-40,f)}if(a.length>8){a=a.slice(0,8);a[7]=a[7].slice(0,-2)+'…'}
-  a.forEach((l,j)=>s+=txt(x+24,y+82+j*(f+6),l,f,'#152e35',500,'start'))
+  a.forEach((l,j)=>s+=txt(x+24,y+82+j*(f+6),l,f,ink('#152e35'),500,'start'))
  }
  return s+'</g>'
 }
@@ -328,7 +337,7 @@ function treeLabels(){
 function renderTree(lv){
  let b=GEO.box,R=GEO.rings,g0=GEO.r0/TR,s=defs()+rec(b[0]-20000,b[1]-20000,b[2]-b[0]+40000,b[3]-b[1]+40000,'#fcfcf9');
  s+='<defs><radialGradient id="treeg" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="'+TR+'" gradientTransform="scale('+GEO.k+' 1)">'+[[0,'#ffd08a'],[.12,'#ffe3ab'],[.32,'#cdeadb'],[.56,'#abd6ea'],[.78,'#c5bbe6'],[1,'#ded3f3']].map(([o,c])=>'<stop offset="'+(g0+(1-g0)*o)+'" stop-color="'+c+'"/>').join('')+'</radialGradient></defs>';
- for(let c of CD.sectors)s+='<path d="'+c.d+'" fill="url(#treeg)" fill-opacity=".72" stroke="#fff" stroke-width="'+(lv==='a'?24:10)+'" stroke-linejoin="round"/>';
+ for(let c of CD.sectors)s+='<path data-arm="'+c.seed+'" d="'+c.d+'" fill="url(#treeg)" fill-opacity=".72" stroke="#fff" stroke-width="'+(lv==='a'?24:10)+'" stroke-linejoin="round"/>';
  for(let r of R.slice(1))s+=ellipse(0,0,GEO.k*r,r,'none','#4f747d',lv==='a'?15:5,lv==='a'?'110 70':'30 26').replace('/>',' opacity=".55" pointer-events="none"/>');
  s+=ellipse(0,0,GEO.k*R[0],R[0],'#ffe2ad','#c78133',lv==='a'?16:6);
  s+='<g pointer-events="none" id="tedges">';
@@ -337,16 +346,26 @@ function renderTree(lv){
  if(lv==='a')s+='<g pointer-events="none">'+GEO.ticks.map(([l,x,y])=>rec(x-560,y-190,1120,380,'#fcfcf9','#64828a',7,120)+txt(x,y+75,'第'+'一二三四五六七八九'[l-1]+'层',220,'#33565e',700)).join('')+'</g>';
  return s+(lv==='a'?treeLabels():'')
 }
-function treePaint(){
- let keep=null,lines=[];
+// 当前该突出哪些文献：选中、稿件引用、搜索、来源或图例；平铺和立体共用
+function treeState(){
+ let keep=null,lines=[],cited=new Set(),arms=null;
  if(tsel){
   keep=new Set([tsel]);let a=tsel;while(CT[a][11]){lines.push([CT[a][11],a,1]);a=CT[a][11];keep.add(a)}
   for(let k of CK[tsel]||[]){keep.add(k);lines.push([tsel,k,2])}
   for(let k of CUP[tsel]||[]){keep.add(k);if(k!==CT[tsel][11])lines.push([k,tsel,3])}
- }else if(tq||tsrc||tkind>=0)keep=new Set(TK.filter(i=>(!tq||treeHit(i,tq))&&(!tsrc||rootOf(i)===tsrc)&&(tkind<0||KD[i]===tkind)));
+ }else if(tpaper){
+  cited=new Set(PAP[tpaper].ids);arms=new Set([...cited].filter(i=>CT[i][8]));keep=new Set(TK.filter(i=>cited.has(i)||arms.has(rootOf(i))));
+  for(let i of cited){let a=i;while(CT[a][11]){lines.push([CT[a][11],a,1]);a=CT[a][11];keep.add(a)}}
+ }else if(tq||tsrc||tkind>=0)keep=new Set(TK.filter(i=>(!tq||treeHit(i,tq))&&(!tsrc||rootOf(i)===tsrc)&&(tkind<0||grpOf(i)===tkind)));
+ return{keep,lines,cited,arms}
+}
+function treePaint(){
+ let {keep,lines,cited,arms}=treeState();
+ document.querySelectorAll('#papers [data-paper]').forEach(b=>b.classList.toggle('on',treeOn&&b.dataset.paper===tpaper));
+ map.querySelectorAll('[data-arm]').forEach(e=>e.classList.toggle('fade',!!arms&&!arms.has(e.dataset.arm)));
  map.querySelectorAll('[data-t]').forEach(e=>{let i=e.dataset.t;e.classList.toggle('fade',!!keep&&!keep.has(i));e.classList.toggle('sel',i===tsel)});
  let g=$('tedges');if(g)g.querySelectorAll('path').forEach(e=>{let [a,b]=e.dataset.e2.split(' ');e.setAttribute('opacity',!keep?.3:tsel?.04:keep.has(a)&&keep.has(b)?.6:.04)});
- let f=$('tfocus');if(f)f.innerHTML=lines.map(([a,b,k])=>{let [x1,y1,x2,y2]=clip(a,b);return path('M'+x1+' '+y1+' L'+x2+' '+y2,k===1?'#8f371c':k===2?'#2c7169':'#75569a',Math.max(k===1?14:9,1.6/z),.75,(k===3?'stroke-dasharray="46 30" ':'')+'marker-end="url(#arrow)"')}).join('')
+ let f=$('tfocus');if(f)f.innerHTML=lines.map(([a,b,k])=>{let [x1,y1,x2,y2]=clip(a,b);return path('M'+x1+' '+y1+' L'+x2+' '+y2,k===1?'#8f371c':k===2?'#2c7169':'#75569a',Math.max(k===1?14:9,1.6/z),.75,(k===3?'stroke-dasharray="46 30" ':'')+'marker-end="url(#arrow)"')}).join('')+[...cited].map(i=>{let [x,y]=CP[i],w=Math.max(20,2.6/z),e=w*.7;return rec(x-GEO.w/2-e,y-GEO.h/2-e,GEO.w+2*e,GEO.h+2*e,'none','#d0301a',w,30)}).join('')
 }
 const treeHit=(i,q)=>(CT[i].slice(0,4).join(' ')+' '+CC[i]+' '+KN[KD[i]]+' '+CT[i][5].join(' ')+(CT[i][8]?seedName(i):'')).toLowerCase().includes(q);
 function treeView(){
@@ -361,7 +380,7 @@ function treeRow(i,tag=''){let n=CT[i];return '<button class="row" data-tree="'+
 function treeShow(i){
  let n=CT[i],ks=CK[i]||[],us=CUP[i]||[],id=n[4],href=/^\d+$/.test(id)?'https://pubmed.ncbi.nlm.nih.gov/'+id+'/':id?'https://doi.org/'+id:'https://openalex.org/'+i,up=[],a=i;
  while(CT[a][11]){a=CT[a][11];up.unshift(a)}
- let s='<small>'+(n[8]?'白板文献来源　/　'+esc(seedName(i)):'第 '+n[6]+' 层引文　/　'+esc(CC[i]))+'</small><h2>'+esc(n[0])+'</h2><p class="db"><i style="background:'+KC[KD[i]]+'"></i>文献类型　<b>'+KN[KD[i]]+'</b></p><p>'+esc([n[2],n[3],n[1]].filter(Boolean).join('　·　'))+'</p><p><a target="_blank" rel="noopener" href="'+esc(href)+'">查看原文 ↗</a>'+(RIS[i]?'　　<a href="'+esc(encodeURI('引文文件/单篇/'+RIS[i]))+'" download>引文文件 ↓</a>':'')+'</p>';
+ let s='<small>'+(n[8]?'白板文献来源　/　'+esc(seedName(i)):'第 '+n[6]+' 层引文　/　'+esc(CC[i]))+'</small><h2>'+esc(n[0])+'</h2><p class="db"><i style="background:'+KC[KD[i]]+'"></i>文献类型　<b>'+KN[KD[i]]+'</b></p>'+(HASI?'<p class="db"><i style="background:'+IMC[IB[i]]+'"></i>期刊影响力　<b>'+(IM[i]==null?'没有数值':IM[i].toFixed(2))+'</b>　两年篇均被引，不是影响因子</p>':'')+'<p>'+esc([n[2],n[3],n[1]].filter(Boolean).join('　·　'))+'</p><p><a target="_blank" rel="noopener" href="'+esc(href)+'">查看原文 ↗</a>'+(RIS[i]?'　　<a href="'+esc(encodeURI('引文文件/单篇/'+RIS[i]))+'" download>引文文件 ↓</a>':'')+'</p>';
  s+='<h3>摘要中的关联统计</h3>'+(n[5].length?n[5].map(t=>'<pre>'+esc(t)+'</pre>').join('')+'<p>由程序从摘要原句截取，引用前请核对原文。</p>':'<p>摘要中没有识别到带数字的关联统计。</p>');
  s+='<h3>追溯情况</h3><p>共 '+n[10]+' 条引文，其中相关文献 '+ks.length+' 篇。'+(n[7]?'在此停止：'+STOPN[n[7]]+'。':'继续向下追溯。')+'</p>';
  if(up.length)s+='<h3>从来源到这里</h3>'+up.map(k=>treeRow(k)).join('');
@@ -369,32 +388,205 @@ function treeShow(i){
  if(ks.length)s+='<h3>它引用的相关文献（'+ks.length+'）</h3>'+ks.slice(0,80).map(k=>treeRow(k)).join('');
  panel('文献树',s)
 }
+function treePaper(c,title){
+ if(tpaper===c){treeReset();close();return}
+ treeReset();tpaper=c;let p=PAP[c],q=p.ids.slice().sort((a,b)=>CT[a][6]-CT[b][6]||CT[b][1]-CT[a][1]),arm=q.filter(i=>CT[i][8]&&TK.some(k=>k!==i&&rootOf(k)===i));
+ panel('文献树','<h2>'+esc(c)+'　'+esc(title)+'</h2><p>这篇稿件引用 '+p.n+' 篇文献，其中 '+q.length+' 篇在文献树里，用红框标出。'+(arm.length?'底色保留的 '+arm.length+' 条臂，是从其中的来源继续追溯到的文献，稿件不一定引用。':'')+'其余 '+(p.n-q.length)+' 篇不在文献树的追溯范围内。</p><h3>稿件引用、且在文献树里的文献</h3>'+q.map(i=>treeRow(i,CT[i][8]?'':'　·　第 '+CT[i][6]+' 层')).join('')+'<p>再点一次上方按钮可取消。</p>');
+ treeHome();treePaint()
+}
 function treePick(i,center=false){tsel=i;treeShow(i);if(center)treeFocus(i);treePaint()}
-function treeSource(i){tsel=tq='';tsrc=i;$('q').value='';$('refs').value=i?CT[i][8]:'';if(!i){treeIntro();treePaint();return}let q=TK.filter(k=>rootOf(k)===i&&k!==i);panel('文献树','<h2>'+esc(seedName(i))+'</h2><p>由这个来源首先追溯到 '+q.length+' 篇，其中 '+q.filter(k=>CT[k][5].length).length+' 篇摘要含关联统计。同一篇文献被多个来源引到时，只归入最先到达的来源。</p>'+treeRow(i)+'<h3>含关联统计的文献</h3>'+q.filter(k=>CT[k][5].length).sort((a,b)=>CT[a][6]-CT[b][6]||CT[b][1]-CT[a][1]).slice(0,80).map(k=>treeRow(k,'　·　第 '+CT[k][6]+' 层')).join(''));treePaint()}
-function treeReset(){tsel=tq=tsrc='';tkind=-1;treeKey();$('q').value='';$('refs').value='';treePaint()}
+function treeSource(i){tsel=tq=tpaper='';tsrc=i;$('q').value='';$('refs').value=i?CT[i][8]:'';if(!i){treeIntro();treePaint();return}let q=TK.filter(k=>rootOf(k)===i&&k!==i);panel('文献树','<h2>'+esc(seedName(i))+'</h2><p>由这个来源首先追溯到 '+q.length+' 篇，其中 '+q.filter(k=>CT[k][5].length).length+' 篇摘要含关联统计。同一篇文献被多个来源引到时，只归入最先到达的来源。</p>'+treeRow(i)+'<h3>含关联统计的文献</h3>'+q.filter(k=>CT[k][5].length).sort((a,b)=>CT[a][6]-CT[b][6]||CT[b][1]-CT[a][1]).slice(0,80).map(k=>treeRow(k,'　·　第 '+CT[k][6]+' 层')).join(''));treePaint()}
+function treeReset(){tsel=tq=tsrc=tpaper='';tkind=-1;treeKey();$('q').value='';$('refs').value='';treePaint()}
 function treeKey(){
- let c=KN.map((n,k)=>TK.filter(i=>KD[i]===k).length);
- $('treekey').innerHTML=(byType?KN.map((n,k)=>'<button data-kind="'+k+'" class="kd'+(tkind===k?' on':'')+'" title="'+c[k]+' 篇"><i style="background:'+KC[k]+';border:1px solid #9aa9a9"></i>'+n+'　'+c[k]+'</button>').join(''):'')+'<div class="gap"></div><span><i style="background:#fff;border:3px solid #a26223"></i>来源</span><span><i style="background:#fff;border:3px solid #2c7169"></i>含关联统计</span><span><i style="background:#fff;border:2px solid #8a5fc0"></i>追溯终点</span>'+(byType?'':'<span>来源</span><b></b><span>越深一层的引文</span>')
+ if(!byType&&!HASI){$('treekey').innerHTML='<div class="gap"></div><span>来源</span><b></b><span>越深一层的引文</span>';return}
+ let L=byType?KN:IMN,C=byType?KC:IMC,c=L.map((n,k)=>TK.filter(i=>grpOf(i)===k).length),o=byType?L.map((n,k)=>k):[1,2,3,4,5,0];
+ $('treekey').innerHTML=(byType?'':'<span title="OpenAlex 的期刊两年篇均被引，不是 JCR 影响因子">期刊影响力（两年篇均被引）</span>')+o.map(k=>'<button data-kind="'+k+'" class="kd'+(tkind===k?' on':'')+'" title="'+c[k]+' 篇"><i style="background:'+C[k]+';border:1px solid #9aa9a9"></i>'+L[k]+'　'+c[k]+'</button>').join('')+'<div class="gap"></div><span><i style="background:#fff;border:3px solid #a26223"></i>来源</span><span><i style="background:#fff;border:3px solid #2c7169"></i>含关联统计</span><span><i style="background:#fff;border:2px solid #8a5fc0"></i>追溯终点</span>'
 }
 function treeKind(k){
- tsel='';tkind=tkind===k?-1:k;treeKey();treePaint();if(tkind<0){close();return}
- let q=TK.filter(i=>KD[i]===k&&(!tsrc||rootOf(i)===tsrc)&&(!tq||treeHit(i,tq)));
- panel('文献树','<h2>'+KN[k]+'</h2><p>共 '+q.length+' 篇，其中 '+q.filter(i=>CT[i][5].length).length+' 篇摘要含关联统计。类型可以和来源、搜索一起筛选。</p>'+q.sort((a,b)=>CT[b][1]-CT[a][1]).slice(0,120).map(i=>treeRow(i,'　·　第 '+CT[i][6]+' 层')).join(''))
+ tsel=tpaper='';tkind=tkind===k?-1:k;treeKey();treePaint();if(tkind<0){close();return}
+ let q=TK.filter(i=>grpOf(i)===k&&(!tsrc||rootOf(i)===tsrc)&&(!tq||treeHit(i,tq)));
+ panel('文献树','<h2>'+(byType?KN[k]:'期刊影响力　'+IMN[k])+'</h2><p>共 '+q.length+' 篇，其中 '+q.filter(i=>CT[i][5].length).length+' 篇摘要含关联统计。可以和来源、搜索一起筛选。</p>'+q.sort((a,b)=>byType?CT[b][1]-CT[a][1]:(IM[b]||0)-(IM[a]||0)||CT[b][1]-CT[a][1]).slice(0,120).map(i=>treeRow(i,byType?'　·　第 '+CT[i][6]+' 层':'　·　'+(impT(i)||'没有数值')+'　'+CT[i][3])).join(''))
 }
 $('types').onclick=()=>{byType=!byType;tkind=-1;$('types').classList.toggle('on',byType);treeKey();level=-1;treeView()};
 function treeIntro(){
  let v=Object.values(CT),c=v.filter(n=>n[9]&&!n[8]);
- panel('文献树','<h2>从白板来源逐层追溯引文</h2><p>中央一圈是白板引用的 '+SEEDS.length+' 个来源。每个来源向外伸出一条臂，虚线圈标出引文的层数，每向外一圈就是再追溯一层，所以臂越长，表示这条线索往前追得越深；臂在某一圈越宽，表示那一层的文献越多。全部文献已经展开。滚轮放大后依次显示疾病类别、作者年份和完整标题。</p><h3>读图</h3><p>卡片颜色表示文献类型，点击上方图例可以只看某一类；关闭顶部的文献类型后，卡片改按层数由暖到冷着色。橙色粗框是白板来源，深绿粗框表示摘要中含关联统计，淡色卡片是连接用的中间文献，紫色外框表示追溯终点，即它的引文全部早于 '+MT.stopYear+' 年。</p><p>点击一篇文献后，红线是从来源到它的路径，绿线指向它引用的文献，紫色虚线来自其他引用它的文献。</p><h3>类型如何判定</h3><p>依次依据标题写明的设计、公共医学数据库的文献类型与主题词、摘要用语，由程序归类，未逐篇人工核对。信息不足的标为设计未标明。</p><h3>规模</h3><p>共 '+v.length+' 篇，其中核心引文 '+c.length+' 篇，'+c.filter(n=>n[5].length).length+' 篇摘要含关联统计；最深 '+Math.max(...v.map(n=>n[6]))+' 层；到达终点 '+v.filter(n=>n[7]===1).length+' 篇。</p><p>引文关系来自公开目录，个别文献的引文记录可能不全。</p><h3>年代最早的核心文献</h3>'+TK.filter(i=>CT[i][9]&&CT[i][1]).sort((a,b)=>CT[a][1]-CT[b][1]).slice(0,12).map(i=>treeRow(i)).join('')+'<h3>被引用最多的核心文献</h3>'+TK.filter(i=>CT[i][9]).sort((a,b)=>(CUP[b]||[]).length-(CUP[a]||[]).length).slice(0,12).map(i=>treeRow(i,'　·　本树引用 '+(CUP[i]||[]).length+' 次')).join(''))
+ panel('文献树','<h2>从白板来源逐层追溯引文</h2><p>中央一圈是白板引用的 '+SEEDS.length+' 个来源。每个来源向外伸出一条臂，虚线圈标出引文的层数，每向外一圈就是再追溯一层，所以臂越长，表示这条线索往前追得越深；臂在某一圈越宽，表示那一层的文献越多。全部文献已经展开。滚轮放大后依次显示主题类别、作者年份和完整标题。</p><h3>读图</h3><p>'+(HASI?'卡片颜色越深，所在期刊的影响力越高；放大后，卡片上的浅色大数字就是这个数值。点击上方图例可以只看某一档；打开顶部的文献类型后，卡片改按类型着色，淡色卡片是连接用的中间文献。':'卡片颜色表示文献类型，点击上方图例可以只看某一类；关闭顶部的文献类型后，卡片改按层数由暖到冷着色。淡色卡片是连接用的中间文献。')+'橙色粗框是白板来源，深绿粗框表示摘要中含关联统计，紫色外框表示追溯终点，即它的引文全部早于 '+MT.stopYear+' 年。</p><p>点击一篇文献后，红线是从来源到它的路径，绿线指向它引用的文献，紫色虚线来自其他引用它的文献。</p>'+(HASI?'<h3>影响力如何计算</h3><p>数值是期刊近两年文章的篇均被引次数，取自公开目录 OpenAlex（'+esc(CD.impDate)+'），算法与影响因子相近，但不是 JCR 影响因子，两者常有差距。它反映的是期刊现在的水平，不代表单篇文献的质量，也不是发表当年的数值。'+TK.filter(i=>!IB[i]).length+' 篇没有数值，多为停刊或改名的期刊，以及只登记在公共文库的文献。</p>':'')+'<h3>类型如何判定</h3><p>依次依据标题写明的设计、公共医学数据库的文献类型与主题词、摘要用语，由程序归类，未逐篇人工核对。信息不足的标为设计未标明。</p><h3>规模</h3><p>共 '+v.length+' 篇，其中核心引文 '+c.length+' 篇，'+c.filter(n=>n[5].length).length+' 篇摘要含关联统计；最深 '+Math.max(...v.map(n=>n[6]))+' 层；到达终点 '+v.filter(n=>n[7]===1).length+' 篇。</p><p>引文关系来自公开目录，个别文献的引文记录可能不全。</p><h3>年代最早的核心文献</h3>'+TK.filter(i=>CT[i][9]&&CT[i][1]).sort((a,b)=>CT[a][1]-CT[b][1]).slice(0,12).map(i=>treeRow(i)).join('')+'<h3>被引用最多的核心文献</h3>'+TK.filter(i=>CT[i][9]).sort((a,b)=>(CUP[b]||[]).length-(CUP[a]||[]).length).slice(0,12).map(i=>treeRow(i,'　·　本树引用 '+(CUP[i]||[]).length+' 次')).join(''))
 }
 $('tree').onclick=()=>{
  clear();if(!treeOn)keepView=[cx,cy,z];treeOn=!treeOn;$('tree').classList.toggle('on',treeOn);$('tree').textContent=treeOn?'返回命题图':'文献树';
  for(let b of ['radiate','regions','fold','manual','support','country','gap','unk'])$(b).style.display=treeOn?'none':'';$('mapkey').hidden=treeOn;$('treekey').hidden=!treeOn;$('q').placeholder=treeOn?'查找标题、作者、主题或类型':'查找命题、编号或关键词  /';
  $('tip').textContent=treeOn?'由中心向外，每一圈是更深一层的引文　·　滚轮缩放，拖动平移，点击查看引用关系':'由中心向外读，伸得越远离参考论文越远　·　滚轮缩放，拖动平移，点击查看推导';
  $('stats').textContent=treeOn?TK.length+' 篇文献　·　'+Object.values(CK).reduce((a,b)=>a+b.length,0)+' 条引用关系　·　'+SEEDS.length+' 个来源':baseStats;
- level=-1;tsel=tq=tsrc='';tkind=-1;$('types').style.display=treeOn?'':'none';treeKey();if(treeOn)treeHome();else{[cx,cy,z]=keepView;view()}
+ level=-1;tsel=tq=tsrc=tpaper='';tkind=-1;$('types').style.display=treeOn?'':'none';treeKey();if(treeOn)treeHome();else{[cx,cy,z]=keepView;view()}
 };
+$('types').classList.toggle('on',byType);
 const baseStats=$('stats').textContent;
 if(!TK.length)$('tree').style.display='none';if(!PJ.length)$('regions').style.display='none';if(!Object.keys(db.compact.aliases).length)$('fold').style.display='none';if(!db.countries.length)$('country').style.display='none';
 
-window.onresize=()=>{if(z<=fit*1.05)home();else view()};home()
+// ---------- 稿件：命题图里跳到对应命题，文献树里原地高亮 ----------
+const PCH={};for(const p of Object.values(PAP))if(N[p.chain+'S'])PCH[p.chain+'S']=(PCH[p.chain+'S']?PCH[p.chain+'S']+' ':'')+p.id;
+if(Object.keys(PAP).length){
+ const nav=document.createElement('div');nav.id='papers';nav.textContent='稿件';document.querySelector('header strong').after(nav);
+ for(const p of Object.values(PAP)){const b=document.createElement('button');b.textContent=p.id+' '+p.label;b.title=p.title;b.dataset.paper=p.id;b.onclick=()=>{if(treeOn){treePaper(p.id,p.title);return}$('q').value='';moveTo(p.chain+'S')};nav.append(b)}
+ const card0=card,show0=show;
+ card=function(k,lvl){const s=card0(k,lvl),c=PCH[k];if(!c)return s;const w=L[k].w/unit,h=L[k].h/unit,r=[75,39,23][lvl];return s.slice(0,-4)+'<g pointer-events="none" transform="translate('+(-w/2)+' '+(-h/2)+')"><circle r="'+r+'" fill="#ae3419" stroke="white" stroke-width="4"/>'+txt(0,r*.39,c,Math.min(r*1.15,r*2/c.length),'white',800)+'</g></g>'};
+ // 稿件文件只在本机，分享页上不给打不开的链接
+ show=function(k){show0(k);const s=Object.values(PAP).filter(p=>p.chain+'S'===k).map(p=>'<section class="paperInfo"><b>稿件 '+esc(p.id)+'　'+esc(p.title)+'</b>'+(p.note?'<p>'+esc(p.note)+'</p>':'')+(location.protocol==='file:'?(p.files||[]).map(([n,f])=>'<a target="_blank" href="'+esc(encodeURI(f))+'">'+esc(n)+' ↗</a>').join(''):'')+'<p>引用 '+p.n+' 篇文献，'+p.ids.length+' 篇在文献树里。</p></section>').join('');if(s){D.querySelector('.bar').insertAdjacentHTML('afterend',s);D.scrollTop=0}};
+}
+
+window.onresize=()=>{if(z<=fit*1.05)home();else view()};home();
+
+// ---------- 立体视图：与平铺共用数据、选中和侧栏，只换排法（画布绘制） ----------
+(()=>{
+const dirs=db.dirs||{},main=map.parentNode,box=document.createElement('div'),cv=document.createElement('canvas'),g=cv.getContext('2d'),mk=(id,t,ti)=>{let b=document.createElement('button');b.id=id;b.textContent=t;b.title=ti;return b};
+box.id='v3';box.hidden=true;cv.setAttribute('role','img');cv.setAttribute('aria-label','研究命题立体图，内容与平铺图相同');box.append(cv);map.after(box);
+const swap=mk('swap','切换到立体','同一份内容，在平铺和立体之间切换');document.querySelector('header strong').after(swap);
+const shp=mk('shape3','换成扇形','立体排版：球面放射或扇形放射'),xb=mk('cross3','只看跨命题关系','只显示不同命题之间的连线');shp.className=xb.className='t3';shp.hidden=xb.hidden=true;document.querySelector('.tools').append(xb,shp);
+let pinned=true,on3=false,shape='sphere',grp=null,onlyX=false,boxes=[],an=null,hist=[],W=1,H=1,dpr=1;try{shape=localStorage.getItem('claim-3d-shape')==='fan'?'fan':shape}catch{}
+const host={};for(const e of E){if(e.b[0]==='R')host[e.b]??=e.a;if(e.a[0]==='R')host[e.a]??=e.b}
+const ch=k=>(k[0]==='R'?host[k]:k).slice(0,-1),isX=e=>e.a[0]!=='R'&&e.b[0]!=='R'&&ch(e.a)!==ch(e.b),CX=E.filter(isX),order='LIMSHU',members={};
+K.filter(k=>k[0]!=='R').forEach(k=>(members[ch(k)]??=[]).push(k));for(const c in members)members[c].sort((a,b)=>order.indexOf(a.at(-1))-order.indexOf(b.at(-1)));
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],sc=(a,s)=>a.map(x=>x*s),ad=(a,b)=>a.map((x,i)=>x+b[i]),len=a=>Math.hypot(...a),un=a=>sc(a,1/(len(a)||1));
+const R0=3.4,place=U=>{let P={},lv={};for(const k of K)if(k[0]!=='R')P[k]=sc(U[ch(k)],R0+(FAR[k]||0));for(const k of Object.keys(host).sort())(lv[host[k]]??=[]).push(k);
+ for(const h in lv){let u=U[ch(h)],t=un(cr(u,Math.abs(u[2])<.9?[0,0,1]:[1,0,0])),b=cr(u,t),q=lv[h].length>20?.5:.8;lv[h].forEach((k,j)=>{let p=q*Math.sqrt(j+1.2),a=j*2.39996;P[k]=ad(ad(P[h],sc(u,.45)),ad(sc(t,p*Math.cos(a)),sc(b,p*Math.sin(a))))})}return P};
+// 旧白板没有方向数据：命题图只有平铺，文献树仍可立体
+const hasMap=['sphere','fan'].every(s=>dirs[s]&&Object.keys(members).every(c=>dirs[s][c]?.length===3));
+const POS=hasMap?{sphere:place(dirs.sphere),fan:place(dirs.fan)}:{sphere:{},fan:{}};let P={...POS[shape]};
+const qm=(a,b)=>[a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]],ax=(v,t)=>{let s=Math.sin(t/2);return[Math.cos(t/2),v[0]*s,v[1]*s,v[2]*s]},norm=q=>sc(q,1/len(q));
+const mat=([w,x,y,z])=>[[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)],[2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)],[2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]];
+const fromM=m=>{let t=m[0][0]+m[1][1]+m[2][2];if(t>0){let s=Math.sqrt(t+1)*2;return[s/4,(m[2][1]-m[1][2])/s,(m[0][2]-m[2][0])/s,(m[1][0]-m[0][1])/s]}let i=m[0][0]>m[1][1]&&m[0][0]>m[2][2]?0:m[1][1]>m[2][2]?1:2,j=(i+1)%3,k=(i+2)%3,s=Math.sqrt(1+m[i][i]-m[j][j]-m[k][k])*2,q=[(m[k][j]-m[j][k])/s,0,0,0];q[i+1]=s/4;q[j+1]=(m[j][i]+m[i][j])/s;q[k+1]=(m[k][i]+m[i][k])/s;return q};
+const look=(f,up)=>{f=un(f);let x=un(cr(up,f));return fromM([x,cr(f,x),f])},home3={sphere:look([.75,-.6,.35],[0,0,1]),fan:look([0,-.5,.87],[0,0,1])};
+// 命题链少时背面也全部显示，并从能把各条臂摊得最开的角度看
+const FEW=Object.keys(members).length<=12;if(hasMap&&FEW){let best;for(let i=0;i<1200;i++){const y=1-(2*i+1)/1200,a=i*2.399963,s=Math.sqrt(1-y*y),f=[s*Math.cos(a),s*Math.sin(a),y];if(Math.abs(y)>.97)continue;const v=Object.keys(members).reduce((t,c)=>t+dot(dirs.sphere[c],f)**4,0);if(!best||v<best[0])best=[v,f]}home3.sphere=look(best[1],[0,0,1])}
+const slerp=(a,b,t)=>{let d=a.reduce((s,x,i)=>s+x*b[i],0);if(d<0){b=sc(b,-1);d=-d}if(d>.9995)return norm(a.map((x,i)=>x+(b[i]-x)*t));let o=Math.acos(d),s=Math.sin(o);return a.map((x,i)=>(x*Math.sin((1-t)*o)+b[i]*Math.sin(t*o))/s)};
+let cam={q:home3[shape],c:[0,0,0],s:30};const dw=()=>D.hidden?0:Math.min(D.offsetWidth,W-200),side=()=>treeOn?0:W>1190?125:0,VW=()=>W-dw()-side(),CXs=()=>side()+VW()/2,fit3=()=>Math.min(VW(),H)/27;
+function proj(p,m){let v=[p[0]-cam.c[0],p[1]-cam.c[1],p[2]-cam.c[2]],z=dot(m[2],v),f=60/(60-z);return[CXs()+dot(m[0],v)*cam.s*f,H/2-dot(m[1],v)*cam.s*f,z,cam.s*f]}
+function related(){let n=new Set(),e=new Set(),hs=new Set(),inner=()=>E.forEach(x=>{if(n.has(x.a)&&n.has(x.b))e.add(x)});
+ if(onlyX){CX.forEach(x=>{e.add(x);n.add(x.a);n.add(x.b)});return{n,e,hs}}
+ if(sel&&N[sel]){let h=ch(sel);hs.add(h);members[h].forEach(k=>n.add(k));n.add(sel);CX.forEach(x=>{if(ch(x.a)===h||ch(x.b)===h){n.add(x.a);n.add(x.b);hs.add(ch(x.a));hs.add(ch(x.b))}});inner();return{n,e,hs,full:n.size<=16}}
+ if(source){R.filter(r=>r.cite===source).forEach(r=>r.ids.forEach(k=>{if(N[k]){n.add(k);hs.add(ch(k))}}));inner();return{n,e,hs,full:n.size<=16}}
+ if(grp){K.forEach(k=>{if(k[0]===grp){n.add(k);hs.add(ch(k))}});inner();return{n,e,hs}}return null}
+const F='"Microsoft YaHei UI","Microsoft YaHei",sans-serif',hide=k=>!regions&&k[0]==='X',fill=k=>byCountry?'#fff':radiate?colors[farIdx(k)]:N[k].cat==='未开展'?'#f6f5fb':'#fbfcfa',edgeCol=k=>N[k].cat==='文献'?'#a26223':N[k].cat==='未开展'?'#afa6c4':'#2c7169';
+function rr(x,y,w,h,r){g.beginPath();g.roundRect(x,y,w,h,Math.min(r,h/3))}
+function halo(k,x,y,w,h){let a=Math.max(2,Math.min(9,w*.05));if(byCountry){let q=CTRY[k]||[],n=q.length||1;for(let i=0;i<n;i++){g.fillStyle=q.length?CTN[q[i]][2]:'#eceaea';g.fillRect(x-w/2-a+(w+2*a)*i/n,y-h/2-a,(w+2*a)/n,h+2*a)}}else if(support&&db.support[k]!=null){g.fillStyle=DBC[db.support[k]];g.fillRect(x-w/2-a,y-h/2-a,w+2*a,h+2*a)}}
+function marks(k,x,y,w,h,big){const pc=PCH[k];if(pc&&w>40){const r=big?13:Math.min(11,w*.13);g.fillStyle='#ae3419';g.beginPath();g.arc(x-w/2,y-h/2,r,0,7);g.fill();g.fillStyle='#fff';g.textAlign='center';g.font='700 '+Math.min(r*1.15,r*2/pc.length)+'px '+F;g.fillText(pc,x-w/2,y-h/2+r*.4)}
+ let q=GAP[k],u=UNK[k];if(q&&gapOn){g.strokeStyle=GC[q[0]];g.lineWidth=big?5:Math.max(1.5,w*.05);let b=g.globalAlpha;g.globalAlpha=b*(big?.35:.9);g.beginPath();g.moveTo(x-w*.42,y-h*.38);g.lineTo(x+w*.42,y+h*.38);g.moveTo(x+w*.42,y-h*.38);g.lineTo(x-w*.42,y+h*.38);g.stroke();g.globalAlpha=b}
+ if(u&&unkOn){let r=Math.max(5,Math.min(11,w*.16));g.fillStyle=UC[u[0]];g.beginPath();g.arc(x+w/2-r*.3,y-h/2+r*.3,r,0,7);g.fill();g.fillStyle='#fff';g.font='700 '+r*1.6+'px '+F;g.textAlign='center';g.fillText('?',x+w/2-r*.3,y-h/2+r*.85)}}
+function frame(k,x,y,w,h){rr(x-w/2,y-h/2,w,h,7);if(byCountry)g.globalAlpha*=.55;g.fillStyle=fill(k);g.fill();if(byCountry)g.globalAlpha/=.55;let c=N[k].cat;g.strokeStyle=k===sel?'#102b40':edgeCol(k);g.lineWidth=k===sel?3.5:w>100?1.8:1;g.setLineDash(c==='文献'||c==='未开展'?[]:w>60?[6,4]:[3,2]);g.stroke();g.setLineDash([])}
+function small(k,x,y,w,h,on){if(on&&w>16)halo(k,x,y,w,h);frame(k,x,y,w,h);if(!on)return;boxes.push([k,x-w/2,y-h/2,w,h]);g.fillStyle='#152e35';
+ if(w>170){let s=Math.min(16,w/12.5),t=wrap(N[k].text,w-18,s).slice(0,5);g.textAlign='left';g.font=s*.75+'px '+F;g.fillText(N[k].caption,x-w/2+9,y-h/2+s*1.1);g.font=s+'px '+F;t.forEach((l,i)=>g.fillText(l,x-w/2+9,y-h/2+s*2.35+i*s*1.3))}
+ else if(w>25){let t=k[0]==='R'?shortType(k):sel||onlyX||source?topics[k.slice(0,-1)]||'':stage[k.at(-1)]||N[k].caption.replace('验证',''),s=Math.max(9,Math.min(15,w/(t.length+.7)));g.font='600 '+s+'px '+F;g.textAlign='center';if(g.measureText(t).width<w+3)g.fillText(t,x,y+s*.36)}marks(k,x,y,w,h)}
+function arrow(x0,y0,x1,y1,t=.6){let x=x0+(x1-x0)*t,y=y0+(y1-y0)*t,a=Math.atan2(y1-y0,x1-x0);g.fillStyle=g.strokeStyle;g.beginPath();g.moveTo(x+8*Math.cos(a),y+8*Math.sin(a));g.lineTo(x+7*Math.cos(a+2.5),y+7*Math.sin(a+2.5));g.lineTo(x+7*Math.cos(a-2.5),y+7*Math.sin(a-2.5));g.fill()}
+function tag(t,x,y,c){g.font='700 12px '+F;let w=g.measureText(t).width+12;rr(x-w/2,y-10,w,20,9);g.fillStyle=c;g.fill();g.fillStyle='#fff';g.textAlign='center';g.fillText(t,x,y+4)}
+const HUE={X:'#8a5fc0'},PAL=['#4f8f86','#5b86c4','#c07a35','#a9685c','#6a9a4a','#8a8f3c','#b0628f','#7a6bb5','#4a9bb0'],ends=h=>members[h].map(k=>FAR[k]||0),reach=h=>Math.max(...ends(h)),stage={L:'文献',I:'推论',M:'结果',S:'判断',U:'未知'};
+ids.forEach((q,i)=>HUE[q]=PAL[i%PAL.length]);
+const girth=(t,h)=>(h[0]==='X'?.5:.85)*Math.sin(Math.PI*Math.min(1,.16+.84*t)**.75)+.32;
+function petal(h,m){let u=un(P[members[h].at(-1)]),a=h[0]==='X'?Math.max(1,Math.min(...ends(h))-.8):-.9,b=reach(h)+.75,pt=[],n=14;for(let i=0;i<=n;i++){let t=i/n,q=proj(sc(u,R0+a+(b-a)*t),m);pt.push([q[0],q[1],girth(t,h)*q[3],q[2]])}
+ let dx=pt[n][0]-pt[0][0],dy=pt[n][1]-pt[0][1],l=Math.hypot(dx,dy),nx=l>1?-dy/l:0,ny=l>1?dx/l:1,L1=[],R1=[],ring=[];for(const p of pt){L1.push([p[0]+nx*p[2],p[1]+ny*p[2]]);R1.push([p[0]-nx*p[2],p[1]-ny*p[2]]);for(let j=0;j<8;j++){let w=j*Math.PI/4;ring.push([p[0]+Math.cos(w)*p[2],p[1]+Math.sin(w)*p[2]])}}
+ return{h,u,a,b,pt,side:L1.concat(R1.reverse()),ring,z:pt[n][3]*.6+pt[4][3]*.4,l,tip:pt[n]}}
+function curve(q){g.beginPath();q.forEach((p,i)=>{let n=q[(i+1)%q.length],x=(p[0]+n[0])/2,y=(p[1]+n[1])/2;i?g.quadraticCurveTo(p[0],p[1],x,y):g.moveTo(x,y)});let p=q[0],n=q[1];g.quadraticCurveTo(p[0],p[1],(p[0]+n[0])/2,(p[1]+n[1])/2);g.closePath()}
+function paintPetal(v,al){let n=v.pt.length-1,A=v.pt[0],B=v.pt[n],short=v.l<v.pt[7][2]*2.2,gr=short?g.createRadialGradient(B[0],B[1],0,B[0],B[1],v.pt[7][2]*1.5):g.createLinearGradient(A[0],A[1],B[0],B[1]);
+ for(let i=0;i<=6;i++){let t=i/6,f=v.a+(v.b-v.a)*(short?1-t:t);gr.addColorStop(t,colors[Math.max(0,Math.min(8,Math.floor(f)))])}
+ g.globalAlpha=al;g.fillStyle=gr;curve(short?hull(v.ring):v.side);g.fill();
+ let w=v.pt[7][2],mx=v.pt[7];if(!short){let nx=(B[1]-A[1])/v.l,ny=-(B[0]-A[0])/v.l;if(ny>0){nx=-nx;ny=-ny}let sh=g.createLinearGradient(mx[0]+nx*w,mx[1]+ny*w,mx[0]-nx*w,mx[1]-ny*w);sh.addColorStop(0,'rgba(255,255,255,.55)');sh.addColorStop(.45,'rgba(255,255,255,0)');sh.addColorStop(1,'rgba(30,70,75,.28)');g.fillStyle=sh;g.fill()}
+ g.globalAlpha=Math.min(1,al*1.25);g.strokeStyle=v.h[0]==='X'?'#8a5fc0':'#7fa39b';g.lineWidth=v.h[0]==='X'?1.6:.9;g.stroke()}
+function volumes(m,rel){let V=Object.keys(members).filter(h=>regions||h[0]!=='X').map(h=>petal(h,m)).sort((a,b)=>a.z-b.z),hs=rel?.hs,G1=ids.map(G0=>{let q=V.filter(v=>v.h[0]===G0);return{g:G0,q:hull(q.flatMap(v=>v.ring)),z:q.reduce((s,v)=>s+v.z,0)/q.length}}).sort((a,b)=>a.z-b.z);
+ for(const o of G1){let on=rel?grp===o.g||hs?.size===1&&[...hs][0][0]===o.g:o.z>-2;if(rel&&!on)continue;g.globalAlpha=rel?.13:Math.max(.05,Math.min(.17,.1+o.z/70));g.fillStyle=HUE[o.g];curve(o.q);g.fill();g.globalAlpha=rel?.8:Math.max(.12,Math.min(.75,.42+o.z/16));g.strokeStyle=HUE[o.g];g.lineWidth=rel?2:1.5;g.stroke()}
+ if(radiate)for(const v of V){let on=!rel||hs.has(v.h)||onlyX;paintPetal(v,rel?(on?(onlyX?.18:rel.full?.4:.62):.035):!FEW&&v.z<-1.5?.07:Math.max(.2,Math.min(.62,.36+v.z/26)))}g.globalAlpha=1;return V}
+// 小方向名称放在花瓣尖端，大方向名称放在外侧，自动错开并用细线相连
+function names(V,m,rel){let B=[];for(const v of V){let own=rel&&rel.hs.has(v.h);if(rel?(!own||rel.full):!FEW&&v.z<-1)continue;let x=v.h[0]==='X',t=x?PJ.find(j=>j[0]===v.h)[3]:topics[v.h],q=proj(sc(v.u,R0+v.b+.45),m),c=N[members[v.h].find(k=>k.endsWith('H'))]?.caption||'',mk=/不支持/.test(c)?'×':/支持/.test(c)?'✓':/未定/.test(c)?'?':'';g.font='700 13px '+F;let w=g.measureText(t+(mk?' '+mk:'')).width+16;B.push({v,t,mk,x:q[0],y:q[1],ax:v.tip[0],ay:v.tip[1],w,h:23,k:members[v.h].find(k=>k.endsWith('H'))||members[v.h].at(-1),x3:x})}
+ if(!rel)for(const G0 of ids){let q=V.filter(v=>v.h[0]===G0),c=un(q.reduce((s,v)=>ad(s,v.u),[0,0,0])),p=proj(sc(c,R0+10.2),m);if(!FEW&&p[2]<-2.5)continue;let[t,u]=summary[G0];g.font='12px '+F;let w=g.measureText(u).width;g.font='700 16px '+F;w=Math.max(w,g.measureText(t).width)+22;B.push({G:G0,t,u,x:p[0],y:p[1],ax:p[0],ay:p[1],w,h:46})}
+ spread(B,4,side()+4,W-dw()-6,H-62);g.globalAlpha=1;for(const b of B){let c=HUE[b.G||b.v.h[0]];if(b.v){g.globalAlpha=.7;g.strokeStyle=c;g.lineWidth=1;g.beginPath();g.moveTo(b.x,b.y);g.lineTo(b.ax,b.ay);g.stroke();g.globalAlpha=1}rr(b.x-b.w/2,b.y-b.h/2,b.w,b.h,b.G?9:11);g.fillStyle=b.x3?'#694d8a':'#fffffff2';g.fill();g.strokeStyle=c;g.lineWidth=b.G?2.2:1.4;g.stroke();g.textAlign='center';
+  if(b.G){g.fillStyle='#163f41';g.font='700 16px '+F;g.fillText(b.t,b.x,b.y-4);g.font='12px '+F;g.fillStyle='#31545c';g.fillText(b.u,b.x,b.y+15);boxes.push(['#'+b.G,b.x-b.w/2,b.y-23,b.w,46])}
+  else{g.font='700 13px '+F;g.fillStyle=b.x3?'#fff':'#1d4247';g.fillText(b.t+(b.mk?' '+b.mk:''),b.x,b.y+4.5);boxes.push([b.k,b.x-b.w/2,b.y-b.h/2,b.w,b.h])}}}
+function draw(){if(!on3)return;if(treeOn)return drawTree();let m=mat(cam.q),Q={},rel=related();for(const k of K)Q[k]=proj(P[k],m);if(rel&&!rel.full&&rel.n.size<=90)spread([...rel.n].filter(k=>!hide(k)).map(k=>({k,q:Q[k],x:Q[k][0],y:Q[k][1],w:Math.max(48,.94*Q[k][3]),h:Math.max(24,.48*Q[k][3])})),5).forEach(b=>{b.q[0]=b.x;b.q[1]=b.y});g.setTransform(dpr,0,0,dpr,0,0);g.globalAlpha=1;g.fillStyle='#fcfcf8';g.fillRect(0,0,W,H);boxes=[];let fog=z=>Math.max(.12,Math.min(1,.62+z/18)),o=proj([0,0,0],m);
+ if(radiate){g.setLineDash([5,7]);g.strokeStyle='#cfdcd7';g.lineWidth=1;for(const v of[2,4,6,8]){g.beginPath();g.arc(o[0],o[1],(R0+v)*cam.s,0,7);g.stroke();if(!rel){g.fillStyle='#6d8487';g.font='12px '+F;g.textAlign='center';g.fillText(v,o[0],o[1]-(R0+v)*cam.s+4)}}g.setLineDash([])}
+ const V=volumes(m,rel);
+ for(const e of E){if(hide(e.a)||hide(e.b))continue;let a=Q[e.a],b=Q[e.b],on=!rel||rel.e.has(e),x=isX(e);if(rel?.full&&on)continue;g.globalAlpha=rel?(on?1:.05):fog((a[2]+b[2])/2)*(x?.95:.7)*(!FEW&&(a[2]+b[2])/2<-.5?.4:1);g.strokeStyle=x?'#75569a':e.b[0]==='R'?'#347368':'#335c5c';g.lineWidth=x?(rel?2.6:1.8):rel&&on?1.8:1;g.beginPath();g.moveTo(a[0],a[1]);
+  if(x){let p=P[e.a],q=P[e.b],c=proj(sc(un(ad(p,q)),Math.max(len(p),len(q))*1.12),m);g.quadraticCurveTo(c[0],c[1],b[0],b[1]);g.stroke();if(rel&&on){let q=t=>[0,1].map(i=>(1-t)**2*a[i]+2*t*(1-t)*c[i]+t*t*b[i]),u=q(.5),v=q(.6);arrow(u[0],u[1],v[0],v[1],.5)}}else{g.lineTo(b[0],b[1]);g.stroke()}}
+ let full=[];for(const k of K.slice().sort((a,b)=>(rel?rel.n.has(a)-rel.n.has(b):0)||Q[a][2]-Q[b][2])){if(hide(k))continue;let[x,y,z,f]=Q[k],on=!rel||rel.n.has(k),w=.94*f,h=.48*f;if(rel?.full&&on){full.push(k);continue}if(x<-200||x>W+200||y<-150||y>H+150)continue;if(on&&rel){w=Math.max(w,48);h=Math.max(h,24)}if(!rel&&(!FEW&&z<-.5||k[0]==='R'&&w<44)){g.globalAlpha=z<-.5?.22:.8;g.fillStyle=fill(k)==='#fff'?'#c9d3d0':fill(k);g.strokeStyle=edgeCol(k);g.lineWidth=.8;g.beginPath();g.arc(x,y,Math.max(2.5,w*.12),0,7);g.fill();g.stroke();if(FEW||z>=-.5)boxes.push([k,x-6,y-6,12,12]);continue}g.globalAlpha=on?(rel?1:Math.max(.55,fog(z))):.07;small(k,x,y,w,h,on)}
+ if(full.length)cards(full,Q,rel);
+ names(V,m,rel);
+ g.globalAlpha=1;$('percent').textContent=Math.round(cam.s/fit3()*100)+'%'}
+function spread(B,gap,x0=-1e9,x1=1e9,y1=1e9,gy=gap){for(let it=0;it<400;it++){let mv=0;for(let i=0;i<B.length;i++)for(let j=i+1;j<B.length;j++){let a=B[i],b=B[j],p=(a.w+b.w)/2+gap-Math.abs(a.x-b.x),q=(a.h+b.h)/2+gy-Math.abs(a.y-b.y);if(p>.01&&q>.01){mv=1;if(p<q){let s=(a.x<b.x?-1:1)*p/2;a.x+=s;b.x-=s}else{let s=(a.y<=b.y?-1:1)*q/2;a.y+=s;b.y-=s}}}for(const b of B){b.x=Math.max(x0+b.w/2,Math.min(x1-b.w/2,b.x));if(y1<1e9)b.y=Math.max(b.h/2+8,Math.min(y1-b.h/2,b.y))}if(!mv)break}return B}
+// 主线横排，其他命题放在所连卡片的上方或下方，关系线因此不穿过卡片
+function lane(B,own,x0,x1,rel){let M=B.filter(b=>b.k[0]!=='R'&&ch(b.k)===own).sort((a,b)=>order.indexOf(a.k.at(-1))-order.indexOf(b.k.at(-1))),O=B.filter(b=>!M.includes(b)),n=M.length,gap=34,w=Math.min(200,(x1-x0-gap*(n-1)-16)/n);if(w<112)return false;let y=(H-54)/2,step=w+gap,left=(x0+x1)/2-step*(n-1)/2;
+ const rez=(b,v)=>{b.w=v;g.font='14px '+F;b.l=wrap(N[b.k].text,v-18,14);b.h=b.l.length*19+28};M.forEach((b,i)=>{rez(b,w);b.x=left+i*step;b.y=y});let mh=Math.max(...M.map(b=>b.h)),links=b=>[...rel.e].filter(e=>e.a===b.k||e.b===b.k).map(e=>e.a===b.k?e.b:e.a),row=[[],[]],put={};
+ for(const b of O){rez(b,Math.max(150,Math.min(200,w)));let t=links(b).map(k=>M.find(m=>m.k===k)).filter(Boolean);b.x=t.length?t.reduce((s,m)=>s+m.x,0)/t.length:(x0+x1)/2}
+ for(const b of O.sort((a,b)=>a.x-b.x)){let mate=links(b).find(k=>put[k]!=null),r=mate!=null?put[mate]:b.k[0]==='R'?1:row[0].length<=row[1].length?0:1;row[r].push(b);put[b.k]=r}
+ for(const r of[0,1]){let q=row[r],tot=q.reduce((s,b)=>s+b.w+30,-30);if(tot>x1-x0-10)return false;for(let it=0;it<200;it++){let mv=0;for(let i=1;i<q.length;i++){let d=(q[i].w+q[i-1].w)/2+30-(q[i].x-q[i-1].x);if(d>.5){q[i].x+=d/2;q[i-1].x-=d/2;mv=1}}q.forEach(b=>b.x=Math.max(x0+b.w/2+4,Math.min(x1-b.w/2-4,b.x)));if(!mv)break}q.forEach(b=>b.y=r?Math.min(H-70-b.h/2,y+mh/2+78+b.h/2):Math.max(10+b.h/2,y-mh/2-78-b.h/2))}return true}
+function cards(ks,Q,rel){let bw=Math.max(124,Math.min(196,VW()/5.6)),own=sel&&ch(sel),x0=side()+4,x1=W-dw()-4;g.font='14px '+F;let B=ks.map(k=>{let l=wrap(N[k].text,bw-18,14);return{k,l,x:Q[k][0],y:Q[k][1],w:bw,h:l.length*19+28}});
+ if(!(pinned&&own&&lane(B,own,x0,x1,rel)))spread(B,26,x0,x1,H-62,24);
+ g.setLineDash([2,4]);g.lineWidth=1;g.globalAlpha=.55;for(const b of B){g.strokeStyle=g.fillStyle='#7d9693';g.beginPath();g.moveTo(b.x,b.y);g.lineTo(Q[b.k][0],Q[b.k][1]);g.stroke();g.beginPath();g.arc(Q[b.k][0],Q[b.k][1],4,0,7);g.fill()}g.setLineDash([]);
+ let at={},tags=[];g.globalAlpha=1;B.forEach(b=>at[b.k]=b);for(const e of rel.e){let a=at[e.a],b=at[e.b];if(!a||!b)continue;let x=isX(e),c=x?'#75569a':'#335c5c',r=(b,s,t)=>{let dx=t.x-s.x,dy=t.y-s.y,k=Math.min((b.w/2+3)/Math.abs(dx||1e-6),(b.h/2+3)/Math.abs(dy||1e-6),.49);return b===s?[s.x+dx*k,s.y+dy*k]:[t.x-dx*k,t.y-dy*k]},p=r(a,a,b),q=r(b,a,b);g.strokeStyle=c;g.lineWidth=x?3:2;g.beginPath();g.moveTo(...p);g.lineTo(...q);g.stroke();arrow(...p,...q,.86);tags.push([e.label,(p[0]+q[0])/2,(p[1]+q[1])/2,c,x||Math.hypot(p[0]-q[0],p[1]-q[1])>62])}
+ for(const b of B){let{k,x,y,w,h}=b;halo(k,x,y,w,h);frame(k,x,y,w,h);if(own&&ch(k)!==own){rr(x-w/2-1,y-h/2-1,w+2,h+2,8);g.strokeStyle='#75569a';g.lineWidth=2;g.stroke()}marks(k,x,y,w,h,1);g.textAlign='left';g.fillStyle='#31565b';g.font='600 12px '+F;g.fillText((topics[k.slice(0,-1)]||'')+'　'+N[k].caption,x-w/2+9,y-h/2+17);g.fillStyle='#152e35';g.font='14px '+F;b.l.forEach((t,i)=>g.fillText(t,x-w/2+9,y-h/2+37+i*19));boxes.push([k,x-w/2,y-h/2,w,h])}
+ tags.forEach(t=>t[4]&&tag(...t))}
+function go(q,c,s,ms=750){if(matchMedia('(prefers-reduced-motion:reduce)').matches||document.hidden)ms=0;cancelAnimationFrame(an);let a=cam,p=P,t0=performance.now(),to=POS[shape],step=()=>{let t=ms?Math.min(1,(performance.now()-t0)/ms):1,u=t*t*(3-2*t);cam={q:norm(slerp(a.q,q,u)),c:a.c.map((x,i)=>x+(c[i]-x)*u),s:a.s+(s-a.s)*u};if(p!==to)P=t<1?Object.fromEntries(K.map(k=>[k,p[k].map((x,i)=>x+(to[k][i]-x)*u)])):to;draw();if(t<1)an=requestAnimationFrame(step)};step()}
+// 选中后转到能把相关命题链同时放平的角度，避免朝着自己的那条缩成一点
+function aim(ms){pinned=true;let r=related(),pt=POS[shape];if(!r||onlyX){go(r?cam.q:home3[shape],[0,0,0],fit3(),ms);return}if(!r.n.size)return;
+ let us=[...r.hs].map(h=>un(pt[members[h].at(-1)])),cur=mat(cam.q),best;for(let i=0;i<1200;i++){let y=1-(2*i+1)/1200,a=i*2.399963,s=Math.sqrt(1-y*y),f=[s*Math.cos(a),s*Math.sin(a),y],v=us.reduce((t,u)=>t+dot(u,f)**2,0)-.03*dot(f,cur[2]);if(!best||v<best[0])best=[v,f]}
+ let f=best[1],flatten=v=>ad(v,sc(f,-dot(v,f))),mean=flatten(us.reduce(ad,[0,0,0])),up=us.length>1&&len(mean)>.3?cr(f,un(us.length&&sel?flatten(us[0]):mean)):cr(f,un(flatten(us[0])));let m=mat(look(f,up)),pts=[...r.n].map(k=>pt[k]),xs=pts.map(p=>dot(m[0],p)),ys=pts.map(p=>dot(m[1],p)),mm=v=>[Math.min(...v),Math.max(...v)],[a,b]=mm(xs),[c,d]=mm(ys);
+ go(look(f,up),ad(sc(m[0],(a+b)/2),sc(m[1],(c+d)/2)),Math.max(14,Math.min((VW()-230)/(b-a+.5),(H-240)/(d-c+.5),130)),ms)}
+function size(){W=box.clientWidth;H=box.clientHeight;dpr=devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr}
+function sync(){let vis=on3&&!treeOn;camera();box.hidden=!on3;shp.hidden=xb.hidden=!vis;swap.hidden=!(treeOn?TK.length:hasMap);$('back').hidden=on3;$('manual').hidden=vis;swap.textContent=on3?'切换到平铺':'切换到立体';swap.classList.toggle('on',on3);shp.textContent=shape==='sphere'?'换成扇形':'换成球面';xb.classList.toggle('on',onlyX);$('guide').style.visibility=vis?'visible':treeOn?'hidden':$('guide').style.visibility;if(treeOn)$('tip').textContent=on3?'由中心向外，每一层球面是更深一层的引文　·　拖动旋转，滚轮缩放，点击文献或来源名称后自动转正':'由中心向外，每一圈是更深一层的引文　·　滚轮缩放，拖动平移，点击查看引用关系';else $('tip').textContent=vis?'由中心向外读，伸得越远离参考论文越远　·　拖动旋转，滚轮缩放，点击后自动转到能看清关系的角度　·　名称后 ✓ 支持　× 不支持　? 未定':'由中心向外读，伸得越远离参考论文越远　·　滚轮缩放，拖动平移，点击查看推导';if(on3)size()}
+swap.onclick=()=>{on3=!on3;onlyX=false;sync();if(treeOn){if(on3)aimTree(0);else{level=-1;if(tsel)treeFocus(tsel);else treeHome()}return}if(on3)aim(0);else{level=-1;if(sel&&L[sel])moveTo(sel);else home()}};
+shp.onclick=()=>{shape=shape==='sphere'?'fan':'sphere';try{localStorage.setItem('claim-3d-shape',shape)}catch{}sync();aim()};
+xb.onclick=()=>{let v=!onlyX;clear();onlyX=v;sync();if(v)panel('跨命题关系','<h2>'+CX.length+' 条跨命题关系</h2><p>点击任一条，会把两边的命题转到同一平面上。</p>'+CX.map(e=>link(e.a,e.label+' → '+(topics[e.b.slice(0,-1)]||'')+'　'+(e.why||''))).join(''));aim()};
+// 沿用原有的选中、搜索、来源筛选和方向按钮
+const p0=paint,c0=clear,f0=focusGroup;let quiet=false;paint=function(){p0();if(on3&&!treeOn&&!quiet){if(sel||source)grp=null,onlyX=false;sync();aim()}};clear=function(){grp=null;onlyX=false;c0()};focusGroup=function(a,b){quiet=true;f0(a,b);quiet=false;grp=a;if(on3)sync(),aim()};$('reset').onclick=()=>clear();
+const wrapBtn=(id,fn)=>{let o=$(id).onclick;$(id).onclick=e=>on3?fn():o(e)};wrapBtn('home',()=>{clear();if(treeOn)return goTree(T3H,[0,0,0],fitT());go(home3[shape],[0,0,0],fit3())});wrapBtn('plus',()=>{cam.s=Math.min(400,cam.s*1.4);draw()});wrapBtn('minus',()=>{cam.s=Math.max(8,cam.s/1.4);draw()});
+wrapBtn('export',()=>cv.toBlob(b=>{let a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=MT.title+(treeOn?'-文献树-立体.png':'-命题图-立体.png');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}));
+for(const id of['support','country','gap','unk','regions','radiate','tree']){let o=$(id).onclick;$(id).onclick=e=>{if(id==='tree'&&treeOn&&!hasMap)on3=false;o(e);if(on3){sync();id==='tree'?(treeOn?aimTree(0):aim(0)):draw()}else if(id==='tree')sync()}}
+new MutationObserver(()=>draw()).observe(D,{attributes:true,attributeFilter:['hidden']});const r0=window.onresize;window.onresize=()=>{r0();if(on3){size();treeOn?aimTree(0):aim(0)}};
+let dr=null,pts=new Map;cv.onpointerdown=e=>{cancelAnimationFrame(an);pts.set(e.pointerId,[e.offsetX,e.offsetY]);dr={m:0};cv.setPointerCapture(e.pointerId);cv.classList.add('d')};
+cv.onpointermove=e=>{let q=pts.get(e.pointerId);if(!q){let h=hit(e);cv.style.cursor=h?'pointer':'';cv.title=!h||h[0]==='#'?'':h.startsWith('t:')?CT[h.slice(2)][0]+'　'+CT[h.slice(2)][1]:h[0]==='@'?'':N[h].text;return}let x=e.offsetX-q[0],y=e.offsetY-q[1];if(pts.size>1){let o=[...pts].find(p=>p[0]!==e.pointerId)[1];cam.s=Math.max(8,Math.min(400,cam.s*Math.hypot(e.offsetX-o[0],e.offsetY-o[1])/Math.max(20,Math.hypot(q[0]-o[0],q[1]-o[1]))));dr.m=99}else{dr.m+=Math.abs(x)+Math.abs(y);if(e.shiftKey){let m=mat(cam.q);cam.c=ad(cam.c,ad(sc(m[0],-x/cam.s),sc(m[1],y/cam.s)))}else{if(dr.m>4)pinned=false;cam.q=norm(qm(qm(ax([0,1,0],x*.006),ax([1,0,0],y*.006)),cam.q))}}pts.set(e.pointerId,[e.offsetX,e.offsetY]);draw()};
+const hit=e=>{for(let i=boxes.length-1;i>=0;i--){let b=boxes[i];if(e.offsetX>=b[1]&&e.offsetX<=b[1]+b[3]&&e.offsetY>=b[2]&&e.offsetY<=b[2]+b[4])return b[0]}return''};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);cv.classList.remove('d');if(e.type==='pointerup'&&dr&&dr.m<5){let h=hit(e);if(treeOn){if(h.startsWith('t:'))treePick(h.slice(2));else if(h[0]==='@')treeSource(h.slice(1));else{treeReset();close()}return}if(h[0]==='#')focusGroup(h[1]);else if(h)moveTo(h);else if(sel||source||grp||onlyX)clear()}};
+cv.addEventListener('wheel',e=>{e.preventDefault();cam.s=Math.max(8,Math.min(400,cam.s*Math.exp(-e.deltaY*.0012)));draw()},{passive:false});
+// ---------- 文献树的立体视图：每层引文在同一球面上，每个来源是一条向外的臂 ----------
+const TOP=Math.max(1,...TK.map(i=>CT[i][6])),RL=[3,5.6,8.2,10.1,11.6,12.9,14.1,15.2].slice(0,TOP+1);while(RL.length<=TOP)RL.push(RL.at(-1)+1.1);
+const T3H=look([.75,-.6,.35],[0,0,1]),TPAL=['#ffd08a','#ffe3ab','#e3ecc4','#cdeadb','#abd6ea','#b6c8e8','#c5bbe6','#ded3f3'],fitT=()=>Math.min(VW(),H-20)/(TOP>5?2*RL.at(-1)-2.4:2*RL.at(-1)+3.5);
+let T3=null,camSave={},camMode='p',dimmed=null;
+function camera(){let m=treeOn?'t':'p';if(m===camMode)return;cancelAnimationFrame(an);camSave[camMode]=cam;cam=camSave[m]||{q:m==='t'?T3H:home3[shape],c:[0,0,0],s:30};camMode=m;boxes=[]}
+function build3(){if(T3)return T3;let arm={},P={},A=[];for(const i of TK){let r=rootOf(i);((arm[r]??=[])[CT[i][6]]??=[]).push(i)}const Q0=.5;
+ for(const r of SEEDS){let lv=arm[r]||[[r]],w=lv.map((q,l)=>l?Q0*Math.sqrt(q.length+.5)+.35:.62),n=lv.reduce((s,q)=>s+(q?q.length:0),0)-1;A.push({r,lv,w,n,top:lv.length-1,cap:Math.max(...w.map((x,l)=>x/RL[l]))})}
+ A.sort((a,b)=>b.n-a.n);A.forEach((a,i)=>{let y=1-(2*i+1)/A.length,t=i*2.399963,s=Math.sqrt(1-y*y);a.u=[s*Math.cos(t),s*Math.sin(t),y]});
+ for(let it=0;it<500;it++){let mv=0;for(let i=0;i<A.length;i++)for(let j=i+1;j<A.length;j++){let a=A[i],b=A[j],an=Math.acos(Math.max(-1,Math.min(1,dot(a.u,b.u)))),d=a.cap+b.cap-an;if(d>.004){mv=1;let v=ad(b.u,sc(a.u,-dot(a.u,b.u))),l=len(v);v=l>1e-6?sc(v,1/l):un(cr(a.u,[.3,.5,.8]));let k=d*.35,wa=(b.cap)/(a.cap+b.cap),v2=un(ad(a.u,sc(b.u,-dot(a.u,b.u))));a.u=un(ad(a.u,sc(v,-k*wa)));b.u=un(ad(b.u,sc(v2,-k*(1-wa))))}}if(!mv)break}
+ for(const a of A){a.t=un(cr(a.u,Math.abs(a.u[2])<.9?[0,0,1]:[1,0,0]));a.b=cr(a.u,a.t);let off={[a.r]:[0,0]};P[a.r]=sc(a.u,RL[0]);for(let l=1;l<a.lv.length;l++){let q=a.lv[l]||[],sl=q.map((_,j)=>{let p=Q0*Math.sqrt(j+.5),t=j*2.399963;return[p*Math.cos(t),p*Math.sin(t)]}),want=i=>{let o=off[CT[i][11]]||[0,0],k=a.w[l]/Math.max(.6,a.w[l-1]||1);return[o[0]*k,o[1]*k]};
+   for(const [i,o] of q.map(i=>[i,want(i)]).sort((x,y)=>Math.hypot(...y[1])-Math.hypot(...x[1]))){let bi=0,bd=1e9;sl.forEach((s,j)=>{let d=(s[0]-o[0])**2+(s[1]-o[1])**2;if(d<bd)bd=d,bi=j});let s=sl.splice(bi,1)[0];off[i]=s;P[i]=sc(un(ad(sc(a.u,RL[l]),ad(sc(a.t,s[0]),sc(a.b,s[1])))),RL[l])}}}
+ return T3={P,A}}
+function armHull(a,m){let R=[];for(let l=0;l<=a.top;l++){let w=a.w[l]||.5;for(let j=0;j<12;j++){let t=j*Math.PI/6,p=sc(un(ad(sc(a.u,RL[l]),ad(sc(a.t,w*Math.cos(t)),sc(a.b,w*Math.sin(t))))),RL[l]+(l===a.top?.5:0)),q=proj(p,m);R.push([q[0],q[1]])}}return hull(R)}
+function drawTree(){let{P:TP,A}=build3(),m=mat(cam.q),st=treeState(),{keep,cited}=st,Q={},o=proj([0,0,0],m),x0=6,x1=W-dw()-6;for(const i of TK)Q[i]=proj(TP[i],m);boxes=[];
+ g.setTransform(dpr,0,0,dpr,0,0);g.globalAlpha=1;g.fillStyle='#fcfcf8';g.fillRect(0,0,W,H);
+ let few=pinned&&tsel&&keep&&keep.size<=46,big={};if(few){let P1=st.lines.filter(l=>l[2]===1).map(l=>l[0]).reverse(),K1=[...keep].filter(i=>i!==tsel&&!P1.includes(i)&&(CK[tsel]||[]).includes(i)),U1=[...keep].filter(i=>i!==tsel&&!K1.includes(i)&&!P1.includes(i)),by=(a,b)=>CT[a][6]-CT[b][6]||CT[b][1]-CT[a][1],put=(q,a,b)=>{if(!q.length)return;let hh=H-90,g0=14,cols=Math.max(1,Math.min(q.length,Math.floor((b-a+g0)/(110+g0)))),best=null;for(let c=1;c<=cols;c++){let r=Math.ceil(q.length/c),cw=Math.min(196,(b-a+g0)/c-g0),chh=Math.min(cw*.55,hh/r-g0),v=Math.min(cw,chh/.42);if(!best||v>best[0]+1)best=[v,c,r,cw,chh]}let[,c,r,cw,chh]=best;q.forEach((i,j)=>{let k=Math.floor(j/r),n=k===c-1?q.length-r*(c-1):r;Q[i]=[(a+b)/2+(k-(c-1)/2)*(cw+g0),20+hh/2+(j%r-(n-1)/2)*(chh+g0),Q[i][2],Q[i][3]];big[i]=[cw,chh]})},X=x1-x0,L=P1.concat(U1.sort(by)),lw=L.length?X*(K1.length?.3:.6):0;
+  put(L,x0+6,x0+lw);put([tsel],x0+(L.length?lw+50:6),x0+(L.length?lw+50:6)+Math.min(196,X*.22));put(K1.sort(by),x0+(L.length?lw+50:6)+Math.min(196,X*.22)+60,x1-6)}
+ g.setLineDash([5,7]);g.lineWidth=1;for(let l=0;l<RL.length;l++){g.globalAlpha=keep?.35:.8;g.strokeStyle='#b9cbc8';g.beginPath();g.arc(o[0],o[1],RL[l]*cam.s,0,7);g.stroke();if(l&&!keep){g.fillStyle='#6d8487';g.font='12px '+F;g.textAlign='center';g.fillText('第'+('一二三四五六七八九十'[l-1]||l)+'层',o[0],o[1]-RL[l]*cam.s-3)}}g.setLineDash([]);
+ for(const a of A.filter(a=>a.n).sort((a,b)=>dot(m[2],a.u)-dot(m[2],b.u))){let z=dot(m[2],a.u),on=!keep||(st.arms?st.arms.has(a.r):tsrc?tsrc===a.r:tsel?rootOf(tsel)===a.r:true),e=proj(sc(a.u,RL[a.top]+.5),m),c=proj(sc(a.u,RL[0]-.8),m),gr=Math.hypot(e[0]-c[0],e[1]-c[1])>20?g.createLinearGradient(c[0],c[1],e[0],e[1]):g.createRadialGradient(e[0],e[1],0,e[0],e[1],Math.max(30,a.w[a.top]*cam.s*2));TPAL.slice(0,a.top+1).forEach((q,i,v)=>gr.addColorStop(v.length>1?i/(v.length-1):0,q));
+  g.globalAlpha=keep?(on?.5:.04):Math.max(.1,.36+z*.26);g.fillStyle=gr;curve(armHull(a,m));g.fill();g.globalAlpha*=keep&&!on?1:1.4;g.strokeStyle=on&&keep?'#ae702d':'#8fb0ab';g.lineWidth=on&&keep?1.8:1;g.stroke()}
+ g.strokeStyle='#335c5c';g.lineWidth=.8;for(const i of TK){let p=CT[i][11];if(!p)continue;let z=(Q[i][2]+Q[p][2])/2,on=keep&&keep.has(i)&&keep.has(p);g.globalAlpha=keep?(on&&!tsel?.4:.02):z<-1?.05:.28;if(g.globalAlpha<.03)continue;g.beginPath();g.moveTo(Q[p][0],Q[p][1]);g.lineTo(Q[i][0],Q[i][1]);g.stroke()}
+ for(const [a,b,k] of st.lines){let p=Q[a],q=Q[b];g.globalAlpha=.8;g.strokeStyle=k===1?'#8f371c':k===2?'#2c7169':'#75569a';g.lineWidth=k===1?2.6:1.5;g.setLineDash(k===3?[6,4]:[]);g.beginPath();g.moveTo(p[0],p[1]);g.lineTo(q[0],q[1]);g.stroke();arrow(p[0],p[1],q[0],q[1],.55)}g.setLineDash([]);
+ for(const i of TK.slice().sort((a,b)=>(keep?keep.has(a)-keep.has(b)||cited.has(a)-cited.has(b):0)||(a===tsel)-(b===tsel)||Q[a][2]-Q[b][2])){let[x,y,z,f]=Q[i],on=!keep||keep.has(i),w=.94*f,h=.48*f,c=cited.has(i);if(x<-200||x>W+200||y<-120||y>H+120)continue;if(big[i])[w,h]=big[i];else if(c||tsel&&on){w=Math.max(w,54);h=Math.max(h,27)}
+  if(!on||!keep&&z<-1.5){g.globalAlpha=on?.2:.09;g.fillStyle=treeFill(i);g.strokeStyle='#8aa3a3';g.lineWidth=.6;rr(x-w*.3,y-h*.3,w*.6,h*.6,3);g.fill();g.stroke();continue}
+  card3(i,x,y,w,h,keep?1:Math.max(.5,Math.min(1,.8+z/30)),c)}
+ g.globalAlpha=1;if(!few){rr(o[0]-32,o[1]-15,64,30,12);g.globalAlpha=keep?.5:.9;g.fillStyle='#fffbf1';g.fill();g.strokeStyle='#ae702d';g.lineWidth=1.6;g.stroke();g.fillStyle='#59391a';g.font='700 '+Math.min(15,58/MT.core[0].length)+'px '+F;g.textAlign='center';g.fillText(MT.core[0],o[0],o[1]+5)}
+ if(!few){let B=[];for(const a of A){if(!a.n)continue;let on=!keep||(st.arms?st.arms.has(a.r):tsrc?tsrc===a.r:!tsel),z=dot(m[2],a.u);if(!on||(!keep||tq||tkind>=0)&&z<-.12)continue;let q=proj(sc(a.u,RL[a.top]+1.3),m),e=proj(sc(a.u,RL[a.top]+.4),m),t=seedName(a.r)+'　'+a.n;g.font='700 13px '+F;B.push({a,t,x:q[0],y:q[1],ax:e[0],ay:e[1],w:g.measureText(t).width+18,h:24})}
+  spread(B,5,x0,x1,H-62);for(const b of B){g.globalAlpha=.7;g.strokeStyle='#ba803e';g.lineWidth=1.2;g.beginPath();g.moveTo(b.x,b.y);g.lineTo(b.ax,b.ay);g.stroke();g.globalAlpha=1;rr(b.x-b.w/2,b.y-12,b.w,24,10);g.fillStyle='#fffefbf2';g.fill();g.stroke();g.fillStyle='#59391a';g.font='700 13px '+F;g.textAlign='center';g.fillText(b.t,b.x,b.y+4.5);boxes.push(['@'+b.a.r,b.x-b.w/2,b.y-12,b.w,24])}}
+ g.globalAlpha=1;$('percent').textContent=Math.round(cam.s/fitT()*100)+'%'}
+function card3(i,x,y,w,h,al,c){let n=CT[i],b=IB[i],dk=!byType&&b>3,seed=!!n[8],stat=n[5].length;boxes.push(['t:'+i,x-w/2,y-h/2,w,h]);g.globalAlpha=al;rr(x-w/2,y-h/2,w,h,6);g.fillStyle=treeFill(i);g.fill();
+ g.strokeStyle=i===tsel?'#102b40':c?'#c8321a':seed?'#a26223':stat?'#2c7169':'#9db3b3';g.lineWidth=i===tsel||c?3:seed||stat?1.7:.7;g.stroke();if(n[7]===1&&w>30){rr(x-w/2-2.5,y-h/2-2.5,w+5,h+5,7);g.strokeStyle='#8a5fc0';g.lineWidth=1.2;g.stroke()}
+ g.textAlign='center';let im=impT(i);if(im&&w>58){g.globalAlpha=al*(dk?.17:.12);g.fillStyle=dk?'#fff':'#0f3a63';g.font='700 '+h*.86+'px '+F;g.fillText(im,x,y+h*.31);g.globalAlpha=al}
+ let ink=dk?'#fff':seed?'#59391a':'#173940';g.fillStyle=ink;
+ if(w>158){let s=Math.min(15,w/14),t=wrap(n[0],w-14,s),mx=Math.floor((h-s*1.9)/(s*1.22));if(t.length>mx){t=t.slice(0,mx);t[mx-1]=t[mx-1].slice(0,-2)+'…'}g.textAlign='left';g.font='700 '+s*.9+'px '+F;g.fillText((seed?seedName(i):surname(n))+'　'+n[1],x-w/2+7,y-h/2+s*1.25);g.font=s+'px '+F;t.forEach((l,j)=>g.fillText(l,x-w/2+7,y-h/2+s*2.5+j*s*1.22))}
+ else if(w>76){let a=seed?seedName(i):surname(n),s=Math.min(h*.3,(w-8)/Math.max(4,[...a].reduce((q,c)=>q+(c>'⺀'?1:.58),0)));g.font='700 '+s+'px '+F;g.fillText(a,x,y-h*.04);g.font=h*.23+'px '+F;g.fillText(n[1]+' '+CC[i],x,y+h*.3)}
+ else if(w>27){let t=seed?'来源':CC[i],s=Math.max(9,Math.min(14,w/(t.length+1)));g.font='600 '+s+'px '+F;if(g.measureText(t).width<w)g.fillText(t,x,y+s*.36)}}
+function goTree(q,c,s,ms=750){if(matchMedia('(prefers-reduced-motion:reduce)').matches||document.hidden)ms=0;cancelAnimationFrame(an);let a=cam,t0=performance.now(),step=()=>{let t=ms?Math.min(1,(performance.now()-t0)/ms):1,u=t*t*(3-2*t);cam={q:norm(slerp(a.q,q,u)),c:a.c.map((x,i)=>x+(c[i]-x)*u),s:a.s+(s-a.s)*u};drawTree();if(t<1)an=requestAnimationFrame(step)};step()}
+// 把要看的文献转到同一平面并放大到合适大小；只按类别或关键词筛选时保持当前角度
+function aimTree(ms){pinned=true;let{P:TP,A}=build3(),st=treeState(),ks=tsel||tsrc?[...st.keep]:tpaper?[...st.keep]:null;if(!ks?.length){if(st.keep){drawTree();return}goTree(T3H,[0,0,0],fitT(),ms);return}
+ let us=tpaper?[...st.arms].map(r=>A.find(a=>a.r===r)).filter(a=>a.n).map(a=>a.u):ks.map(i=>un(TP[i]));if(!us.length)us=ks.map(i=>un(TP[i]));let cur=mat(cam.q),best;for(let i=0;i<900;i++){let y=1-(2*i+1)/900,a=i*2.399963,s=Math.sqrt(1-y*y),f=[s*Math.cos(a),s*Math.sin(a),y],fl=us.map(u=>{let q=ad(u,sc(f,-dot(u,f)));return[len(q),un(q)]}),cl=0;for(let a=0;a<fl.length;a++)for(let b=a+1;b<fl.length;b++)cl+=Math.max(0,dot(fl[a][1],fl[b][1])-.35)**2;let v=us.reduce((t,u)=>t+dot(u,f)**2,0)/us.length+(tpaper?1.3*cl/us.length:0)-.02*dot(f,cur[2]);if(!best||v<best[0])best=[v,f]}
+ let f=best[1],me=us.reduce(ad,[0,0,0]);me=ad(me,sc(f,-dot(me,f)));let up=len(me)>.2?cr(f,un(me)):cur[1],m=mat(look(f,up)),xs=ks.map(i=>dot(m[0],TP[i])),ys=ks.map(i=>dot(m[1],TP[i])),[a,b,c,d]=[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)];
+ goTree(look(f,up),ad(sc(m[0],(a+b)/2),sc(m[1],(c+d)/2)),Math.max(fitT()*.8,Math.min((VW()-150)/(b-a+2),(H-150)/(d-c+2),110)),ms)}
+const tp0=treePaint,tv0=treeView,tf0=treeFocus;treePaint=function(){tp0();if(on3&&treeOn&&!box.hidden)aimTree()};treeView=function(){if(on3&&treeOn&&!box.hidden){mini.style.display='none';return}tv0()};treeFocus=function(i,s){if(on3&&treeOn)return;tf0(i,s)};
+$('home').title='回到全图';sync();
+window.__v3={hasMap,tree:()=>build3(),cam:()=>cam,swap,draw,state:()=>({on3,shape,sel,grp,onlyX,boxes:boxes.length,n:[...(related()?.n||[])]}),boxes:()=>boxes,CX};
+})();
 </script></html>

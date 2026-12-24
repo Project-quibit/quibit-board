@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shutil
+import tempfile
 import time
+import zipfile
 
 from pbcore import thesis as T
 
@@ -72,14 +75,86 @@ def ask(missing=None) -> dict:
                              "（MCP：feature_manage action=enable name=thesis，带 skill、store、into、confirmed=true）。"}
 
 
+# ----2026-12-24 22:45 更新程序不动 skill/，升级后拿到的还是旧 skill，改用 pb/ 里的压缩包 BH-85s
+@contextlib.contextmanager
+def _bundle():
+    """客户端自带的 skill 目录；没带时给 None。"""
+    z = os.path.join(ROOT, "pb", "thesis_skill.zip")
+    if not os.path.isfile(z):
+        p = os.path.join(ROOT, "skill", SKILL)
+        yield p if os.path.isdir(p) else None
+        return
+    with tempfile.TemporaryDirectory(prefix="pb-skill-") as tmp:
+        with zipfile.ZipFile(z) as f:
+            f.extractall(tmp)
+        yield os.path.join(tmp, SKILL)
+# ----2026-12-24 22:45 更新程序不动 skill/，升级后拿到的还是旧 skill，改用 pb/ 里的压缩包 BH-85e
+
+
 def _skill(into) -> dict:
-    src, dst = os.path.join(ROOT, "skill", SKILL), os.path.join(os.path.abspath(into), SKILL)
+    with _bundle() as src:
+        return _install(src, into)
+
+
+def _install(src, into) -> dict:
+    dst = os.path.join(os.path.abspath(into), SKILL)
     if os.path.exists(dst):
-        return {"ok": True, "path": dst, "kept": True, "message": "这里已经装过，没有覆盖"}
-    if not os.path.isdir(src):
+        return {"ok": True, "path": dst, "kept": True, "message": "这里已经装过，没有覆盖；要更新用 pb thesis skill"}
+    if not src:
         return {"ok": False, "error": "no_bundle", "message": "这份客户端没带开题学术板 skill，先更新客户端"}
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
     return {"ok": True, "path": dst, "message": "重开 agent 会话后生效。脚本要 Python 3.9 以上和 numpy、scipy，缺的先问操作员再装"}
+
+
+def update_skill(repo, pb_dir, into="", confirmed=False) -> dict:
+    """KT-14：把已装的 skill 换成随客户端带的这一份。旧的整份移进备份，改过的内容不会丢。"""
+    with _bundle() as src:
+        return _update(src, repo, pb_dir, into, confirmed)
+
+
+def _update(src, repo, pb_dir, into, confirmed) -> dict:
+    if not src:
+        raise Fail("no_bundle", message="这份客户端没带开题学术板 skill，先更新客户端")
+    dst = os.path.abspath(os.path.join(repo, into)) if into else load(pb_dir).get("skill") or ""
+    if into and os.path.basename(dst) != SKILL:
+        dst = os.path.join(dst, SKILL)
+    if not dst or not os.path.isdir(dst):
+        raise Fail("no_skill", message="没找到已装的「开题学术板」，写明装在哪个 skill 目录：pb thesis skill .claude/skills")
+    try:
+        with open(os.path.join(dst, "SKILL.md"), encoding="utf-8") as f:
+            ours = "\nname: 开题学术板" in f.read(400).replace("\r", "")
+    except (OSError, UnicodeDecodeError):
+        ours = False
+    if not ours or os.path.realpath(dst) != os.path.realpath(os.path.dirname(dst)) + os.sep + SKILL or os.path.realpath(dst) == os.path.realpath(os.path.join(ROOT, "skill", SKILL)):
+        raise Fail("not_skill", path=dst, message="这个目录不是单独装的「开题学术板」skill，没有改动")
+    a, b = _tree(dst), _tree(src)
+    diff = {"add": sorted(b.keys() - a.keys()), "change": sorted(p for p in a.keys() & b.keys() if a[p] != b[p]), "remove": sorted(a.keys() - b.keys())}
+    if not any(diff.values()):
+        write_json(_path(pb_dir), dict(load(pb_dir), skill=dst))
+        return {"ok": True, "path": dst, "message": "已经是最新的"}
+    if not confirmed:
+        raise Fail("need_confirm", path=dst, files=diff, change="把这份 skill 换成客户端自带的版本。自己改过的内容会被换掉，旧的整份留在备份里",
+                   agent_message="讲给操作员听，答应后带 --yes（MCP confirmed=true）。")
+    old = os.path.join(pb_dir, "thesis-backup", "skill-" + time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex())
+    new = dst + ".pbnew"
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.copytree(src, new, ignore=shutil.ignore_patterns("__pycache__"))
+    os.makedirs(os.path.dirname(old), exist_ok=True)
+    shutil.copytree(dst, old)                      # 备份可能在另一个盘上：先复制完整，再换
+    shutil.rmtree(dst)
+    os.replace(new, dst)
+    write_json(_path(pb_dir), dict(load(pb_dir), skill=dst))
+    return {"ok": True, "path": dst, "backup": old, **{k: len(v) for k, v in diff.items()}, "message": "已更新，重开 agent 会话后生效"}
+
+
+def _tree(root) -> dict:
+    out = {}
+    for d, ds, fs in os.walk(root):
+        ds[:] = [x for x in ds if x != "__pycache__"]
+        for f in fs:
+            with open(os.path.join(d, f), "rb") as h:
+                out[os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")] = _sha(h.read().replace(b"\r\n", b"\n"))
+    return out
 
 
 def enable(pb_dir, skill=None, store=None, into=None, confirmed=False, via="agent") -> dict:
@@ -96,7 +171,7 @@ def enable(pb_dir, skill=None, store=None, into=None, confirmed=False, via="agen
     r = features.enable(pb_dir, "thesis", via, setup=True)
     if not r["ok"]:
         return r
-    write_json(_path(pb_dir), dict(load(pb_dir), store=store))
+    write_json(_path(pb_dir), dict(load(pb_dir), store=store, **({"skill": out["skill"]["path"]} if out else {})))
     return {"ok": True, "enabled": ["thesis"], "store": store, "store_name": STORES[store], **out}
 
 
@@ -241,7 +316,7 @@ async def push(pb_dir, root, confirmed=False, paid=False) -> dict:
         raise Fail("need_confirm", region=cfg.get("region"), total=sum(n for _, n in files.values()), price=PRICE,
                    files=[{"path": HTML + "（只取显示数据）" if p == T.VIEW else p, "bytes": n} for p, (_, n) in files.items()],
                    agent_message="把清单讲给操作员听：这些文件会存到服务器，团队成员都能看到；生成分享链接后，网页里的内容"
-                                 "（含结果表摘录）凭链接可看。答应后带 --yes（MCP confirmed=true）再提交。")
+                                 "（含结果表摘录，和登记过的稿件题名、说明）凭链接可看。稿件正文不上传。答应后带 --yes（MCP confirmed=true）再提交。")
     with open(os.path.join(root, "board", "config.json"), encoding="utf-8-sig") as f:
         title = str(json.load(f).get("title") or "")
     m = {"board": cur["board"] if cur else "", "base": cur["version"] if cur else 0, "title": title, "paid": bool(paid),
@@ -380,6 +455,13 @@ def run(repo, pb_dir, action, dir="", board="", confirmed=False, paid=False, sto
     if action == "status":
         return {"ok": True, "store": d.get("store"), "store_name": STORES.get(d.get("store")), "price": PRICE,
                 "boards": [{"dir": k, "board": v["board"], "version": v["version"]} for k, v in d["boards"].items()]}
+    if action == "skill":
+        try:
+            return update_skill(repo, pb_dir, dir, confirmed)
+        except Fail as e:
+            return e.res
+        except OSError as e:
+            return {"ok": False, "error": "local_file", "message": f"本机文件读写出错：{e}"}
     if action not in ("push", "pull", "list", "share", "unshare", "delete"):
         return {"ok": False, "error": "bad_action"}
     if d.get("store") != "server" and action not in ("list", "unshare", "delete"):   # 改成只在本机后，仍能查看和删掉已上传的
@@ -390,7 +472,7 @@ def run(repo, pb_dir, action, dir="", board="", confirmed=False, paid=False, sto
         if action in ("share", "unshare", "delete") and not board:
             raise Fail("no_board")
         if action in ("share", "delete") and not confirmed:
-            raise Fail("need_confirm", board=board, change="任何拿到链接的人都能看这块板，不用登录" if action == "share"
+            raise Fail("need_confirm", board=board, change="任何拿到链接的人都能看这块板，不用登录；登记过的稿件题名和说明也看得到" if action == "share"
                        else "从服务器删除这块板和它的分享链接，不能恢复；本机文件不动", agent_message="讲给操作员听，答应后带 --yes（MCP confirmed=true）。")
         job = (push(pb_dir, root, confirmed, paid) if action == "push" else pull(pb_dir, root, board) if action == "pull"
                else _simple(pb_dir, action, board, root))
