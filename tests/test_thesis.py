@@ -1,7 +1,7 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""开题板（KT、PBC-16、PBS-50）：主动开启、手动提交和刷新、不覆盖、分享、超额计费。"""
+"""学术板（KT、PBC-16、PBS-50）：主动开启、手动提交和刷新、不覆盖、分享、超额计费。"""
 
 import json
 import os
@@ -369,7 +369,7 @@ def test_skill_comes_from_the_packed_copy(tmp_path, monkeypatch):   # BH-85
     assert C._skill(str(tmp_path / "a"))["ok"] and "旧" in (tmp_path / "a" / "thesis-board" / "SKILL.md").read_text(encoding="utf-8")
     import zipfile
     with zipfile.ZipFile(root / "pb" / "thesis_skill.zip", "w") as z:
-        z.writestr("thesis-board/SKILL.md", "---\nname: 开题学术板\n---\n新")
+        z.writestr("thesis-board/SKILL.md", "---\nname: 学术板\n---\n新")
     pb = str(tmp_path / "pb")
     os.makedirs(pb)
     F.save(pb, {"on": {"thesis": 1}, "log": []})

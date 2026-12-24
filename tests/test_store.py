@@ -478,3 +478,24 @@ def test_account_nick(tmp_path):
     assert member.clean_nick("Badminton") == "Badminton"
     assert member.action(st, "someone@example.test", "nick", value="")["nick"] is None and name() == code
     st.close()
+
+
+def test_team_kind(tmp_path):   # PBS-60：协作板 / 学术板；旧库里的团队按协作板
+    import sqlite3
+    from pbserver.admin import web_call
+    p = str(tmp_path / "k.db")
+    cfg = proto.server_config(None)
+    Store(p, cfg).close()
+    db = sqlite3.connect(p)
+    db.executescript("DROP TABLE team_meta; CREATE TABLE team_meta(org_id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, created_at REAL NOT NULL);"
+                     "INSERT INTO team_meta VALUES('t000000000001','旧队','o@x.test',1); INSERT INTO org_members VALUES('t000000000001','a@x.test');")
+    db.commit()
+    db.close()
+    st = Store(p, cfg)
+    try:
+        assert web_call(st, "team-create", "a@x.test", "研究", "thesis")["kind"] == "thesis"
+        assert web_call(st, "team-create", "a@x.test", "代码")["kind"] == "collab"
+        assert web_call(st, "team-create", "b@x.test", "乱", "<b>") == {"error": "bad team kind"}
+        assert {t["name"]: t["kind"] for t in web_call(st, "teams", "a@x.test")["teams"]} == {"旧队": "collab", "研究": "thesis", "代码": "collab"}
+    finally:
+        st.close()

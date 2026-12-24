@@ -33,7 +33,7 @@ def run(args) -> int:
                 raise ValueError("expected bare repository")
             size=sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and f.resolve()==f)
             print(json.dumps(member.transact(st.db,member.storage,st.db,args.org,size,args.settle)))
-        elif args.cmd == "thesis":                     # KT-5-5：开题板超额结算，默认只预览
+        elif args.cmd == "thesis":                     # KT-5-5：学术板超额结算，默认只预览
             from . import thesis
             print(json.dumps(thesis.bill_all(st, args.settle), ensure_ascii=False, indent=1))
         elif args.cmd == "issue-code":
@@ -101,7 +101,7 @@ def web_call(st, op: str, account: str, arg: str = "", name: str = "") -> dict: 
         elif args.op in ("profile","role","preferences","avatar","nick","accept","mode","kick","redeem","premium","contribute","plan"):
             out = member.transact(st.db,member.action,st,args.account,args.op,args.arg,args.name)
         elif args.op == "team-create":
-            out = st.team_create(args.account, args.arg)
+            out = st.team_create(args.account, args.arg, args.name or "collab")
         elif args.op == "invite":
             out = st.invite_create(args.arg, args.account)
         elif args.op == "join":

@@ -218,6 +218,8 @@ class Store:
                 self.db.execute(f"ALTER TABLE p2p_state ADD COLUMN {c} BLOB")
         if "avatar" not in {r[1] for r in self.db.execute("PRAGMA table_info(profiles)")}:   # PBE-39：完整形象
             self.db.execute("ALTER TABLE profiles ADD COLUMN avatar TEXT")
+        if "kind" not in {r[1] for r in self.db.execute("PRAGMA table_info(team_meta)")}:     # PBS-60：协作板 / 学术板
+            self.db.execute("ALTER TABLE team_meta ADD COLUMN kind TEXT NOT NULL DEFAULT 'collab'")
         if "nick" not in {r[1] for r in self.db.execute("PRAGMA table_info(profiles)")}:     # WEB-63：自己取的名字
             self.db.execute("ALTER TABLE profiles ADD COLUMN nick TEXT")
         # PB-85：补给以前没有形象的账号（每人各自随机）
@@ -428,21 +430,25 @@ class Store:
         import hashlib
         return hashlib.sha256(code.strip().upper().encode()).hexdigest()
 
-    def team_create(self, account: str, name: str) -> dict:
+    TEAM_KINDS = ("collab", "thesis")   # PBS-60：只用于显示，不参与权限判断
+
+    def team_create(self, account: str, name: str, kind: str = "collab") -> dict:
         member.ensure_look(self.db, account)   # PB-85
         name = (name or "").strip()
         if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name):
             raise StoreError("bad team name")
+        if kind not in self.TEAM_KINDS:
+            raise StoreError("bad team kind")
         n = self.db.execute("SELECT COUNT(*) FROM team_meta WHERE owner=?", (account,)).fetchone()[0]
         if n >= self.team_limit(account):
             raise StoreError("team limit")
         org = "t" + os.urandom(6).hex()
         region = org + "-main"
         self.region_create(region, org, "free")
-        self.db.execute("INSERT INTO team_meta VALUES (?,?,?,?)", (org, name, account, time.time()))
+        self.db.execute("INSERT INTO team_meta(org_id, name, owner, created_at, kind) VALUES (?,?,?,?,?)", (org, name, account, time.time(), kind))
         self.member_add(org, account)
         self.audit("team.create", region=region, detail=account)
-        return {"org": org, "region": region, "name": name}
+        return {"org": org, "region": region, "name": name, "kind": kind}
 
     def is_member(self, org: str, account: str) -> bool:
         return self.db.execute("SELECT 1 FROM org_members WHERE org_id=? AND account_id=?", (org, account)).fetchone() is not None
@@ -507,7 +513,7 @@ class Store:
         return p["mode"],json.loads(p["manual"])
 
     def team_info(self, org: str) -> dict:
-        m = self.db.execute("SELECT name FROM team_meta WHERE org_id=?", (org,)).fetchone()
+        m = self.db.execute("SELECT name, kind FROM team_meta WHERE org_id=?", (org,)).fetchone()
         n = self.db.execute("SELECT COUNT(*) FROM org_members WHERE org_id=?", (org,)).fetchone()[0]
         regs = [r["id"] for r in self.db.execute("SELECT id FROM region_index WHERE org_id=? ORDER BY id", (org,))]
         links = [dict(kind=r["kind"], name=r["name"], state=r["state"]) for r in
@@ -517,7 +523,7 @@ class Store:
             if l["kind"] == "pub" and l["name"] in pub:
                 r = pub[l["name"]]
                 l.update(url=r["url"], head=r["head"], updated=r["updated"], checked_at=r["checked_at"])
-        return {"org": org, "name": m["name"] if m else org, "members": n, "regions": regs, "links": links}
+        return {"org": org, "name": m["name"] if m else org, "kind": m["kind"] if m else "collab", "members": n, "regions": regs, "links": links}
 
     LINK_RE = {"repo": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}", "org": r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"}
 

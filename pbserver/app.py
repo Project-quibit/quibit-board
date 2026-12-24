@@ -62,7 +62,7 @@ class Session:
         self.traffic = {}
         self.chat: set = set()   # 报告过聊天接收选项的区域（PBS-44-3）
         self.img_up = None       # 正在分片传的图（PBS-44-11）
-        self.th_need: dict = {}  # 开题板：这次提交还缺的文件 {哈希: 字节数}（PBS-50）
+        self.th_need: dict = {}  # 学术板：这次提交还缺的文件 {哈希: 字节数}（PBS-50）
         self.th_up = None
         self.closed = False
 
@@ -1034,7 +1034,7 @@ async def h_chat(s, m):
 
 
 async def h_thesis(s, m):
-    """PBS-50：开题板。不用先订阅区域，按账号核对权限；只应答，不主动推送。"""
+    """PBS-50：学术板。不用先订阅区域，按账号核对权限；只应答，不主动推送。"""
     hub, region, st, op = s.hub, m.get("region"), s.hub.store, m["t"].split(".", 1)[1]
 
     async def run():

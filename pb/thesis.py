@@ -1,7 +1,7 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""开题板（KT、PBC-16）：开启时先问两件事；提交和刷新只在操作员要求时做一次，做完就断开。"""
+"""学术板（KT、PBC-16）：开启时先问两件事；提交和刷新只在操作员要求时做一次，做完就断开。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ SKILL = "thesis-board"
 HTML = "研究白板.html"
 STORES = {"server": "服务器代存：可以生成分享链接、和团队同步", "local": "只在本机：什么都不上传"}
 QUESTIONS = [
-    {"name": "skill", "ask": "要不要应用「开题学术板」skill？应用后 agent 会按它写命题、追溯文献、排版和检查；还要说明装到哪个 skill 目录（into），例如 .claude/skills",
+    {"name": "skill", "ask": "要不要应用「学术板」skill？应用后 agent 会按它写命题、追溯文献、排版和检查；还要说明装到哪个 skill 目录（into），例如 .claude/skills",
      "options": {"yes": "应用", "no": "不应用"}},
     {"name": "store", "ask": "板存在哪里？", "options": STORES},
 ]
@@ -69,7 +69,7 @@ def ask(missing=None) -> dict:
     names = missing or [q["name"] for q in QUESTIONS]
     return {"ok": False, "error": "need_setup", "feature": "thesis", "proposal": features.proposal("thesis"),
             "questions": [q for q in QUESTIONS if q["name"] in names], "price": PRICE,
-            "message": "开题板要先选好是否应用 skill、板存在哪里：pb thesis enable",
+            "message": "学术板要先选好是否应用 skill、板存在哪里：pb thesis enable",
             "agent_message": "只在操作员主动要求时开启。把 questions 逐项问操作员，不替操作员选；都答了再执行 "
                              "pb thesis enable --skill yes|no --store server|local [--into 目录] --yes"
                              "（MCP：feature_manage action=enable name=thesis，带 skill、store、into、confirmed=true）。"}
@@ -101,7 +101,7 @@ def _install(src, into) -> dict:
     if os.path.exists(dst):
         return {"ok": True, "path": dst, "kept": True, "message": "这里已经装过，没有覆盖；要更新用 pb thesis skill"}
     if not src:
-        return {"ok": False, "error": "no_bundle", "message": "这份客户端没带开题学术板 skill，先更新客户端"}
+        return {"ok": False, "error": "no_bundle", "message": "这份客户端没带学术板 skill，先更新客户端"}
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
     return {"ok": True, "path": dst, "message": "重开 agent 会话后生效。脚本要 Python 3.9 以上和 numpy、scipy，缺的先问操作员再装"}
 
@@ -114,19 +114,19 @@ def update_skill(repo, pb_dir, into="", confirmed=False) -> dict:
 
 def _update(src, repo, pb_dir, into, confirmed) -> dict:
     if not src:
-        raise Fail("no_bundle", message="这份客户端没带开题学术板 skill，先更新客户端")
+        raise Fail("no_bundle", message="这份客户端没带学术板 skill，先更新客户端")
     dst = os.path.abspath(os.path.join(repo, into)) if into else load(pb_dir).get("skill") or ""
     if into and os.path.basename(dst) != SKILL:
         dst = os.path.join(dst, SKILL)
     if not dst or not os.path.isdir(dst):
-        raise Fail("no_skill", message="没找到已装的「开题学术板」，写明装在哪个 skill 目录：pb thesis skill .claude/skills")
+        raise Fail("no_skill", message="没找到已装的「学术板」，写明装在哪个 skill 目录：pb thesis skill .claude/skills")
     try:
         with open(os.path.join(dst, "SKILL.md"), encoding="utf-8") as f:
-            ours = "\nname: 开题学术板" in f.read(400).replace("\r", "")
+            ours = bool(re.search(r"\nname: (开题)?学术板\s", f.read(400).replace("\r", "")))   # KT-16：旧名也认
     except (OSError, UnicodeDecodeError):
         ours = False
     if not ours or os.path.realpath(dst) != os.path.realpath(os.path.dirname(dst)) + os.sep + SKILL or os.path.realpath(dst) == os.path.realpath(os.path.join(ROOT, "skill", SKILL)):
-        raise Fail("not_skill", path=dst, message="这个目录不是单独装的「开题学术板」skill，没有改动")
+        raise Fail("not_skill", path=dst, message="这个目录不是单独装的「学术板」skill，没有改动")
     a, b = _tree(dst), _tree(src)
     diff = {"add": sorted(b.keys() - a.keys()), "change": sorted(p for p in a.keys() & b.keys() if a[p] != b[p]), "remove": sorted(a.keys() - b.keys())}
     if not any(diff.values()):
@@ -179,7 +179,7 @@ def enable_tty(pb_dir, skill, store, into, asker=input) -> dict:
     print(features.proposal("thesis"))
     print("- 价格：" + PRICE)
     if skill not in ("yes", "no"):
-        skill = "yes" if asker("应用「开题学术板」skill？y 应用，其他不应用：").strip().lower() == "y" else "no"
+        skill = "yes" if asker("应用「学术板」skill？y 应用，其他不应用：").strip().lower() == "y" else "no"
     if skill == "yes" and not into:
         into = asker("装到哪个 skill 目录？直接回车用 .claude/skills：").strip() or os.path.join(".claude", "skills")
     while store not in STORES:
