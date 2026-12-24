@@ -16,7 +16,7 @@
 
 - **基础功能**只有两份 skill，始终可用，不收集数据、不干预 agent：[project-manual](skill/project-manual/SKILL.md)（怎么规范地写设计手册）、[git-collab](skill/git-collab/SKILL.md)（怎么规范地用 git 协作）。
 - **高级功能**是 pb 客户端里会上传数据或干预操作的部分：步同步、冲突单协商、任务板、工作区越界拦截、运行时探测等。每项默认关闭、逐项开启：agent 先把这项功能收集什么、数据去哪、谁看得到讲清楚，你答应后它才开启（`pb feature enable <名>`）；`pb feature list` 查看，`pb feature disable <名>` 随时关闭。说明见 [advanced.md](skill/quibit-board/references/advanced.md)。
-- **逑比德开题板**（高级功能 `thesis`）：由你自己的 agent 把研究课题画成命题白板。运行 `pb thesis enable` 开启，会先问是否应用 skill、板存在服务器还是只在本机。提交（`push`）和刷新（`pull`）都只在你要求时做一次。每个团队免费 99 MB，超出部分 32 积分/GB·月，从团队资金池扣，没用满的顺延。
+- **逑比德开题板**（高级功能 `thesis`）：由你自己的 agent 把研究课题画成命题白板。运行 `pb thesis enable` 开启，会先问是否应用 skill、板存在服务器还是只在本机。提交（`push`）和刷新（`pull`）都只在你要求时做一次。每个团队免费 99 MB，超出部分 32 积分/GB·月，从团队资金池扣，没用满的顺延。白板可在平铺和立体之间切换，文献树按期刊影响力着色。
 - **ComfyUI 工作流**（高级功能 `comfy`）：用 diff 脚本构建和调整工作流，检查后签名打包，需要时存到团队服务器并在网页上看节点图。`pb feature enable comfy` 开启。
 - **算力调度 Agent**（`python -m pbcompute`，在算力机上运行）：把工作流分给多台装了 ComfyUI 的机器，按自己积累的耗时和出错记录选机器。协调服务只转交签名请求，不参与计算。用 `pb comfy run` 发起；结果文件经服务器短期转交（72 小时，只有发起人能取），用 `pb comfy fetch` 或网页下载。目前只用模拟的 ComfyUI 测过。
 - 自己能把控全局的组合通常只用基础功能就够；需要工具帮忙兜底的组合可以临时开几项高级功能，用不上了再关。
