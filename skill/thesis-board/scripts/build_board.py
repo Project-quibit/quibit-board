@@ -10,7 +10,7 @@
 import hashlib, io, json, math, os, pickle, re, sys
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); import layout as LY
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); import layout as LY, view3d
 CAT = dict(L="文献", I="本项目", M="本项目", S="本项目", H="未开展", U="未开展"); CAP = dict(I="直接推论", M="本项目结果", S="综合判断", H="待研究", U="数据未知"); PLANNED = dict(M="计划检验", S="预定判读")
 VD = {"支持": 4, "不支持": 4, "未定": 6}; STEP = dict(L=0, I=1, M=3, S=5, H=8)
 COUNTRY = ["#86b3e6", "#e79aa5", "#f2c661", "#ee9256", "#5fc4c9", "#b39bdc", "#86c79c", "#c39a72", "#a9b665"]
@@ -98,6 +98,33 @@ def assemble(root, C, P):
     return d, far_ids, steps, par, bad
 
 
+def papers(root, C, chains, cit):
+    """稿件：核对登记，并把引用的文献对到文献树里。返回 (稿件列表, 问题)。"""
+    out, bad, at, seen = [], [], {}, set(); f = os.path.join(root, "literature", "papers.tsv"); up = os.pardir
+    norm = lambda x: re.sub(r"^(pmid:|doi:|https?://(dx\.)?doi\.org/)", "", str(x).strip().lower())
+    for r in tsv(f) if os.path.exists(f) else []: at.update({norm(r[q]): r["id"] for q in ("pmid", "doi") if r.get(q)})
+    at.update({norm(n[4]): i for i, n in cit["nodes"].items() if n[4]})
+    for p in C.get("papers", []):
+        i = p.get("id", "")
+        if not re.fullmatch(r"[A-Za-z0-9]{1,3}", i) or i in seen: bad.append(("稿件代号须为 1–3 个字母或数字，且不重复", i))
+        if not p.get("label") or not p.get("title"): bad.append(("稿件缺简称或题名", i))
+        if p.get("chain") not in chains: bad.append(("稿件对应的命题不存在", i, p.get("chain")))
+        for _, q in p.get("files", []):
+            if os.path.isabs(q) or os.path.normpath(q).split(os.sep)[0] == up or not os.path.isfile(os.path.join(root, q)): bad.append(("稿件文件须在课题目录内且存在", i, q))
+        refs = {norm(x) for x in p.get("refs", []) if re.match(r"(pmid:\d+$|doi:10\.)", str(x).strip(), re.I)}
+        if len(refs) != len({str(x).strip().lower() for x in p.get("refs", [])}): bad.append(("稿件的 refs 要写成 pmid: 或 doi: 开头", i))
+        seen.add(i); out.append(dict(id=i, label=p.get("label"), title=p.get("title"), chain=p.get("chain"), note=p.get("note", ""), files=p.get("files", []), n=len(refs), ids=sorted({at[x] for x in refs if at.get(x) in cit["nodes"]})))
+    return out, bad
+
+
+def three(root, d, arms):
+    """立体视图的方向；命题链和关系没变时用缓存。"""
+    ch = sorted(arms); host = lambda k: k[:-1]; ed = sorted({tuple(sorted((host(e["a"]), host(e["b"])))) for e in d["edges"] if "R" not in (e["a"][0], e["b"][0]) and host(e["a"]) != host(e["b"])}); ang = {c: arms[c][0] for c in ch}
+    f = os.path.join(root, "board", "_view3d_cache.json"); hk = hashlib.sha256((repr((ch, ed, ang)) + io.open(view3d.__file__, encoding="utf-8").read()).encode()).hexdigest(); q = load(f, {})
+    if q.get("key") != hk: q = dict(key=hk, dirs=view3d.directions(ch, ed, ang)); json.dump(q, io.open(f, "w", encoding="utf-8"))
+    return q["dirs"]
+
+
 def _solve(a): job, s, r0, order = a; return LY.solve(*job, s, r0, order)
 
 
@@ -178,7 +205,10 @@ def main(root):
     d["geo"] = dict(place(root, d, far, par, chains, proj, order), n=npap); bad = check(root, d, C, P)
     if bad: print("不通过，未写出：", len(bad), *bad[:20], sep="\n  "); sys.exit(1)
     d["citations"] = load(B("citations.json")) or dict(nodes={}, kids={}, pos={}, cat={}, sectors=[], kind={}, kinds=[], geo=dict(w=1, h=1, k=1.68, cx=1, cy=1, r0=1, r1=2, rings=[1], ticks=[], box=[0, 0, 1, 1]))
-    d["meta"] = dict(title=C["title"], core=C["core"], key=C["key"], summary={g: [v["label"], v["finding"], v["ask"]] for g, v in C["groups"].items()}, topicNames={**{g: v["short"] for g, v in C["groups"].items()}, "X": "新题"},
+    pp, bad = papers(root, C, chains + list(proj), d["citations"])
+    if bad: print("不通过，未写出：", *bad[:20], sep="\n  "); sys.exit(1)
+    d["dirs"] = three(root, d, {k: v for k, v in d["geo"]["arms"].items() if len(v) == 5})
+    d["meta"] = dict(papers=pp, title=C["title"], core=C["core"], key=C["key"], summary={g: [v["label"], v["finding"], v["ask"]] for g, v in C["groups"].items()}, topicNames={**{g: v["short"] for g, v in C["groups"].items()}, "X": "新题"},
                      topics={x["id"]: x["topic"] for x in P["chains"] + P.get("cross", [])}, shortTypes=C.get("short_types", {}), countBase=C.get("distance", {}).get("base", "检索到的文献"), stopYear=C.get("literature", {}).get("stop_year", 2000))
     t = io.open(os.path.join(HERE, "..", "assets", "board_template.html"), encoding="utf-8").read(); esc = C["title"].replace("&", "&amp;").replace("<", "&lt;")
     db = '<script id="db" type="application/json">' + json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")

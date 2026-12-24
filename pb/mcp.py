@@ -112,9 +112,9 @@ TOOLS = [
          "skill": {"type": "string", "enum": ["yes", "no"]}, "store": {"type": "string", "enum": ["server", "local"]}, "into": {"type": "string", "description": "thesis：skill 目录"},
          "name": {"type": "string", "description": "功能名，如 sync、tasks、probe"}}, "required": ["action"]}},
     {"name": "thesis_manage", "description": "开题板，操作员要求时才用，每次调用只做一次：push 提交、pull 刷新、list 列出、share / unshare 分享链接、delete 从服务器删除、"
-                                             "store 改存放方式、status 查看。返回 need_confirm 或 need_paid 时讲给操作员听，答应后再带 confirmed / paid。",
+                                             "store 改存放方式、status 查看、skill 更新已装的开题学术板（dir=skill 目录）。返回 need_confirm 或 need_paid 时讲给操作员听，答应后再带 confirmed / paid。",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["status", "push", "pull", "list", "share", "unshare", "delete", "store"]},
+         "action": {"type": "string", "enum": ["status", "push", "pull", "list", "share", "unshare", "delete", "store", "skill"]},
          "dir": {"type": "string", "description": "课题目录，默认项目根"}, "board": {"type": "string", "description": "板号；目录提交过就不用"},
          "store": {"type": "string", "enum": ["server", "local"]}, "confirmed": {"type": "boolean"}, "paid": {"type": "boolean"}}, "required": ["action"]}},
     {"name": "comfy_manage", "description": "ComfyUI 工作流的构建、传送和运行。new 新建；import 导入 API 格式文件；patch 应用 diff 脚本（diff 直接给对象，或 file）；diff 导出差异；check 检查并给出 base；"

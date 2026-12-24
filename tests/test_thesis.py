@@ -181,6 +181,7 @@ def test_push_pull_conflict_share_delete(pair, tmp_path):
     assert f'<script nonce="{n}">' in page and "<script>alert(1)" not in page and page.count("<script") == 2
     assert web(srv, "page", nonce=n, account="eve", region="r", board=bid) == 404
     assert b("share", pb)["error"] == "need_confirm"
+    assert "稿件题名" in b("share", pb)["change"]                      # KT-13-4
     tok = b("share", pb, confirmed=True)["share_url"].rsplit("/", 1)[1]
     assert "第 '+3+' 版" in web(srv, "page", nonce=n, share=tok)
     assert [x["board"] for x in json.loads(web(srv, "list", account="alice"))["boards"]] == [bid]
@@ -331,3 +332,29 @@ def test_versions_cleanup_and_account_delete(tmp_path):
     st.account_delete("x")
     assert S.page(st, "n" * 20, token=tok) is None and os.listdir(sb.path("thesis")) == [] and S.used(st, "org") == 0
     st.close()
+
+
+def test_update_installed_skill(tmp_path):   # KT-14
+    repo, pb = tmp_path / "repo", str(tmp_path / "pb")
+    os.makedirs(repo), os.makedirs(pb)
+    F.save(pb, {"on": {}, "log": []})
+    go = lambda dir="", yes=False: C.run(str(repo), pb, "skill", dir, confirmed=yes)
+    into = str(repo / "skills")
+    assert C.enable(pb, "yes", "local", into, True)["ok"]
+    assert go()["message"] == "已经是最新的"
+    d = repo / "skills" / "thesis-board"
+    (d / "SKILL.md").write_text((d / "SKILL.md").read_text(encoding="utf-8") + "\n我加的一行\n", encoding="utf-8")
+    (d / "my.md").write_text("我的", encoding="utf-8")
+    (d / "scripts" / "view3d.py").unlink()
+    r = go()
+    assert r["error"] == "need_confirm" and r["files"] == {"add": ["scripts/view3d.py"], "change": ["SKILL.md"], "remove": ["my.md"]}
+    assert (d / "my.md").exists()                                    # 没答应就不动
+    r = go("skills", True)
+    assert r["ok"] and not (d / "my.md").exists() and (d / "scripts" / "view3d.py").exists() and "我加的" not in (d / "SKILL.md").read_text(encoding="utf-8")
+    with open(os.path.join(r["backup"], "my.md"), encoding="utf-8") as f:
+        assert f.read() == "我的"
+    assert not (repo / "skills" / "thesis-board.pbnew").exists()
+    other = repo / "other" / "thesis-board"
+    other.mkdir(parents=True)
+    (other / "SKILL.md").write_text("---\nname: 别的\n---\n", encoding="utf-8")
+    assert go("other", True)["error"] == "not_skill" and go("nothing", True)["error"] == "no_skill"
