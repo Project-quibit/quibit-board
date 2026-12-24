@@ -1,7 +1,7 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""开题学术板 skill 的脚本（KT-11 至 KT-13）：立体方向、期刊影响力、稿件。文献全是编的，不联网。"""
+"""学术板 skill 的脚本（KT-11 至 KT-13）：立体方向、期刊影响力、稿件。文献全是编的，不联网。"""
 
 import json
 import math

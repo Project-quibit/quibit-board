@@ -431,7 +431,7 @@ def _feature(a) -> int:
 
 
 def _thesis(a) -> int:
-    """PBC-16：开题板。提交和刷新都是执行一次做一次，不经守护进程。"""
+    """PBC-16：学术板。提交和刷新都是执行一次做一次，不经守护进程。"""
     from . import thesis
     g = Git(a.repo)
     try:
@@ -547,11 +547,11 @@ def main(argv=None) -> int:
     p.add_argument("name", nargs="?", default="")
     p.add_argument("--timeout", type=float, default=600.0)
     p.add_argument("--yes", action="store_true", help="操作员已在对话里答应（PB-101），直接开启")
-    p = sub.add_parser("thesis", help="开题板（KT）：enable / status / push [目录] / pull [目录] / list / share / unshare / delete / store server|local / skill [skill 目录] 更新已装的 skill")
+    p = sub.add_parser("thesis", help="学术板（KT）：enable / status / push [目录] / pull [目录] / list / share / unshare / delete / store server|local / skill [skill 目录] 更新已装的 skill")
     p.add_argument("action", choices=["enable", "status", "push", "pull", "list", "share", "unshare", "delete", "store", "skill"])
     p.add_argument("dir", nargs="?", default="", help="课题目录，默认当前项目；store 时是 server 或 local，skill 时是 skill 目录")
     p.add_argument("--board", default="", help="板号；目录提交过就不用写")
-    p.add_argument("--skill", choices=["yes", "no"], help="enable：是否应用开题学术板 skill")
+    p.add_argument("--skill", choices=["yes", "no"], help="enable：是否应用学术板 skill")
     p.add_argument("--store", choices=["server", "local"], help="enable：服务器代存还是只在本机")
     p.add_argument("--into", default="", help="enable：skill 装到哪个目录")
     p.add_argument("--yes", action="store_true", help="操作员已答应（PB-101）")

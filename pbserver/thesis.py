@@ -1,7 +1,7 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""开题板的存放、分享和计量（KT-4、KT-5、PBS-50）。文件只存、只取，不运行也不解析，显示数据只核对是不是合格的 JSON。"""
+"""学术板的存放、分享和计量（KT-4、KT-5、PBS-50）。文件只存、只取，不运行也不解析，显示数据只核对是不是合格的 JSON。"""
 
 from __future__ import annotations
 

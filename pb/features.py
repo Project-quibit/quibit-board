@@ -50,7 +50,7 @@ REGISTRY = {
                 what="不经过服务器传输数据，响应更快；启用后你会向你的协作者暴露真实 IP",
                 where="协作设备之间直传；服务器只交换打洞用信令", who="你的协作者",
                 note="开启后可再选「关闭与服务器数据交换」：pb p2p server off"),
-    "thesis": dict(title="逑比德开题板", ver=1, impl=True, deps=[], ask_only=True, setup=True,   # KT-2
+    "thesis": dict(title="逑比德学术板", ver=1, impl=True, deps=[], ask_only=True, setup=True,   # KT-2
                    what="把研究课题画成命题白板；你要求时才提交、刷新和分享，没有自动同步，服务器不查文献也不排版",
                    where="由你选：服务器代存，或只在本机", who="只在本机时只有你；服务器代存时是团队成员，生成分享链接后是拿到链接的人"),
     "comfy": dict(title="ComfyUI 工作流", ver=1, impl=True, deps=[],   # CU-4

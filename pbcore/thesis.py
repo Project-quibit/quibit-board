@@ -1,7 +1,7 @@
 # Required Notice: Copyright (c) 2026 Quibit (https://quibit.work)
 # Required Notice: 逑比德 Quibit · AI 综合服务站 —— 逑比德协作板 https://quibit.work
 
-"""开题板（KT）客户端和服务器共用的规则：收哪些文件、容量和价格。"""
+"""学术板（KT）客户端和服务器共用的规则：收哪些文件、容量和价格。"""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def manifest(files) -> dict:
 
 
 def prepaid(size: int, credit: int = 0) -> tuple:
-    """存 size 字节要补多少积分才够 30 天、补完能管多少天。credit 是还没用完的存储量（字节·秒）。开题板和代码托管共用。"""
+    """存 size 字节要补多少积分才够 30 天、补完能管多少天。credit 是还没用完的存储量（字节·秒）。学术板和代码托管共用。"""
     if size <= 0:
         return 0, None
     units = max(0, -(-(size * MONTH - credit) // UNIT))
@@ -58,5 +58,5 @@ def prepaid(size: int, credit: int = 0) -> tuple:
 
 
 def charge(used: int, credit: int = 0) -> tuple:
-    """开题板：只收超出免费额度的部分；没超时天数为 None。"""
+    """学术板：只收超出免费额度的部分；没超时天数为 None。"""
     return prepaid(used - FREE, credit)
