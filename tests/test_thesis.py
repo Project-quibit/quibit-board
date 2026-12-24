@@ -358,3 +358,20 @@ def test_update_installed_skill(tmp_path):   # KT-14
     other.mkdir(parents=True)
     (other / "SKILL.md").write_text("---\nname: 别的\n---\n", encoding="utf-8")
     assert go("other", True)["error"] == "not_skill" and go("nothing", True)["error"] == "no_skill"
+
+def test_skill_comes_from_the_packed_copy(tmp_path, monkeypatch):   # BH-85
+    root = tmp_path / "client"
+    old = root / "skill" / "thesis-board"
+    old.mkdir(parents=True)
+    (old / "SKILL.md").write_text("---\nname: 开题学术板\n---\n旧", encoding="utf-8")
+    (root / "pb").mkdir()
+    monkeypatch.setattr(C, "ROOT", str(root))
+    assert C._skill(str(tmp_path / "a"))["ok"] and "旧" in (tmp_path / "a" / "thesis-board" / "SKILL.md").read_text(encoding="utf-8")
+    import zipfile
+    with zipfile.ZipFile(root / "pb" / "thesis_skill.zip", "w") as z:
+        z.writestr("thesis-board/SKILL.md", "---\nname: 开题学术板\n---\n新")
+    pb = str(tmp_path / "pb")
+    os.makedirs(pb)
+    F.save(pb, {"on": {"thesis": 1}, "log": []})
+    assert C.update_skill(str(tmp_path), pb, "a", True)["ok"]
+    assert "新" in (tmp_path / "a" / "thesis-board" / "SKILL.md").read_text(encoding="utf-8")

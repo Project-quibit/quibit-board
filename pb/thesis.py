@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shutil
+import tempfile
 import time
+import zipfile
 
 from pbcore import thesis as T
 
@@ -72,11 +75,32 @@ def ask(missing=None) -> dict:
                              "（MCP：feature_manage action=enable name=thesis，带 skill、store、into、confirmed=true）。"}
 
 
+# ----2026-12-24 22:45 更新程序不动 skill/，升级后拿到的还是旧 skill，改用 pb/ 里的压缩包 BH-85s
+@contextlib.contextmanager
+def _bundle():
+    """客户端自带的 skill 目录；没带时给 None。"""
+    z = os.path.join(ROOT, "pb", "thesis_skill.zip")
+    if not os.path.isfile(z):
+        p = os.path.join(ROOT, "skill", SKILL)
+        yield p if os.path.isdir(p) else None
+        return
+    with tempfile.TemporaryDirectory(prefix="pb-skill-") as tmp:
+        with zipfile.ZipFile(z) as f:
+            f.extractall(tmp)
+        yield os.path.join(tmp, SKILL)
+# ----2026-12-24 22:45 更新程序不动 skill/，升级后拿到的还是旧 skill，改用 pb/ 里的压缩包 BH-85e
+
+
 def _skill(into) -> dict:
-    src, dst = os.path.join(ROOT, "skill", SKILL), os.path.join(os.path.abspath(into), SKILL)
+    with _bundle() as src:
+        return _install(src, into)
+
+
+def _install(src, into) -> dict:
+    dst = os.path.join(os.path.abspath(into), SKILL)
     if os.path.exists(dst):
         return {"ok": True, "path": dst, "kept": True, "message": "这里已经装过，没有覆盖；要更新用 pb thesis skill"}
-    if not os.path.isdir(src):
+    if not src:
         return {"ok": False, "error": "no_bundle", "message": "这份客户端没带开题学术板 skill，先更新客户端"}
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
     return {"ok": True, "path": dst, "message": "重开 agent 会话后生效。脚本要 Python 3.9 以上和 numpy、scipy，缺的先问操作员再装"}
@@ -84,8 +108,12 @@ def _skill(into) -> dict:
 
 def update_skill(repo, pb_dir, into="", confirmed=False) -> dict:
     """KT-14：把已装的 skill 换成随客户端带的这一份。旧的整份移进备份，改过的内容不会丢。"""
-    src = os.path.join(ROOT, "skill", SKILL)
-    if not os.path.isdir(src):
+    with _bundle() as src:
+        return _update(src, repo, pb_dir, into, confirmed)
+
+
+def _update(src, repo, pb_dir, into, confirmed) -> dict:
+    if not src:
         raise Fail("no_bundle", message="这份客户端没带开题学术板 skill，先更新客户端")
     dst = os.path.abspath(os.path.join(repo, into)) if into else load(pb_dir).get("skill") or ""
     if into and os.path.basename(dst) != SKILL:
@@ -97,7 +125,7 @@ def update_skill(repo, pb_dir, into="", confirmed=False) -> dict:
             ours = "\nname: 开题学术板" in f.read(400).replace("\r", "")
     except (OSError, UnicodeDecodeError):
         ours = False
-    if not ours or os.path.realpath(dst) != os.path.realpath(os.path.dirname(dst)) + os.sep + SKILL or os.path.realpath(dst) == os.path.realpath(src):
+    if not ours or os.path.realpath(dst) != os.path.realpath(os.path.dirname(dst)) + os.sep + SKILL or os.path.realpath(dst) == os.path.realpath(os.path.join(ROOT, "skill", SKILL)):
         raise Fail("not_skill", path=dst, message="这个目录不是单独装的「开题学术板」skill，没有改动")
     a, b = _tree(dst), _tree(src)
     diff = {"add": sorted(b.keys() - a.keys()), "change": sorted(p for p in a.keys() & b.keys() if a[p] != b[p]), "remove": sorted(a.keys() - b.keys())}
