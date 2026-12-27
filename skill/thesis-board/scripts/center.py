@@ -1,0 +1,83 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+研究指挥中心：把一个或多个课题的选题、背景、理论、循环、实验、矛盾、选点、引文、成稿、工具放在一张图上，并排出下一步。
+  python center.py build <课题目录或总目录> [更多目录] [--out 指挥中心.html]   生成单文件网页，双击离线打开
+  python center.py serve <课题目录或总目录> [更多目录] [--port 8765]          本机服务，页面上的按钮可直接重算；只监听 127.0.0.1
+  python center.py exam                                                     跑全部自测，结果显示在“工具自迭代”
+  python center.py next  <课题目录或总目录> [更多目录]                         只列下一步
+只读各模块写下的状态，自己不下判断。字段说明见 references/指挥中心.md
+"""
+import collections, datetime, glob, hmac, html, http.server, io, json, os, re, secrets, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *; import correct, evolve, loop, refs, route
+H = os.path.dirname(os.path.abspath(__file__)); TPL = os.path.join(os.path.dirname(H), "assets", "center_template.html")
+def found(a):
+    O = []
+    for d in map(os.path.abspath, a):
+        K = [d] + sorted(x for x in glob.glob(os.path.join(d, "*")) if os.path.isdir(x)); O += [k for k in K if os.path.isdir(os.path.join(k, "center")) or os.path.exists(os.path.join(k, "board", "loop.json")) or os.path.exists(os.path.join(k, "review", "protocol.json"))]
+    return list(dict.fromkeys(O))
+def st(key, name, state, big, unit, note, head=(), rows=(), nxt=(), cmd="", tip=""): return dict(key=key, name=name, state=state, big=str(big), unit=unit, note=note, head=list(head), rows=[[str(c) for c in r] for r in rows], next=[dict(p=p, t=t) for p, t in nxt], cmd=cmd, tip=tip)
+def project_state(R):
+    j = lambda *p, d=None: load(os.path.join(R, *p), d); S = []; P = route.props(R)
+    X = route.topics(R); g = [x for x in X if x["state"] == "可选"]; S.append(st("topic", "选题", "idle" if not X else "good" if g else "warn", len(g), "个可选", f"共 {len(X)} 个候选" if X else "还没有候选题", ("题目", "得分", "状态", "最接近的已有研究", "缺什么"), [(x["question"], x["total"], x["state"], x["near"], "、".join(x["lack"])) for x in X], [(6, f"候选题“{x['question'][:24]}”缺：{'、'.join(x['lack'])}") for x in X if x["state"] == "缺项"], "route.py topics", "决断、数据、新颖三项相乘，任何一项为零就放弃"))
+    C = j("literature", "corpus.json", d={}); W = C.get("papers", C) if isinstance(C, dict) else C; m = j("literature", "drivers", "合并线索.json", d=[]); m = m.get("clues", []) if isinstance(m, dict) else m; v = j("center", "clues.json", d={}); f = os.path.join(R, "literature", "drivers", "汇总.tsv"); D = tsv(f) if os.path.exists(f) else []; K = collections.Counter(c["kind"] for c in m); lit = max(len(W), sum(1 for _ in io.open(os.path.join(R, "literature", "ids.txt"), encoding="utf-8")) if os.path.exists(os.path.join(R, "literature", "ids.txt")) else 0)
+    S.append(st("back", "背景调查", "idle" if not lit else "warn" if len(m) > len(v) else "good", f"{lit}", "篇文献", f"{len(D)} 个驱动，线索 {len(m)} 条，已核原文 {len(v)} 条" if m else "没有跑驱动", ("线索类别", "条数", "例子"), [(k, n, next(c["text"] for c in m if c["kind"] == k)[:90]) for k, n in K.most_common()], [(5, f"{len(m) - len(v)} 条文献线索还没回原文核对")] if len(m) > len(v) else [], "", "驱动给的是线索，核过原文才能进命题"))
+    if os.path.exists(os.path.join(R, "review", "protocol.json")):
+        u, fl, sc_, pr = (j("review", x, d={}) or {} for x in ("unseen.json", "flow.json", "screen.json", "pool.json")); lk = os.path.exists(os.path.join(R, "review", "lock.json")); vd = u.get("verdict", "还没估漏检"); done = vd.startswith("可以停"); nr = fl.get("not_retrieved", 0); y = [("方案", "已锁定" if lk else "没锁定", ""), ("筛选", f"{sc_.get('n', 0)} 条", f"Kappa {sc_['kappa']:.2f}，由 {'、'.join(sc_['by'])} 完成" if sc_ else ""), ("已知答案", f"{u.get('gold_found', 0)}/{u.get('gold', 0)}", vd), ("来源独立", "否" if u.get("same") else "是", "；".join(u.get("same", []))), ("全文", f"{fl.get('assessed', 0)} 篇", f"没取到 {nr} 篇"), ("纳入", fl.get("included", 0), "；".join(fl.get("issues", [])))] + [("合并", f"{v['k']} 项", k) for k, v in pr.items()]
+        S[-1].update(state="block" if not lk else "good" if done and not nr else "warn", big=fl.get("screened", sc_.get("n", 0)), unit="条已筛", note=f"综述流程：已知应收检到 {u.get('gold_found', 0)}/{u.get('gold', 0)}；{vd}", head=["环节", "结果", "说明"], rows=[[str(c) for c in r] for r in y] + ([["—— 驱动线索 ——", "", ""]] + S[-1]["rows"] if S[-1]["rows"] else []), next=S[-1]["next"] + [dict(p=p, t=t) for p, t in ([(2, "综述方案还没锁定")] if not lk else []) + ([(4, "综述检索：" + vd)] if not done else []) + ([(5, f"综述有 {nr} 篇没取到全文")] if nr else [])], cmd="review.py unseen")
+    T = route.theory(R); th = T["theories"]; S.append(st("theory", "方向理论", "idle" if not th else "good" if any(t["state"] == "相容" for t in th) else "warn", len([t for t in th if t["state"] != "有反证"]), f"种解释未被否定，共 {len(th)}" if th else "种解释", ("下一条：" + T["next"][0]["text"]) if T["next"] else "没有能分高下的命题" if th else "还没有写相争的解释", ("解释", "主张", "状态", "符合", "不符", "没受检验"), [(t["name"], t["says"], t["state"], "、".join(t["hit"]), "、".join(t["miss"]), "、".join(t["silent"])) for t in th] + [("↳ 下一条 " + n["id"], n["text"], n["state"], "", "", f"能分开 {n['split']} 对解释") for n in T["next"]], [(4, f"最能分出高下的下一条命题：{T['next'][0]['id']} {T['next'][0]['text']}")] if T["next"] else [], "route.py theory", "只有不同解释给出不同预测的命题才值得先做"))
+    L = j("board", "loop.json", d={}) or {}; Rn = L.get("rounds", []); B = L.get("bases", {}); re_ = [k for k, b in B.items() if b["state"] == "待重审"]; why = loop.stop(L) if L else ""; cv = refs.cover(L, j("center", "outside.json", d=[]) or []) if L else {"count": {}}; hv = [b["review"].split("留出复验")[-1] for b in B.values() if "留出复验" in b.get("review", "")]; used = sum(r["alpha"] for r in Rn)
+    S.append(st("loop", "命题循环", "idle" if not L else "block" if re_ else "good" if why else "warn", sum(b["state"] == "有效" for b in B.values()), f"块基石，跑了 {len(Rn)} 轮" if L else "块基石", (f"{why or '可以继续'}{'（不是穷尽，' + str(cv['count'].get('空白', 0)) + ' 个方向没登记）' if why and cv['count'].get('空白') else ''}；额度已用 {used:.3f}/{L['alpha']}" + (f"；留出复验 {dict(collections.Counter(hv))}".replace("{", "").replace("}", "").replace("'", "") if hv else "")) if L else "还没有开始", ("轮", "命题", "方向", "由谁推出", "判定", "基石状态", "限制"), [(r["n"], r["claim"], r["op"], "、".join(r["parent"]) or "文献", r.get("verdict", "待判定"), B.get(r["id"], {}).get("state", "—"), "；".join(B.get(r["id"], {}).get("limits", []))) for r in Rn], [(1, f"基石 {k} 待重审：{B[k].get('why', '')}") for k in re_] + ([(3, "有一轮方案已锁定、还没判定")] if any(not r.get("verdict") for r in Rn) else []) + ([(4, "循环还没到停止条件，可以提下一条")] if L and not why else []), "loop.py status", "数据库能论证的命题都走这里，自动试错"))
+    E = route.experiment(R); S.append(st("exp", "关键证据实验", "idle" if not E else "good" if any(e["state"] == "可报批" for e in E) else "warn", len([e for e in E if e["state"] == "可报批"]), "项设计可报批", f"另有 {sum(e['state'] == '退回命题循环' for e in E)} 项退回循环" if E else "没有数据库答不了的命题", ("实验", "状态", "每组人数", "什么结果分出高下", "为什么数据库答不了", "问题"), [(e["title"], e["state"], e["n"] or "—", e["decisive"], e["why"], "、".join(e["lack"])) for e in E], [(6, f"实验“{e['title']}”缺：{'、'.join(e['lack'])}") for e in E if e["state"] == "缺项"], "route.py experiment", "只收数据库分析论证不了的命题"))
+    V = j("center", "conflicts.json", d={}) or {}; op = {k: x for k, x in V.items() if x.get("verdict") in (None, "未审完", "口径待统一", "疑似异常", "看似矛盾")}; hard = [k for k, x in V.items() if x.get("verdict") in (None, "未审完")]
+    S.append(st("clash", "矛盾打假", "idle" if not V else "block" if hard else "warn" if op else "good", len(V), "起矛盾立案", "、".join(f"{a} {b}" for a, b in collections.Counter(x.get("verdict", "未审") for x in V.values()).items()) or "没有对不上的结果", ("问题", "双方", "判决", "理由", "下一步"), [(x["question"], " 对 ".join(s["name"] for s in x["sides"]), x.get("verdict", "未审"), x.get("why", ""), x.get("next", "")) for x in V.values()], [(2 if k in hard else 4, f"矛盾“{x['question'][:26]}”{x.get('verdict', '未审')}：{x.get('next', '双方按同一清单受审')}") for k, x in op.items()], "conflict.py judge", "双方用同一张清单受审，再判断真假"))
+    A = route.papers(R); S.append(st("paper", "论文选点", "idle" if not A else "good" if all(a["state"] == "可动笔" for a in A) else "warn", len([a for a in A if a["state"] == "可动笔"]), f"篇可动笔，共 {len(A)}" if A else "篇可动笔", "主命题已判定、引文洗清、矛盾审完才放行", ("论文", "切入点", "主命题", "与最近文献的差别", "状态", "还差什么"), [(a["title"], a["angle"], "、".join(a["main"]), a["differs"], a["state"], "；".join(a["block"])) for a in A], [(5, f"“{a['title'][:20]}”未放行：{a['block'][0]}" + (f" 等 {len(a['block'])} 项" if len(a["block"]) > 1 else "")) for a in A if a["block"]], "route.py papers", "选点看的是能不能站住，不是显著不显著"))
+    I = j("center", "trial.json", d={}) or {}; U = [(x["id"], x.get("name") or x.get("title", ""), k, w) for x in I.values() for k, w in ({u["at"]: x.get("verdicts", {}).get(u["at"], "待审") for u in x["uses"]}).items()]; vt = {(r["编号"], r["引用处"]): r for r in tsv(os.path.join(R, "center", "引文判决.tsv"))} if os.path.exists(os.path.join(R, "center", "引文判决.tsv")) else {}; N = collections.Counter(u[3] for u in U)
+    def fault(r): return "；".join(f"{q} {r[q].split('：', 1)[-1]}" for q in ("身份", "撤稿", "原文支持", "数字相符", "数字自洽") if r.get(q, "").startswith(("坐实", "未洗清")))
+    S.append(st("trial", "引文审判", "idle" if not U else "block" if N["有罪"] else "warn" if N["清白"] < len(U) else "good", f"{N['清白']}/{len(U)}", "处已洗清", "、".join(f"{a} {b}" for a, b in N.items()) or "还没有立案", ("引文", "引用处", "判决", "没洗清的指控", "限制"), sorted([(n[:60] or i, k, w, fault(vt.get((i, k), {})), vt.get((i, k), {}).get("限制", "")) for i, n, k, w in U], key=lambda r: ("有罪", "嫌疑未除", "待审", "清白").index(r[2])), [(2, f"引文“{n[:28] or i}”（{k}）有罪：{fault(vt.get((i, k), {}))}") for i, n, k, w in U if w == "有罪"] + ([(4, f"{len(U) - N['清白'] - N['有罪']} 处引用还没洗清")] if len(U) > N["清白"] + N["有罪"] else []), "trial.py judge", "先假定引错了，逐项拿证据洗清"))
+    M = [f for f in glob.glob(os.path.join(R, "稿件", "src", "*.md"))]; doc = sorted(glob.glob(os.path.join(R, "稿件", "*.docx")), key=os.path.getmtime); q = [(os.path.basename(f), evolve.feats(io.open(f, encoding="utf-8").read())) for f in M]; w = sum(x["pad"] + x["ask"] + x["long"] for _, x in q)
+    S.append(st("draft", "成稿与表述", "idle" if not q else "warn" if w else "good", sum(x["chars"] for _, x in q) if q else 0, "字", (f"套话、问句、过长句共 {w} 处" if w else "表述检查没有发现问题") if q else "还没有稿件", ("文件", "字数", "强断言", "限定语", "套话", "问句", "超过八十字的句子"), [(n, x["chars"], x["strong"], x["hedge"], x["pad"], x["ask"], x["long"]) for n, x in q] + [("成稿 " + os.path.basename(d), "—", "—", "—", "—", "—", datetime.datetime.fromtimestamp(os.path.getmtime(d)).strftime("%m-%d %H:%M")) for d in doc[-2:]], [(7, f"稿件里还有 {w} 处套话、问句或过长句")] if w else [], "", "改一版比一版，数字和引文变了就拒收"))
+    A_ = load(os.path.join(evolve.V, "skill_audit.json"), {}) or {}; G = load(evolve.LOG, []) or []; X = load(os.path.join(evolve.V, "exam.json"), {}) or {}; S.append(st("tool", "工具自迭代", "idle" if not X else "good" if X.get("ok") else "block", X.get("n", "—"), "题自测通过" if X else "自测没跑过", (f"外部 skill 已审 {A_['n']} 个，同源合并后 {A_['families']} 份，{A_['review']} 个要逐处看；" if A_ else "") + f"采用 {sum(g['ok'] for g in G)} 次，拒绝 {sum(not g['ok'] for g in G)} 次改动" + (f"；自测于 {X['at']}" if X else ""), ("时间", "类别", "对象", "结果", "理由"), [(g["at"], g["kind"], g["name"], "采用" if g["ok"] else "未采用", g.get("why") or "；".join(g.get("bad", []) or g.get("good", []))) for g in G[::-1][:30]], [(1, "工具自测没有通过，先修工具")] if X and not X.get("ok") else [(6, "工具自测还没跑过")] if not X else [], "", "候选过了考题才替换，考题不许自己改"))
+    Q = j("center", "errors.json", d=[]) or []; Y = correct.scope_issues(j("center", "scope.json", d={}) or {}); sc = j("center", "scope.json", d={}) or {}; nc = [x for x in Q if x["state"] != "已关闭"]; HW = {h: sum(1 / len(x["how"]) for x in Q if h in x["how"]) for h in correct.HOW}
+    S.append(st("fix", "自我纠偏", "idle" if not Q and not sc else "block" if nc or Y else "good", f"{len(Q) - len(nc)}/{len(Q)}", "条差错已关闭", "；".join(Y) if Y else "范围台账对得上" if sc else "还没有范围台账", ("编号", "差错", "谁发现", "靠什么发现", "全查又带出", "以后由谁挡住", "状态"), [(x["id"], x["what"], x["by"], "、".join(x["how"]), x.get("sweep", {}).get("found", "—"), x.get("check", "—"), x["state"]) for x in Q], [(1, f"差错 {x['id']} {x['state']}：{x['what'][:30]}") for x in nc] + [(1, "范围台账：" + y) for y in Y], "correct.py gate", "差错走完登记、全查、建检查三步才算关闭"))
+    return dict(name=(j("board", "config.json", d={}) or {}).get("title") or os.path.basename(R), dir=os.path.basename(R), path=R, board="研究白板.html" if os.path.exists(os.path.join(R, "研究白板.html")) else "", stations=S, how=[dict(k=k, v=round(v, 1)) for k, v in HW.items() if v], scope=[dict(name=p["name"], total=p["total"], included=p["included"], excluded=p["excluded"]) for p in sc.get("partitions", [])], next=sorted([dict(n, s=s["name"], key=s["key"]) for s in S for n in s["next"]], key=lambda n: n["p"]))
+def page(a, out, token=""):
+    P = [project_state(R) for R in found(a)]; assert P, "没有找到课题：目录里要有 center/ 或 board/loop.json"
+    for p in P: p["href"] = os.path.relpath(os.path.join(p["path"], p["board"]), os.path.dirname(out)).replace("\\", "/") if p["board"] else ""
+    d = json.dumps(dict(projects=[{k: v for k, v in p.items() if k != "path"} for p in P], at=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), token=token), ensure_ascii=False).replace("</", "<\\/"); return io.open(TPL, encoding="utf-8").read().replace("/*DATA*/null", d), P
+ACT = {"topic": [["route.py", "topics"]], "theory": [["route.py", "theory"]], "exp": [["route.py", "experiment"]], "paper": [["route.py", "papers"]], "loop": [["loop.py", "status"], ["refs.py", "cover"]], "back": [["review.py", "unseen"]], "clash": [["conflict.py", "find"], ["conflict.py", "judge"]], "trial": [["trial.py", "judge"]], "fix": [["correct.py", "stats"], ["correct.py", "gate"]], "tool": "exam", "refresh": []}
+def exam(): ok, n, _, w = evolve.exam(os.path.dirname(H), None); dump(dict(ok=ok, n=n, at=datetime.datetime.now().strftime("%m-%d %H:%M")), os.path.join(evolve.V, "exam.json")); return f"自测{'全部通过' if ok else '没有通过'}，{n} 题\n{w}"
+def act(k, R):
+    if ACT[k] == "exam": return exam()
+    o = ""
+    for c in ACT[k]: r = subprocess.run([sys.executable, os.path.join(H, c[0]), c[1], R], capture_output=True, env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=170); o += (r.stdout + r.stderr).decode("utf-8", "replace")
+    return o or "已刷新"
+def serve(a, port):
+    tok = secrets.token_urlsafe(18); hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}; dirs = found(a); base = os.path.abspath(a[0])
+    class S(http.server.BaseHTTPRequestHandler):
+        def out(self, code, b, t="text/html"): b = b.encode("utf-8") if isinstance(b, str) else b; self.send_response(code); self.send_header("Content-Type", t + "; charset=utf-8"); self.send_header("Content-Length", str(len(b))); self.send_header("X-Frame-Options", "DENY"); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b)
+        def do_GET(self):
+            if self.headers.get("Host") not in hosts: return self.out(403, "拒绝")
+            u = self.path.split("?")[0]; b = re.fullmatch(r"/board/(\d+)", u)
+            if u == "/": h, P = page(a, os.path.join(base, "x.html"), tok); return self.out(200, h)
+            if b and int(b[1]) < len(dirs) and os.path.exists(os.path.join(dirs[int(b[1])], "研究白板.html")): return self.out(200, open(os.path.join(dirs[int(b[1])], "研究白板.html"), "rb").read())
+            self.out(404, "没有这一页")
+        def do_POST(self):
+            if self.headers.get("Host") not in hosts or not hmac.compare_digest(self.headers.get("X-Token", ""), tok): return self.out(403, "拒绝")
+            m = re.fullmatch(r"/run/(\w+)/(\d+)", self.path)
+            if not m or m[1] not in ACT or int(m[2]) >= len(dirs): return self.out(404, "没有这个动作")
+            try: self.out(200, act(m[1], dirs[int(m[2])]), "text/plain")
+            except Exception as e: self.out(500, repr(e), "text/plain")
+        def log_message(self, *x): pass
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", port), S); print(f"指挥中心 http://127.0.0.1:{port}/  按 Ctrl+C 停止", flush=True); s.serve_forever()
+def main():
+    sys.stdout.reconfigure(encoding="utf-8"); a = sys.argv[1:]; o = {k: a[a.index(k) + 1] for k in ("--out", "--port") if k in a}; skip = {x for k in o for x in (k, o[k])}; A = [x for x in a[1:] if x not in skip]
+    if a[:1] == ["exam"]: return print(exam())
+    if len(a) < 2: sys.exit(__doc__)
+    if a[0] == "next": [print(p["name"], *[f"  {i + 1} [{n['s']}] {n['t']}" for i, n in enumerate(p["next"])], sep="\n") for p in map(project_state, found(A))]
+    if a[0] == "build": out = os.path.abspath(o.get("--out") or os.path.join(A[0], "指挥中心.html")); h, P = page(A, out); io.open(out, "w", encoding="utf-8", newline="\n").write(h); print("已写出", out, "|", "、".join(p["name"] for p in P))
+    if a[0] == "serve": serve(A, int(o.get("--port", 8765)))
+if __name__ == "__main__":
+    try: main()
+    except AssertionError as e: sys.exit("拒绝：" + str(e))
+    except KeyboardInterrupt: pass

@@ -1,0 +1,24 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""命题循环引擎的离线自测：合成结果，几秒跑完。用法：python loop_selftest.py"""
+import io, json, os, subprocess, sys, tempfile
+sys.stdout.reconfigure(encoding="utf-8"); H = os.path.dirname(os.path.abspath(__file__)); D = tempfile.mkdtemp(); [os.makedirs(os.path.join(D, x)) for x in ("board", "方案", "results")]; p = lambda *a: os.path.join(D, *a); n = [0, 0]
+def run(*a): r = subprocess.run([sys.executable, os.path.join(H, "loop.py"), a[0], D, *a[1:]], capture_output=True, env=dict(os.environ, PYTHONIOENCODING="utf-8")); return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+def ok(name, c, info=""): n[0] += bool(c); n[1] += 1; print("通过" if c else "失败", name, "" if c else info)
+st = lambda: json.load(io.open(p("board", "loop.json"), encoding="utf-8"))
+def cand(i, parent, op="后果", s=(2, 2, 2)): f = p("c.json"); json.dump([dict(id=i, parent=parent, op=op, claim="命题" + i, kill="区间上限低于最小差异", score=dict(zip(("决断", "数据", "新颖"), s)))], io.open(f, "w", encoding="utf-8")); return run("add", f)
+def plan(i, parent, op="后果", ctrl=False, **k): f = p("方案", i + ".md"); T = [dict(key="k1", data="甲库", role="主要", side=">", min=.1), dict(key="k2", data="乙库", role="主要", side=">", min=.1)] + ([dict(key="c", data="甲库", role="对照", margin=.05)] if ctrl else []); io.open(f, "w", encoding="utf-8").write("# x\n```json\n" + json.dumps(dict(dict(id=i, parent=parent, op=op, claim="命题" + i, kill="区间上限低于最小差异", tests=T), **k), ensure_ascii=False) + "\n```\n"); return f
+def res(i, e, se=.02, shift=0):
+    for q, d in (("甲", 0), ("乙", shift)): io.open(p("results", f"{i}_{q}.tsv"), "w", encoding="utf-8").write("key\test\tse\tlo\thi\tp\n" + "".join(f"{k}\t{v + d}\t{se}\t{v + d - 1.96 * se}\t{v + d + 1.96 * se}\t{1e-9 if abs(v) > 5 * se else .5}\n" for k, v in e.items()))
+def go(i, parent, e, op="后果", **k): cand(i, parent, op); c, o = run("lock", plan(i, parent, op, ctrl="c" in e)); assert c == 0, o; res(i, e, **k); return run("judge", i)
+run("init", "--rounds", "9", "--stall", "2"); ok("没有基石时只收复验", cand("Z", ["A"])[0] != 0); c, o = go("A", [], dict(k1=.5, k2=.4), "复验"); ok("两库都过门槛判支持并登记基石", "支持" in o and st()["bases"]["A"]["state"] == "有效", o)
+cand("B", ["A"]); f = plan("B", ["A"]); run("lock", f); ok("上一轮没判定不能锁下一轮", (cand("B2", ["A"]), run("lock", plan("B2", ["A"])))[1][0] != 0); io.open(f, "a", encoding="utf-8").write("改"); res("B", dict(k1=.5, k2=.5)); ok("锁定后改方案会被拒绝", "改动" in run("judge", "B")[1]); t = io.open(f, encoding="utf-8").read(); io.open(f, "w", encoding="utf-8").write(t[:-1])
+res("B", dict(k1=.5, k2=.5), shift=.05); ok("两套程序不一致就不判定", run("judge", "B")[0] != 0 and not st()["rounds"][-1].get("verdict")); res("B", dict(k1=.5, k2=.5)); ok("改正后可判定", "支持" in run("judge", "B")[1]); ok("不能重复判定", run("judge", "B")[0] != 0)
+c, o = go("C", ["B"], dict(k1=.5, k2=.5, c=.3)); ok("对照失守不登记基石", "未定" in o and "C" not in st()["bases"], o); ok("不能从未通过的命题往下推", cand("X", ["C"])[0] != 0); c, o = go("E", ["B"], dict(k1=.5, k2=.5, c=.0)); ok("对照干净可登记", "E" in st()["bases"], o)
+f = plan("G", ["E"]); cand("G", ["E"], s=(1, 1, 1)); cand("G2", ["E"]); ok("不选最高分候选要写理由", "why_not_top" in run("lock", f)[1]); ok("数据为零的候选直接搁置", "搁置" in cand("G3", ["E"], s=(2, 0, 2))[1])
+for k, d, x in (("留出数据用过就拒绝", "甲库", "用过"), ("留出要与基石一一对应", "丙库", "一一对应")): g = p("方案", k + ".md"); io.open(g, "w", encoding="utf-8").write("```json\n" + json.dumps(dict(tests=[dict(key=b, base=b, data=d, role="主要", side=">", min=.1) for b in ("A", "B", "E")[:3 if d == "甲库" else 2]]), ensure_ascii=False) + "\n```"); o = run("hold", g)[1]; ok(k, x in o, o)
+g = p("方案", "留出.md"); io.open(g, "w", encoding="utf-8").write("```json\n" + json.dumps(dict(tests=[dict(key=b, base=b, data="丙库", role="主要", side=">", min=.1) for b in ("A", "B", "E")]), ensure_ascii=False) + "\n```"); run("hold", g); res("留出", dict(A=.5, B=-.3, E=.5)); o = run("confirm", g)[1]; b = st()["bases"]; ok("留出被否定自动改判并传到下游", b["A"]["state"] == "有效" and b["B"]["state"] == "改判" and b["E"]["state"] == "待重审", o)
+run("demote", "A", "测试"); ok("没有有效基石就停", "没有有效基石" in run("status")[1]); L = st(); ok("均分额度总和不超过上限", sum(r["alpha"] for r in L["rounds"]) <= .05 + 1e-12)
+sys.path.insert(0, H); import loop; ok("递减额度总和不超过上限", sum(loop.alpha(dict(alpha=.05, spend="递减"), i) for i in range(1, 10000)) <= .05); ok("连续两轮没有新基石就停", "连续 2 轮" in loop.stop(dict(rounds=[dict(id="a", verdict="支持"), dict(id="b", verdict="未定"), dict(id="c", verdict="不支持")], max_rounds=9, stall=2, bases=dict(a=dict(state="有效")))))
+v = lambda e, se, p_: loop.judge(dict(tests=[dict(key="k", role="主要", side=">", min=.1, data="x")]), *[dict(k=dict(est=e, se=se, lo=e - 1.96 * se, hi=e + 1.96 * se, p=p_))] * 2, .01)[0]; ok("区间排除最小差异才判不支持", v(.0, .02, .9) == "不支持" and v(.05, .1, .6) == "未定"); ok("差异太小即使显著也不算支持", v(.05, .001, 1e-9) == "不支持")
+print(f"通过 {n[0]}/{n[1]}"); sys.exit(n[0] != n[1])

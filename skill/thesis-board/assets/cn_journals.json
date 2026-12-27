@@ -1,0 +1,26 @@
+[
+ {
+  "name": "中国儿童保健杂志",
+  "base": "https://cjchc.xjtu.edu.cn",
+  "doi": "10.11852/zgetbjzz",
+  "issn": "1008-6579"
+ },
+ {
+  "name": "中国全科医学",
+  "base": "https://www.chinagp.net",
+  "doi": "10.12114/j.issn.1007-9572",
+  "issn": "1007-9572"
+ },
+ {
+  "name": "遗传",
+  "base": "https://www.chinagene.cn",
+  "doi": "10.16288/j.yczz",
+  "issn": "0253-9772"
+ },
+ {
+  "name": "复旦学报(医学版)",
+  "base": "https://jms.fudan.edu.cn",
+  "doi": "10.3969/j.issn.1672-8467",
+  "issn": "1672-8467"
+ }
+]

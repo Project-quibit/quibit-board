@@ -1,0 +1,1153 @@
+[
+ {
+  "name": "中国实用儿科杂志",
+  "alias": [
+   "Chin J Pract Pediatr",
+   "Chinese Journal of Practical Pediatrics"
+  ],
+  "issn": [
+   "1005-2224"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1985,
+  "own": []
+ },
+ {
+  "name": "中国妇幼保健",
+  "alias": [
+   "Matern Child Health Care China",
+   "Maternal and Child Health Care of China"
+  ],
+  "issn": [
+   "1001-4411"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 1985,
+  "own": []
+ },
+ {
+  "name": "中华行为医学与脑科学杂志",
+  "alias": [
+   "中国行为医学科学",
+   "Chin J Behav Med Sci",
+   "Chinese Journal of Behavioral Medical Science",
+   "Chin J Behav Med Brain Sci"
+  ],
+  "issn": [
+   "1674-6554"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1991,
+  "own": []
+ },
+ {
+  "name": "中国实用医药",
+  "alias": [
+   "China Pract Med",
+   "China Practical Medicine"
+  ],
+  "issn": [
+   "1673-7555"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 36,
+  "v0": 2005,
+  "own": []
+ },
+ {
+  "name": "中国民康医学",
+  "alias": [
+   "Med J Chin People's Health",
+   "Medical Journal of Chinese People's Health"
+  ],
+  "issn": [
+   "1672-0369"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 1988,
+  "own": []
+ },
+ {
+  "name": "中国学校卫生",
+  "alias": [
+   "Chin J Sch Health",
+   "Chinese Journal of School Health"
+  ],
+  "issn": [
+   "1000-9817"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1979,
+  "own": [
+   "10.16835/j.cnki.1000-9817.{y}.{i:02d}.{n:03d}"
+  ]
+ },
+ {
+  "name": "循证医学",
+  "alias": [
+   "J Evid Based Med",
+   "Journal of Evidence-Based Medicine"
+  ],
+  "issn": [
+   "1671-5144"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2000,
+  "own": []
+ },
+ {
+  "name": "中国公共卫生",
+  "alias": [
+   "Chin J Public Health",
+   "Chinese Journal of Public Health"
+  ],
+  "issn": [
+   "1001-0580"
+  ],
+  "pat": [
+   "10.3321/j.issn:{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1984,
+  "own": [
+   "10.11847/zgggws{y}-{v}-{i:02d}-{n:02d}"
+  ]
+ },
+ {
+  "name": "中国心理卫生杂志",
+  "alias": [
+   "Chin Ment Health J",
+   "Chinese Mental Health Journal"
+  ],
+  "issn": [
+   "1000-6729"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}",
+   "10.3321/j.issn:{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1986,
+  "own": []
+ },
+ {
+  "name": "中国儿童保健杂志",
+  "alias": [
+   "Chin J Child Health Care",
+   "Chinese Journal of Child Health Care"
+  ],
+  "issn": [
+   "1008-6579"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1992,
+  "own": [
+   "10.11852/zgetbjzz{y}-{v}-{i:02d}-{n:02d}"
+  ]
+ },
+ {
+  "name": "中华儿科杂志",
+  "alias": [
+   "Chin J Pediatr",
+   "Zhonghua Er Ke Za Zhi",
+   "Chinese Journal of Pediatrics"
+  ],
+  "issn": [
+   "0578-1310"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1962,
+  "own": []
+ },
+ {
+  "name": "中华流行病学杂志",
+  "alias": [
+   "Chin J Epidemiol",
+   "Zhonghua Liu Xing Bing Xue Za Zhi"
+  ],
+  "issn": [
+   "0254-6450"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1979,
+  "own": []
+ },
+ {
+  "name": "中华精神科杂志",
+  "alias": [
+   "Chin J Psychiatry",
+   "Chinese Journal of Psychiatry"
+  ],
+  "issn": [
+   "1006-7884"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1967,
+  "own": []
+ },
+ {
+  "name": "中国当代儿科杂志",
+  "alias": [
+   "Chin J Contemp Pediatr",
+   "Zhongguo Dang Dai Er Ke Za Zhi",
+   "当代儿科杂志"
+  ],
+  "issn": [
+   "1008-8830"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1998,
+  "own": []
+ },
+ {
+  "name": "临床儿科杂志",
+  "alias": [
+   "J Clin Pediatr",
+   "Journal of Clinical Pediatrics"
+  ],
+  "issn": [
+   "1000-3606"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1982,
+  "own": []
+ },
+ {
+  "name": "中国临床心理学杂志",
+  "alias": [
+   "Chin J Clin Psychol",
+   "Chinese Journal of Clinical Psychology"
+  ],
+  "issn": [
+   "1005-3611"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1992,
+  "own": []
+ },
+ {
+  "name": "中华预防医学杂志",
+  "alias": [
+   "Chin J Prev Med",
+   "Zhonghua Yu Fang Yi Xue Za Zhi"
+  ],
+  "issn": [
+   "0253-9624"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1966,
+  "own": []
+ },
+ {
+  "name": "中华实用儿科临床杂志",
+  "alias": [
+   "Chin J Appl Clin Pediatr"
+  ],
+  "issn": [
+   "2095-428X"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 1985,
+  "own": []
+ },
+ {
+  "name": "实用儿科临床杂志",
+  "alias": [
+   "J Appl Clin Pediatr",
+   "Journal of Applied Clinical Pediatrics",
+   "中华实用儿科临床杂志"
+  ],
+  "issn": [
+   "1003-515X"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1985,
+  "own": []
+ },
+ {
+  "name": "中国循证儿科杂志",
+  "alias": [
+   "Chin J Evid Based Pediatr"
+  ],
+  "issn": [
+   "1673-5501"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2005,
+  "own": []
+ },
+ {
+  "name": "中国妇幼健康研究",
+  "alias": [
+   "Chin J Woman Child Health Res"
+  ],
+  "issn": [
+   "1673-5293"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1989,
+  "own": []
+ },
+ {
+  "name": "国际儿科学杂志",
+  "alias": [
+   "Int J Pediatr"
+  ],
+  "issn": [
+   "1673-4408"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1973,
+  "own": []
+ },
+ {
+  "name": "中华医学杂志",
+  "alias": [
+   "Natl Med J China",
+   "Zhonghua Yi Xue Za Zhi"
+  ],
+  "issn": [
+   "0376-2491"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 36,
+  "v0": 1920,
+  "own": []
+ },
+ {
+  "name": "中国神经精神疾病杂志",
+  "alias": [
+   "Chin J Nerv Ment Dis",
+   "中国神经精神杂志"
+  ],
+  "issn": [
+   "1002-0152"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1974,
+  "own": []
+ },
+ {
+  "name": "临床精神医学杂志",
+  "alias": [
+   "J Clin Psychiatry China",
+   "Journal of Clinical Psychological Medicine"
+  ],
+  "issn": [
+   "1005-3220"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1990,
+  "own": []
+ },
+ {
+  "name": "上海精神医学",
+  "alias": [
+   "Shanghai Arch Psychiatry"
+  ],
+  "issn": [
+   "1002-0829"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1988,
+  "own": []
+ },
+ {
+  "name": "现代预防医学",
+  "alias": [
+   "Mod Prev Med",
+   "Modern Preventive Medicine"
+  ],
+  "issn": [
+   "1003-8507"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1973,
+  "own": []
+ },
+ {
+  "name": "卫生研究",
+  "alias": [
+   "J Hyg Res",
+   "Wei Sheng Yan Jiu"
+  ],
+  "issn": [
+   "1000-8020"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1971,
+  "own": []
+ },
+ {
+  "name": "环境与健康杂志",
+  "alias": [
+   "J Environ Health"
+  ],
+  "issn": [
+   "1001-5914"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1983,
+  "own": []
+ },
+ {
+  "name": "中国优生与遗传杂志",
+  "alias": [
+   "Chin J Birth Health Hered"
+  ],
+  "issn": [
+   "1006-9534"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1992,
+  "own": []
+ },
+ {
+  "name": "中华围产医学杂志",
+  "alias": [
+   "Chin J Perinat Med"
+  ],
+  "issn": [
+   "1007-9408"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1997,
+  "own": []
+ },
+ {
+  "name": "中国循证医学杂志",
+  "alias": [
+   "Chin J Evid Based Med"
+  ],
+  "issn": [
+   "1672-2531"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2000,
+  "own": []
+ },
+ {
+  "name": "北京大学学报(医学版)",
+  "alias": [
+   "J Peking Univ Health Sci",
+   "Beijing Da Xue Xue Bao Yi Xue Ban",
+   "北京大学学报"
+  ],
+  "issn": [
+   "1671-167X"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}",
+   "10.3321/j.issn:{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1968,
+  "own": []
+ },
+ {
+  "name": "中国全科医学",
+  "alias": [
+   "Chin Gen Pract",
+   "Chinese General Practice",
+   "中国全科医学杂志"
+  ],
+  "issn": [
+   "1007-9572"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 36,
+  "v0": 1997,
+  "own": []
+ },
+ {
+  "name": "中国康复理论与实践",
+  "alias": [
+   "Chin J Rehabil Theory Pract"
+  ],
+  "issn": [
+   "1006-9771"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1994,
+  "own": []
+ },
+ {
+  "name": "中国中西医结合儿科学",
+  "alias": [
+   "Chin Pediatr Integr Tradit West Med"
+  ],
+  "issn": [
+   "1674-3865"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2008,
+  "own": []
+ },
+ {
+  "name": "中国慢性病预防与控制",
+  "alias": [
+   "Chin J Prev Control Chronic Dis"
+  ],
+  "issn": [
+   "1004-6194"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1992,
+  "own": []
+ },
+ {
+  "name": "上海交通大学学报(医学版)",
+  "alias": [
+   "J Shanghai Jiaotong Univ Med Sci"
+  ],
+  "issn": [
+   "1674-8115"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1980,
+  "own": []
+ },
+ {
+  "name": "中华临床免疫和变态反应杂志",
+  "alias": [
+   "Chin J Allergy Clin Immunol"
+  ],
+  "issn": [
+   "1673-8705"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2006,
+  "own": []
+ },
+ {
+  "name": "实用医学杂志",
+  "alias": [
+   "J Pract Med"
+  ],
+  "issn": [
+   "1006-5725"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 1984,
+  "own": []
+ },
+ {
+  "name": "中国医师杂志",
+  "alias": [
+   "J Chin Physician"
+  ],
+  "issn": [
+   "1008-1372"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1998,
+  "own": []
+ },
+ {
+  "name": "重庆医学",
+  "alias": [
+   "Chongqing Med J"
+  ],
+  "issn": [
+   "1671-8348"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1971,
+  "own": []
+ },
+ {
+  "name": "山东医药",
+  "alias": [
+   "Shandong Med J"
+  ],
+  "issn": [
+   "1002-266X"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 36,
+  "v0": 1960,
+  "own": []
+ },
+ {
+  "name": "中国医药导报",
+  "alias": [
+   "China Med Her"
+  ],
+  "issn": [
+   "1673-7210"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 36,
+  "v0": 2003,
+  "own": []
+ },
+ {
+  "name": "中国社区医师",
+  "alias": [
+   "Chin Community Doctors",
+   "Chinese Community Doctors"
+  ],
+  "issn": [
+   "1007-614X",
+   "1007-614x"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}",
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:02d}"
+  ],
+  "freq": 36,
+  "v0": 1984,
+  "own": []
+ },
+ {
+  "name": "内蒙古医学杂志",
+  "alias": [],
+  "issn": [
+   "1004-0951"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1968,
+  "own": []
+ },
+ {
+  "name": "福建医药杂志",
+  "alias": [],
+  "issn": [
+   "1002-2600"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1978,
+  "own": []
+ },
+ {
+  "name": "预防医学论坛",
+  "alias": [
+   "预防医学文献信息"
+  ],
+  "issn": [
+   "1672-9153"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1994,
+  "own": []
+ },
+ {
+  "name": "第二军医大学学报",
+  "alias": [
+   "海军军医大学学报",
+   "Acad J Second Mil Med Univ"
+  ],
+  "issn": [
+   "0258-879X"
+  ],
+  "pat": [
+   "10.3321/j.issn:{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1979,
+  "own": []
+ },
+ {
+  "name": "中国校医",
+  "alias": [],
+  "issn": [
+   "1001-7062"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1986,
+  "own": []
+ },
+ {
+  "name": "实用预防医学",
+  "alias": [
+   "Pract Prev Med"
+  ],
+  "issn": [
+   "1006-3110"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1993,
+  "own": []
+ },
+ {
+  "name": "宁夏医学杂志",
+  "alias": [],
+  "issn": [
+   "1001-5949"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1978,
+  "own": []
+ },
+ {
+  "name": "宁夏医科大学学报",
+  "alias": [
+   "宁夏医学院学报",
+   "宁夏医学院报"
+  ],
+  "issn": [
+   "1674-6309"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1978,
+  "own": []
+ },
+ {
+  "name": "公共卫生与预防医学",
+  "alias": [
+   "公共卫生和预防医学"
+  ],
+  "issn": [
+   "1006-2483"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1989,
+  "own": []
+ },
+ {
+  "name": "河南预防医学杂志",
+  "alias": [
+   "现代疾病预防控制"
+  ],
+  "issn": [
+   "1006-8414"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1989,
+  "own": []
+ },
+ {
+  "name": "四川精神卫生",
+  "alias": [],
+  "issn": [
+   "1007-3256"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1987,
+  "own": []
+ },
+ {
+  "name": "中国现代医学杂志",
+  "alias": [
+   "China J Mod Med"
+  ],
+  "issn": [
+   "1005-8982"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 1990,
+  "own": []
+ },
+ {
+  "name": "中国医疗设备",
+  "alias": [],
+  "issn": [
+   "1674-1633"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1985,
+  "own": []
+ },
+ {
+  "name": "浙江医学",
+  "alias": [],
+  "issn": [
+   "1006-2785"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1978,
+  "own": []
+ },
+ {
+  "name": "中华妇幼临床医学杂志(电子版)",
+  "alias": [
+   "中华妇幼临床医学杂志"
+  ],
+  "issn": [
+   "1673-5250"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2004,
+  "own": []
+ },
+ {
+  "name": "中国实用神经疾病杂志",
+  "alias": [],
+  "issn": [
+   "1673-5110"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 1997,
+  "own": []
+ },
+ {
+  "name": "当代医药论丛",
+  "alias": [],
+  "issn": [
+   "2095-7629"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 2002,
+  "own": []
+ },
+ {
+  "name": "实用临床医学",
+  "alias": [],
+  "issn": [
+   "1009-8194"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1999,
+  "own": []
+ },
+ {
+  "name": "医学理论与实践",
+  "alias": [],
+  "issn": [
+   "1001-7585"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1987,
+  "own": []
+ },
+ {
+  "name": "海南医学院学报",
+  "alias": [],
+  "issn": [
+   "1007-1237"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1994,
+  "own": []
+ },
+ {
+  "name": "解放军医学院学报",
+  "alias": [],
+  "issn": [
+   "2095-5227"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1979,
+  "own": []
+ },
+ {
+  "name": "中国健康心理学杂志",
+  "alias": [
+   "China J Health Psychol"
+  ],
+  "issn": [
+   "1005-1252"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1992,
+  "own": []
+ },
+ {
+  "name": "中华口腔医学杂志",
+  "alias": [
+   "Chin J Stomatol"
+  ],
+  "issn": [
+   "1002-0098"
+  ],
+  "pat": [
+   "10.3760/cma.j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1965,
+  "own": []
+ },
+ {
+  "name": "教育生物学杂志",
+  "alias": [
+   "J Bio-Educ"
+  ],
+  "issn": [
+   "2095-4301"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2012,
+  "own": []
+ },
+ {
+  "name": "临床误诊误治",
+  "alias": [],
+  "issn": [
+   "1002-3429"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1987,
+  "own": []
+ },
+ {
+  "name": "中国农村卫生事业管理",
+  "alias": [],
+  "issn": [
+   "1005-5916"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1980,
+  "own": []
+ },
+ {
+  "name": "广东医学",
+  "alias": [
+   "Guangdong Med J"
+  ],
+  "issn": [
+   "1001-9448"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 1979,
+  "own": []
+ },
+ {
+  "name": "中国医药科学",
+  "alias": [],
+  "issn": [
+   "2095-0616"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 24,
+  "v0": 2010,
+  "own": []
+ },
+ {
+  "name": "中医儿科杂志",
+  "alias": [],
+  "issn": [
+   "1673-4297"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "v0": 2004,
+  "own": []
+ },
+ {
+  "name": "中国现代医生",
+  "alias": [],
+  "issn": [
+   "1673-9701"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 36,
+  "v0": 1962,
+  "own": []
+ },
+ {
+  "name": "精神医学杂志",
+  "alias": [],
+  "issn": [
+   "1009-7201"
+  ],
+  "pat": [
+   "10.3969/j.issn.{s}.{y}.{i:02d}.{n:03d}"
+  ],
+  "freq": 12,
+  "years": [
+   2004,
+   2009,
+   2014
+  ],
+  "v0": 1987
+ }
+]

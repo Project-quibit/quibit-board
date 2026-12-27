@@ -1,0 +1,4 @@
+# Open Knowledge Maps（Headstart）：用原仓库的聚类、降维和小标题脚本处理摘要。用法：Rscript headstart.R 脚本目录 输入.json 输出.json 最多分区数
+a <- commandArgs(TRUE); s <- normalizePath(a[1]); i <- normalizePath(a[2]); o <- file.path(normalizePath(dirname(a[3])), basename(a[3])); setwd(s); suppressWarnings(suppressMessages({ library(NLP); library(tibble); library(tidyr); library(jsonlite) })); source("utils.R"); suppressWarnings(suppressMessages(source("vis_layout.R"))); DEBUG <- FALSE; setup_logging("ERROR"); d <- fromJSON(i); .GlobalEnv$VIS_ID <- "board"
+r <- vis_layout(d$text, d$metadata, "openalex", max_clusters = as.integer(a[4]), taxonomy_separator = NULL, vis_type = "overview", list_size = -1, params = list(lang_id = "en", vis_id = "board", q = "topic", service = "openalex", limit = nrow(d$text), list_size = -1))
+con <- file(o, "wb"); writeLines(enc2utf8(r), con, useBytes = TRUE); close(con); z <- fromJSON(r); cat("papers", nrow(z), "areas", length(unique(z$area_uri)), "\n")
