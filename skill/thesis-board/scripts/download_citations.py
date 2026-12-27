@@ -2,15 +2,15 @@
 # -*- coding: utf-8 -*-
 """
 逐篇下载官方引文文件（RIS），服务器返回什么就原样存什么，不生成、不改写；取不到的留空并写明原因。
-有 PMID 从 PubMed 取，否则按 DOI 从登记机构取。存盘前只核对题名，对不上就不存。
+有 PMID 从 PubMed 取，否则按 DOI 从登记机构取；都取不到再试期刊官网和 HAL（multilang.py，中文刊多走这条）。存盘前只核对题名，对不上就不存。
 默认只取文献树里的文献；加 all 取全部相关文献。可断点续跑。
 用法：python download_citations.py <课题目录> [all]    输出 引文文件/单篇/*.ris 与 引文文件/下载清单.csv，并把文件名写入文献树
 """
 import collections, csv, difflib, html, json, os, re, sys, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from common import project, tsv, load, dump
+from common import project, tsv, load, dump; import multilang as ml
 R, C, Q = project(); O = os.path.join(R, "引文文件"); ONE = os.path.join(O, "单篇"); os.makedirs(ONE, exist_ok=True); P = {p["id"]: p for p in tsv(os.path.join(R, "literature", "papers.tsv"))}; CF = os.path.join(R, "board", "citations.json"); CD = load(CF, dict(nodes={p["id"]: 1 for p in P.values() if p["seed"]})); N = CD["nodes"]
-LOG = os.path.join(R, "literature", "ris_status.json"); ST = load(LOG, {})
+LOG = os.path.join(R, "literature", "ris_status.json"); ST = load(LOG, {}); SITES = {**ml.SITES, **load(os.path.join(O, "journal_sites.json"), {})}
 lock = threading.Lock(); nxt = [0.0]
 def wait(gap):
     with lock: t = max(time.time(), nxt[0]); nxt[0] = t + gap
@@ -26,7 +26,7 @@ def get(u, hdr=None, gap=.36):
         except Exception as e: m = type(e).__name__
         time.sleep(3 * (t + 1))
     return None, m
-norm = lambda s: re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", html.unescape(re.sub("<[^>]+>", "", s))).encode("ascii", "ignore").decode().lower()).strip()
+norm = ml.norm          # 中文、假名、西里尔字母都要保留，否则题名变成空串，核对形同虚设
 def check(b, title):
     s = b.decode("utf-8", "replace")
     if not re.search(r"^TY  - ", s, re.M): return "返回内容不是引文"
@@ -45,7 +45,9 @@ def one(i):
         b, e = get("https://doi.org/" + urllib.parse.quote(doi, safe="/()"), {"Accept": "application/x-research-info-systems"}, .25); e = e or check(b, p["title"])
         if not e: f = "DOI_" + re.sub(r"[^\w.-]+", "_", doi)[:110] + ".ris"; open(os.path.join(ONE, f), "wb").write(b); ST[i] = dict(file=f, src="DOI 登记机构", why="；".join(why)); return
         why.append("DOI：" + e)
-    ST[i] = dict(file="", src="", why="；".join(why) or "没有 PMID 与 DOI")
+    f, b, src, w = ml.cite1(ml.rec(doi=doi, title=p["title"], url=p.get("url", "")), SITES)
+    if f: open(os.path.join(ONE, f), "wb").write(b); ST[i] = dict(file=f, src=src, why="；".join(why)); return
+    ST[i] = dict(file="", src="", why="；".join(why + [w]) if doi or p["pmid"] else w)
 def report():
     dump(ST, LOG)
     with open(os.path.join(O, "下载清单.csv"), "w", encoding="utf-8-sig", newline="") as h:

@@ -13,3 +13,4 @@ __pycache__/
 *.key
 *.db.*
 pbserver/site_guard.py
+skill/thesis-board/_versions/

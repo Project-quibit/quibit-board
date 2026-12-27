@@ -143,7 +143,7 @@ def test_page_in_browser(tmp_path):
     add_papers(root)
     script("build_board.py", root)
     out = script("render_check.py", root, os.environ.get("PB_SHOTS") or tmp_path / "shots")
-    assert "失败" not in out and all(x in out for x in ("通过 立体命题图", "通过 立体文献树", "通过 稿件按钮")), out
+    assert "失败" not in out and all(x in out for x in ("通过 立体命题图", "通过 立体文献树", "通过 按年份排", "通过 前后几跳", "通过 稿件按钮")), out
     # 旧白板没有方向、影响力和稿件，也要能打开
     f = os.path.join(root, "研究白板.html")
     with open(f, encoding="utf-8") as h:

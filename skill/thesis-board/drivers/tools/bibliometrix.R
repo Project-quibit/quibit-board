@@ -1,0 +1,8 @@
+# bibliometrix：读 WoS 文本，出描述统计、历史引文图、主题图、主题演化、缺失诊断。用法：Rscript bibliometrix.R 输入.txt 输出目录 分期年,分期年
+suppressMessages(library(bibliometrix)); a <- commandArgs(TRUE); o <- a[2]; w <- function(d, f) { d <- as.data.frame(d); d[] <- lapply(d, function(v) if (is.list(v) || is.character(v) || is.factor(v)) gsub("[\t\r\n]+", " ; ", sapply(v, paste, collapse = " | ")) else v); write.table(d, file.path(o, f), sep = "\t", quote = FALSE, row.names = FALSE, fileEncoding = "UTF-8", na = "") }
+sink(tempfile()); M <- suppressWarnings(suppressMessages(convert2df(a[1], dbsource = "wos", format = "plaintext"))); sink(); M <- M[!is.na(M$PY), ]; cat("records", nrow(M), "\n")
+x <- missingData(M)$mandatoryTags; w(x, "missing.tsv")
+H <- histNetwork(M, sep = ";", verbose = FALSE); h <- H$histData; h <- h[order(-h$LCS), ]; w(h[intersect(c("Paper", "Title", "DOI", "Year", "LCS", "GCS"), names(h))], "historiograph.tsv"); cat("local_citations", sum(h$LCS), "\n")
+T <- thematicMap(M, field = "DE", n = 250, minfreq = 5, n.labels = 3, repel = FALSE); w(T$clusters[setdiff(names(T$clusters), "color")], "thematic_map.tsv"); cat("themes", nrow(T$clusters), "\n")
+E <- tryCatch(thematicEvolution(M, field = "DE", years = as.numeric(strsplit(a[3], ",")[[1]]), n = 250, minFreq = 3), error = function(e) { cat("evolution error:", conditionMessage(e), "\n"); NULL }); if (!is.null(E)) { w(E$Edges, "evolution.tsv"); cat("evolution_links", nrow(E$Edges), "\n") }
+r <- rpys(M, sep = ";", graph = FALSE); w(r$rpysTable, "rpys.tsv"); cat("rpys_years", nrow(r$rpysTable), "\n"); cat("version", as.character(packageVersion("bibliometrix")), "\n")
